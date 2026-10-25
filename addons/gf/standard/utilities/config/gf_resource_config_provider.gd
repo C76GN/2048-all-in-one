@@ -14,7 +14,16 @@ extends GFConfigProvider
 
 # --- 私有变量 ---
 
+## 已注册的配置表资源列表。
+## [br]
+## @api private
+## [br]
 var _tables: Array[GFConfigTableResource] = []
+
+## 按表名缓存配置表资源的查找映射。
+## [br]
+## @api private
+## [br]
 var _tables_by_name: Dictionary = {}
 
 
@@ -28,23 +37,25 @@ var _tables_by_name: Dictionary = {}
 ## [br]
 ## @param table_resource: 要注册的配置表资源。
 ## [br]
-## @return: 注册成功返回 true。
+## @return 注册成功返回 true；schema 复制失败返回 false 并保留同名旧表。
 func register_table(table_resource: GFConfigTableResource) -> bool:
 	if table_resource == null or table_resource.get_table_key() == &"":
-		push_error("[GFResourceConfigProvider] register_table 失败：table_resource 为空或 table_name 为空。")
+		push_error("[GFResourceConfigProvider][resource_config_provider.table_registration_invalid] Cannot register_table: table_resource is null or table_name is empty.")
 		return false
 
 	var table_key: StringName = table_resource.get_table_key()
 	if table_resource.schema != null and table_resource.schema.get_table_key() != table_key:
-		push_error("[GFResourceConfigProvider] register_table 失败：table_name 与 schema.table_name 不一致。")
+		push_error("[GFResourceConfigProvider][resource_config_provider.schema_table_name_mismatch] Cannot register_table: table_name does not match schema.table_name.")
 		return false
 
+	if table_resource.schema != null:
+		if not register_schema(table_resource.schema):
+			return false
+	else:
+		unregister_schema(table_key)
 	_remove_table_entry(table_key)
-	unregister_schema(table_key)
 	_tables.append(table_resource)
 	_tables_by_name[table_key] = table_resource
-	if table_resource.schema != null:
-		var _schema_registered: bool = register_schema(table_resource.schema)
 	return true
 
 
@@ -88,11 +99,7 @@ func set_table_resources(table_resources: Array[GFConfigTableResource], duplicat
 	clear_tables()
 	var count: int = 0
 	for table_resource: GFConfigTableResource in table_resources:
-		var registered_table: GFConfigTableResource = (
-			table_resource.duplicate_table()
-			if duplicate_tables and table_resource != null
-			else table_resource
-		)
+		var registered_table: GFConfigTableResource = (table_resource.duplicate_table() if duplicate_tables and table_resource != null else table_resource)
 		if register_table(registered_table):
 			count += 1
 	return count
@@ -106,13 +113,16 @@ func set_table_resources(table_resources: Array[GFConfigTableResource], duplicat
 ## [br]
 ## @param duplicate_tables: 为 true 时返回资源深拷贝，避免调用方修改 Provider 内部数据。
 ## [br]
-## @return: 配置表资源列表。
+## @return 配置表资源列表；任一所需副本失败时返回空列表，不返回部分结果。
 ## [br]
 ## @schema return: Array[GFConfigTableResource]，每个元素是一张配置表资源。
 func get_table_resources(duplicate_tables: bool = true) -> Array[GFConfigTableResource]:
 	var result: Array[GFConfigTableResource] = []
 	for table_resource: GFConfigTableResource in _tables:
-		result.append(table_resource.duplicate_table() if duplicate_tables else table_resource)
+		var copied: GFConfigTableResource = table_resource.duplicate_table() if duplicate_tables else table_resource
+		if copied == null:
+			return []
+		result.append(copied)
 	return result
 
 
@@ -126,14 +136,20 @@ func get_table_resources(duplicate_tables: bool = true) -> Array[GFConfigTableRe
 ## [br]
 ## @param duplicate_tables: 为 true 时把表资源副本注册到 Provider。
 ## [br]
-## @return: 新 Resource Provider；database 为空时返回 null。
+## @return 新 Resource Provider；database 为空、表副本或任一表注册失败时返回 null。
 static func from_database(database: GFConfigDatabaseResource, duplicate_tables: bool = false) -> GFResourceConfigProvider:
 	if database == null:
-		push_error("[GFResourceConfigProvider] from_database 失败：database 为空。")
+		push_error("[GFResourceConfigProvider][resource_config_provider.database_null] Cannot from_database: database is null.")
 		return null
 
+	var source_tables: Array[GFConfigTableResource] = database.get_table_resources(false)
+	var tables: Array[GFConfigTableResource] = database.get_table_resources(duplicate_tables)
+	if tables.size() != source_tables.size():
+		return null
 	var provider: GFResourceConfigProvider = GFResourceConfigProvider.new()
-	var _registered_count: int = provider.set_table_resources(database.get_table_resources(duplicate_tables), false)
+	var registered_count: int = provider.set_table_resources(tables, false)
+	if registered_count != tables.size():
+		return null
 	return provider
 
 
@@ -268,7 +284,11 @@ func get_record(table_name: StringName, record_id: Variant) -> Variant:
 ## @schema record: Dictionary，键为索引字段名，值为字段数据。
 ## [br]
 ## @return: 索引键；表、索引或字段无效时返回空字符串。
-func make_index_key(table_name: StringName, index_id: StringName, record: Dictionary) -> String:
+func make_index_key(
+	table_name: StringName,
+	index_id: StringName,
+	record: Dictionary
+) -> String:
 	var table_resource: GFConfigTableResource = _get_table_reference(table_name)
 	if table_resource == null:
 		return ""
@@ -288,7 +308,11 @@ func make_index_key(table_name: StringName, index_id: StringName, record: Dictio
 ## @param index_key: 由 make_index_key() 或同等规则生成的索引键。
 ## [br]
 ## @return: 存在返回 true。
-func has_index_key(table_name: StringName, index_id: StringName, index_key: String) -> bool:
+func has_index_key(
+	table_name: StringName,
+	index_id: StringName,
+	index_key: String
+) -> bool:
 	var table_resource: GFConfigTableResource = _get_table_reference(table_name)
 	if table_resource == null:
 		return false
@@ -310,11 +334,19 @@ func has_index_key(table_name: StringName, index_id: StringName, index_key: Stri
 ## @return: 命中的记录列表；未命中时返回空数组。
 ## [br]
 ## @schema return: Array[Dictionary]，每个 Dictionary 是一条配置记录。
-func get_index_records(table_name: StringName, index_id: StringName, index_key: String) -> Array[Dictionary]:
+func get_index_records(
+	table_name: StringName,
+	index_id: StringName,
+	index_key: String
+) -> Array[Dictionary]:
 	var table_resource: GFConfigTableResource = _get_table_reference(table_name)
 	if table_resource == null:
 		return []
-	return table_resource.get_index_records(index_id, index_key, true)
+	return table_resource.get_index_records(
+		index_id,
+		index_key,
+		true
+	)
 
 
 ## 根据表名和命名索引获取第一条记录。
@@ -332,11 +364,19 @@ func get_index_records(table_name: StringName, index_id: StringName, index_key: 
 ## @return: 找到时返回第一条记录 Dictionary，否则返回 null。
 ## [br]
 ## @schema return: Variant，找到时为 Dictionary，未命中时为 null。
-func get_index_record(table_name: StringName, index_id: StringName, index_key: String) -> Variant:
+func get_index_record(
+	table_name: StringName,
+	index_id: StringName,
+	index_key: String
+) -> Variant:
 	var table_resource: GFConfigTableResource = _get_table_reference(table_name)
 	if table_resource == null:
 		return null
-	return table_resource.get_index_record(index_id, index_key, true)
+	return table_resource.get_index_record(
+		index_id,
+		index_key,
+		true
+	)
 
 
 ## 根据表名获取整张表的数据。
@@ -359,8 +399,16 @@ func get_table(table_name: StringName) -> Variant:
 
 # --- 私有/辅助方法 ---
 
+## 从缓存查找表资源；缓存不匹配或未命中时重建注册表后再查找。
+## [br]
+## @api private
+## [br]
 func _get_table_reference(table_name: StringName) -> GFConfigTableResource:
-	var cached: Variant = GFVariantData.get_option_value(_tables_by_name, table_name, null)
+	var cached: Variant = GFVariantData.get_option_value(
+		_tables_by_name,
+		table_name,
+		null
+	)
 	if cached is GFConfigTableResource:
 		var cached_table: GFConfigTableResource = cached
 		if cached_table.get_table_key() == table_name:
@@ -375,8 +423,16 @@ func _get_table_reference(table_name: StringName) -> GFConfigTableResource:
 	return null
 
 
+## 仅当缓存项类型和表名都匹配时返回对应的配置表资源。
+## [br]
+## @api private
+## [br]
 func _get_cached_table_reference(table_name: StringName) -> GFConfigTableResource:
-	var cached: Variant = GFVariantData.get_option_value(_tables_by_name, table_name, null)
+	var cached: Variant = GFVariantData.get_option_value(
+		_tables_by_name,
+		table_name,
+		null
+	)
 	if cached is GFConfigTableResource:
 		var cached_table: GFConfigTableResource = cached
 		if cached_table.get_table_key() == table_name:
@@ -384,6 +440,10 @@ func _get_cached_table_reference(table_name: StringName) -> GFConfigTableResourc
 	return null
 
 
+## 从注册列表和名称映射中移除指定表名对应的条目。
+## [br]
+## @api private
+## [br]
 func _remove_table_entry(table_name: StringName) -> void:
 	var retained: Array[GFConfigTableResource] = []
 	for table_resource: GFConfigTableResource in _tables:
@@ -393,6 +453,10 @@ func _remove_table_entry(table_name: StringName) -> void:
 	var _erase_result: bool = _tables_by_name.erase(table_name)
 
 
+## 合并缓存键和注册资源中的非空表名，并去除重复项。
+## [br]
+## @api private
+## [br]
 func _collect_table_names() -> Array[StringName]:
 	var names: Array[StringName] = []
 	for table_name: Variant in _tables_by_name.keys():

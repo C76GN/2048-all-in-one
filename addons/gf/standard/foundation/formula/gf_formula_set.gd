@@ -33,7 +33,7 @@ extends Resource
 ## @param formula: 公式资源。
 func set_formula(formula_id: StringName, formula: GFFormula) -> void:
 	if formula_id == &"":
-		push_error("[GFFormulaSet] set_formula 失败：formula_id 为空。")
+		push_error("[GFFormulaSet][formula_set.formula_id_empty] Cannot set_formula: formula_id is empty.")
 		return
 	if formula == null:
 		var _erase_result_39: Variant = formulas.erase(formula_id)
@@ -67,6 +67,8 @@ func has_formula(formula_id: StringName) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param formula_id: 公式标识。
 ## [br]
 ## @param parameter: 公式参数。
@@ -78,7 +80,11 @@ func has_formula(formula_id: StringName) -> bool:
 ## @return 公式结果或 fallback。
 ## [br]
 ## @schema return: Variant formula result or fallback.
-func calculate(formula_id: StringName, parameter: GFFormulaParameter = null, fallback: Variant = null) -> Variant:
+func calculate(
+	formula_id: StringName,
+	parameter: GFFormulaParameter = null,
+	fallback: Variant = null
+) -> Variant:
 	var formula: GFFormula = get_formula(formula_id)
 	if formula == null:
 		return fallback
@@ -87,6 +93,9 @@ func calculate(formula_id: StringName, parameter: GFFormulaParameter = null, fal
 
 # --- 私有/辅助方法 ---
 
+## 仅当 Variant 是 GFFormula 实例时返回公式，否则返回 null。
+## [br]
+## @api private
 func _variant_to_formula(value: Variant) -> GFFormula:
 	if value is GFFormula:
 		var formula: GFFormula = value

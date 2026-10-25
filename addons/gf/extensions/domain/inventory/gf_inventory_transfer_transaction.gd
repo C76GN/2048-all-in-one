@@ -28,23 +28,94 @@ signal completed(result: GFInventoryTransferResult)
 
 # --- 私有变量 ---
 
+## 来源库存模型的弱引用。
+## [br]
+## @api private
 var _source_ref: WeakRef = null
+
+## 目标库存模型的弱引用。
+## [br]
+## @api private
 var _target_ref: WeakRef = null
+
+## prepare 时记录的来源模型实例 ID。
+## [br]
+## @api private
 var _source_instance_id: int = 0
+
+## prepare 时记录的目标模型实例 ID。
+## [br]
+## @api private
 var _target_instance_id: int = 0
+
+## prepare 时记录的来源库存 revision。
+## [br]
+## @api private
 var _source_revision: int = -1
+
+## prepare 时记录的目标库存 revision。
+## [br]
+## @api private
 var _target_revision: int = -1
+
+## 转移来源槽位索引。
+## [br]
+## @api private
 var _source_slot: int = -1
+
+## 目标槽位索引；-1 表示自动选择。
+## [br]
+## @api private
 var _target_slot: int = -1
+
+## prepare 收到的原始数量参数。
+## [br]
+## @api private
 var _requested_amount_input: int = 0
+
+## 是否允许来源或目标容量不足时部分转移。
+## [br]
+## @api private
 var _allow_partial: bool = false
+
+## 标记来源和目标是否为同一库存模型。
+## [br]
+## @api private
 var _same_model: bool = false
+
+## prepare 阶段来源库存快照摘要。
+## [br]
+## @api private
 var _prepared_source_sha: String = ""
+
+## prepare 阶段完整转移计划摘要。
+## [br]
+## @api private
 var _prepared_plan_sha: String = ""
+
+## prepare 阶段接受的转移数量。
+## [br]
+## @api private
 var _prepared_amount: int = 0
+
+## 标记 commit 是否正在执行。
+## [br]
+## @api private
 var _commit_in_progress: bool = false
+
+## prepare 阶段的隔离结果。
+## [br]
+## @api private
 var _prepare_result: GFInventoryTransferResult = null
+
+## commit 完成后的唯一终态结果。
+## [br]
+## @api private
 var _result: GFInventoryTransferResult = null
+
+## 标记 completed 信号是否已经发出。
+## [br]
+## @api private
 var _completion_emitted: bool = false
 
 
@@ -158,14 +229,20 @@ func commit() -> GFInventoryTransferResult:
 	if _commit_in_progress:
 		return _complete_reentrant_commit()
 	if not is_prepared():
-		_complete(_prepare_result if _prepare_result != null else _make_result(
-			GFInventoryTransferResult.STATUS_INVALID_REQUEST,
-			&"",
-			0,
-			0,
-			-1,
-			-1
-		))
+		_complete(
+			(
+				_prepare_result
+				if _prepare_result != null
+				else _make_result(
+					GFInventoryTransferResult.STATUS_INVALID_REQUEST,
+					&"",
+					0,
+					0,
+					-1,
+					-1
+				)
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	var source: GFSlotInventoryModel = _get_source()
@@ -176,14 +253,16 @@ func commit() -> GFInventoryTransferResult:
 		or source.get_instance_id() != _source_instance_id
 		or target.get_instance_id() != _target_instance_id
 	):
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_STALE_REVISION,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			-1,
-			-1
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_STALE_REVISION,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				-1,
+				-1
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	_commit_in_progress = true
@@ -198,6 +277,9 @@ func commit() -> GFInventoryTransferResult:
 
 # --- 私有/辅助方法 ---
 
+## 保存请求状态，取得模型锁并构建初始同模型或跨模型计划。
+## [br]
+## @api private
 func _prepare(
 	source: GFSlotInventoryModel,
 	target: GFSlotInventoryModel,
@@ -210,7 +292,12 @@ func _prepare(
 	_target_slot = target_slot
 	_requested_amount_input = amount
 	_allow_partial = allow_partial
-	if source == null or target == null or source_slot < 0 or target_slot < -1:
+	if (
+		source == null
+		or target == null
+		or source_slot < 0
+		or target_slot < -1
+	):
 		_prepare_result = _make_result(
 			GFInventoryTransferResult.STATUS_INVALID_REQUEST,
 			&"",
@@ -247,11 +334,7 @@ func _prepare(
 		return
 	_source_revision = source.get_revision()
 	_target_revision = target.get_revision()
-	var bundle: Dictionary = (
-		_build_same_plan(source)
-		if _same_model
-		else _build_cross_plan(source, target)
-	)
+	var bundle: Dictionary = (_build_same_plan(source) if _same_model else _build_cross_plan(source, target))
 	_unlock_models(source, target)
 	var status: StringName = GFVariantData.get_option_string_name(
 		bundle,
@@ -279,31 +362,35 @@ func _prepare(
 	)
 
 
-func _commit_cross_model(
-	source: GFSlotInventoryModel,
-	target: GFSlotInventoryModel
-) -> GFInventoryTransferResult:
+## 重新锁定并验证两侧模型及计划，再原子替换两侧候选和派发通知。
+## [br]
+## @api private
+func _commit_cross_model(source: GFSlotInventoryModel, target: GFSlotInventoryModel) -> GFInventoryTransferResult:
 	if not _lock_models(source, target):
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_BUSY,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			source.get_revision(),
-			target.get_revision()
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_BUSY,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				source.get_revision(),
+				target.get_revision()
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	if source.get_revision() != _source_revision or target.get_revision() != _target_revision:
 		_unlock_models(source, target)
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_STALE_REVISION,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			source.get_revision(),
-			target.get_revision()
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_STALE_REVISION,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				source.get_revision(),
+				target.get_revision()
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	var bundle: Dictionary = _build_cross_plan(source, target)
@@ -311,35 +398,46 @@ func _commit_cross_model(
 		_unlock_models(source, target)
 		return _result.duplicate_result()
 	if (
-		GFVariantData.get_option_string_name(bundle, "status")
-		!= GFInventoryTransferResult.STATUS_PREPARED
+		GFVariantData.get_option_string_name(bundle, "status") != GFInventoryTransferResult.STATUS_PREPARED
 		or GFVariantData.get_option_int(bundle, "accepted_amount") != _prepared_amount
 		or GFVariantData.get_option_string(bundle, "source_sha") != _prepared_source_sha
 		or GFVariantData.get_option_string(bundle, "plan_sha") != _prepared_plan_sha
 	):
 		_unlock_models(source, target)
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_STALE_PLAN,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			source.get_revision(),
-			target.get_revision()
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_STALE_PLAN,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				source.get_revision(),
+				target.get_revision()
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	var source_plan: Dictionary = GFVariantData.get_option_dictionary(bundle, "source_plan")
 	var target_plan: Dictionary = GFVariantData.get_option_dictionary(bundle, "target_plan")
-	source.apply_inventory_transfer_plan_for_framework(self, source_plan, true)
-	target.apply_inventory_transfer_plan_for_framework(self, target_plan, false)
-	_complete(_make_result(
-		GFInventoryTransferResult.STATUS_COMMITTED,
-		_prepare_result.get_item_id(),
-		_prepare_result.get_requested_amount(),
-		_prepared_amount,
-		source.get_revision(),
-		target.get_revision()
-	))
+	source.apply_inventory_transfer_plan_for_framework(
+		self,
+		source_plan,
+		true
+	)
+	target.apply_inventory_transfer_plan_for_framework(
+		self,
+		target_plan,
+		false
+	)
+	_complete(
+		_make_result(
+			GFInventoryTransferResult.STATUS_COMMITTED,
+			_prepare_result.get_item_id(),
+			_prepare_result.get_requested_amount(),
+			_prepared_amount,
+			source.get_revision(),
+			target.get_revision()
+		)
+	)
 	source.flush_inventory_transfer_events_for_framework(self)
 	target.flush_inventory_transfer_events_for_framework(self)
 	_emit_completed()
@@ -347,28 +445,35 @@ func _commit_cross_model(
 	return _result.duplicate_result()
 
 
+## 重新锁定并验证同一模型的计划，再替换候选、派发通知并返回终态。
+## [br]
+## @api private
 func _commit_same_model(model: GFSlotInventoryModel) -> GFInventoryTransferResult:
 	if not _lock_models(model, model):
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_BUSY,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			model.get_revision(),
-			model.get_revision()
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_BUSY,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				model.get_revision(),
+				model.get_revision()
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	if model.get_revision() != _source_revision:
 		_unlock_models(model, model)
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_STALE_REVISION,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			model.get_revision(),
-			model.get_revision()
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_STALE_REVISION,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				model.get_revision(),
+				model.get_revision()
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	var bundle: Dictionary = _build_same_plan(model)
@@ -376,43 +481,50 @@ func _commit_same_model(model: GFSlotInventoryModel) -> GFInventoryTransferResul
 		_unlock_models(model, model)
 		return _result.duplicate_result()
 	if (
-		GFVariantData.get_option_string_name(bundle, "status")
-		!= GFInventoryTransferResult.STATUS_PREPARED
+		GFVariantData.get_option_string_name(bundle, "status") != GFInventoryTransferResult.STATUS_PREPARED
 		or GFVariantData.get_option_int(bundle, "accepted_amount") != _prepared_amount
 		or GFVariantData.get_option_string(bundle, "source_sha") != _prepared_source_sha
 		or GFVariantData.get_option_string(bundle, "plan_sha") != _prepared_plan_sha
 	):
 		_unlock_models(model, model)
-		_complete(_make_result(
-			GFInventoryTransferResult.STATUS_STALE_PLAN,
-			_prepare_result.get_item_id(),
-			_prepare_result.get_requested_amount(),
-			0,
-			model.get_revision(),
-			model.get_revision()
-		))
+		_complete(
+			_make_result(
+				GFInventoryTransferResult.STATUS_STALE_PLAN,
+				_prepare_result.get_item_id(),
+				_prepare_result.get_requested_amount(),
+				0,
+				model.get_revision(),
+				model.get_revision()
+			)
+		)
 		_emit_completed()
 		return _result.duplicate_result()
 	var plan: Dictionary = GFVariantData.get_option_dictionary(bundle, "same_plan")
-	model.apply_inventory_transfer_plan_for_framework(self, plan, true)
-	_complete(_make_result(
-		GFInventoryTransferResult.STATUS_COMMITTED,
-		_prepare_result.get_item_id(),
-		_prepare_result.get_requested_amount(),
-		_prepared_amount,
-		model.get_revision(),
-		model.get_revision()
-	))
+	model.apply_inventory_transfer_plan_for_framework(
+		self,
+		plan,
+		true
+	)
+	_complete(
+		_make_result(
+			GFInventoryTransferResult.STATUS_COMMITTED,
+			_prepare_result.get_item_id(),
+			_prepare_result.get_requested_amount(),
+			_prepared_amount,
+			model.get_revision(),
+			model.get_revision()
+		)
+	)
 	model.flush_inventory_transfer_events_for_framework(self)
 	_emit_completed()
 	_unlock_models(model, model)
 	return _result.duplicate_result()
 
 
-func _build_cross_plan(
-	source: GFSlotInventoryModel,
-	target: GFSlotInventoryModel
-) -> Dictionary:
+## 组合来源和目标候选，并复核接受数量及最终计划摘要。
+## [br]
+## @api private
+func _build_cross_plan(source: GFSlotInventoryModel, target: GFSlotInventoryModel) -> Dictionary:
 	var initial_budget: Dictionary = _make_budget()
 	var initial_source: Dictionary = GFInventoryTransferPlanner.plan_source(
 		source,
@@ -429,14 +541,8 @@ func _build_cross_plan(
 	)
 	if source_status != GFInventoryTransferResult.STATUS_PREPARED:
 		return _failure_bundle(initial_source, source_status)
-	var requested_amount: int = GFVariantData.get_option_int(
-		initial_source,
-		"requested_amount"
-	)
-	var transferable_amount: int = GFVariantData.get_option_int(
-		initial_source,
-		"transferable_amount"
-	)
+	var requested_amount: int = GFVariantData.get_option_int(initial_source, "requested_amount")
+	var transferable_amount: int = GFVariantData.get_option_int(initial_source, "transferable_amount")
 	var initial_target: Dictionary = GFInventoryTransferPlanner.plan_target(
 		target,
 		self,
@@ -456,10 +562,7 @@ func _build_cross_plan(
 	)
 	if target_status != GFInventoryTransferResult.STATUS_PREPARED:
 		var failed_target: Dictionary = _failure_bundle(initial_target, target_status)
-		failed_target["item_id"] = GFVariantData.get_option_string_name(
-			initial_source,
-			"item_id"
-		)
+		failed_target["item_id"] = GFVariantData.get_option_string_name(initial_source, "item_id")
 		failed_target["requested_amount"] = requested_amount
 		return failed_target
 	var accepted_amount: int = GFVariantData.get_option_int(initial_target, "accepted_amount")
@@ -484,27 +587,24 @@ func _build_cross_plan(
 		true,
 		final_budget
 	)
-	if (
-		GFVariantData.get_option_string_name(source_plan, "status")
-		!= GFInventoryTransferResult.STATUS_PREPARED
-		or GFVariantData.get_option_string_name(target_plan, "status")
-		!= GFInventoryTransferResult.STATUS_PREPARED
-	):
+	if (GFVariantData.get_option_string_name(source_plan, "status") != GFInventoryTransferResult.STATUS_PREPARED or GFVariantData.get_option_string_name(target_plan, "status") != GFInventoryTransferResult.STATUS_PREPARED):
 		return {
 			"status": GFInventoryTransferResult.STATUS_STALE_PLAN,
 			"item_id": GFVariantData.get_option_string_name(initial_source, "item_id"),
 			"requested_amount": requested_amount,
 			"accepted_amount": 0,
 		}
-	var plan_sha: String = _plan_sha([
-		GFVariantData.get_option_string(source_plan, "before_sha"),
-		GFVariantData.get_option_string(source_plan, "after_sha"),
-		GFVariantData.get_option_string(source_plan, "config_sha"),
-		GFVariantData.get_option_string(target_plan, "before_sha"),
-		GFVariantData.get_option_string(target_plan, "after_sha"),
-		GFVariantData.get_option_string(target_plan, "config_sha"),
-		accepted_amount,
-	])
+	var plan_sha: String = _plan_sha(
+		[
+			GFVariantData.get_option_string(source_plan, "before_sha"),
+			GFVariantData.get_option_string(source_plan, "after_sha"),
+			GFVariantData.get_option_string(source_plan, "config_sha"),
+			GFVariantData.get_option_string(target_plan, "before_sha"),
+			GFVariantData.get_option_string(target_plan, "after_sha"),
+			GFVariantData.get_option_string(target_plan, "config_sha"),
+			accepted_amount,
+		]
+	)
 	return {
 		"status": GFInventoryTransferResult.STATUS_PREPARED,
 		"item_id": GFVariantData.get_option_string_name(source_plan, "item_id"),
@@ -517,6 +617,9 @@ func _build_cross_plan(
 	}
 
 
+## 使用同模型规划器创建候选并计算来源与计划摘要。
+## [br]
+## @api private
 func _build_same_plan(model: GFSlotInventoryModel) -> Dictionary:
 	var plan: Dictionary = GFInventoryTransferPlanner.plan_same_model(
 		model,
@@ -541,15 +644,20 @@ func _build_same_plan(model: GFSlotInventoryModel) -> Dictionary:
 		"accepted_amount": GFVariantData.get_option_int(plan, "accepted_amount"),
 		"same_plan": plan,
 		"source_sha": GFVariantData.get_option_string(plan, "before_sha"),
-		"plan_sha": _plan_sha([
-			GFVariantData.get_option_string(plan, "before_sha"),
-			GFVariantData.get_option_string(plan, "after_sha"),
-			GFVariantData.get_option_string(plan, "config_sha"),
-			GFVariantData.get_option_int(plan, "accepted_amount"),
-		]),
+		"plan_sha": _plan_sha(
+			[
+				GFVariantData.get_option_string(plan, "before_sha"),
+				GFVariantData.get_option_string(plan, "after_sha"),
+				GFVariantData.get_option_string(plan, "config_sha"),
+				GFVariantData.get_option_int(plan, "accepted_amount"),
+			]
+		),
 	}
 
 
+## 将失败计划规范为状态、物品 ID、请求数量和零接受量的结果。
+## [br]
+## @api private
 func _failure_bundle(plan: Dictionary, status: StringName) -> Dictionary:
 	return {
 		"status": status,
@@ -563,6 +671,9 @@ func _failure_bundle(plan: Dictionary, status: StringName) -> Dictionary:
 	}
 
 
+## 将 commit 重入尝试封闭为 BUSY 终态并发出一次完成信号。
+## [br]
+## @api private
 func _complete_reentrant_commit() -> GFInventoryTransferResult:
 	var source: GFSlotInventoryModel = _get_source()
 	var target: GFSlotInventoryModel = _get_target()
@@ -571,22 +682,24 @@ func _complete_reentrant_commit() -> GFInventoryTransferResult:
 	if source != null and target != null:
 		source_revision = source.get_revision()
 		target_revision = target.get_revision()
-	_complete(_make_result(
-		GFInventoryTransferResult.STATUS_BUSY,
-		_prepare_result.get_item_id(),
-		_prepare_result.get_requested_amount(),
-		0,
-		source_revision,
-		target_revision
-	))
+	_complete(
+		_make_result(
+			GFInventoryTransferResult.STATUS_BUSY,
+			_prepare_result.get_item_id(),
+			_prepare_result.get_requested_amount(),
+			0,
+			source_revision,
+			target_revision
+		)
+	)
 	_emit_completed()
 	return _result.duplicate_result()
 
 
-func _lock_models(
-	source: GFSlotInventoryModel,
-	target: GFSlotInventoryModel
-) -> bool:
+## 按实例 ID 顺序取得一个或两个模型锁；第二把锁失败时回滚第一把。
+## [br]
+## @api private
+func _lock_models(source: GFSlotInventoryModel, target: GFSlotInventoryModel) -> bool:
 	if source == target:
 		return source.lock_inventory_transfer_for_framework(self)
 	var first: GFSlotInventoryModel = source
@@ -602,10 +715,10 @@ func _lock_models(
 	return true
 
 
-func _unlock_models(
-	source: GFSlotInventoryModel,
-	target: GFSlotInventoryModel
-) -> void:
+## 按加锁时相反的顺序释放一个或两个模型锁。
+## [br]
+## @api private
+func _unlock_models(source: GFSlotInventoryModel, target: GFSlotInventoryModel) -> void:
 	if source == target:
 		source.unlock_inventory_transfer_for_framework(self)
 		return
@@ -618,6 +731,9 @@ func _unlock_models(
 	first.unlock_inventory_transfer_for_framework(self)
 
 
+## 从弱引用取得来源库存，并检查其脚本类型。
+## [br]
+## @api private
 func _get_source() -> GFSlotInventoryModel:
 	if _source_ref == null:
 		return null
@@ -628,6 +744,9 @@ func _get_source() -> GFSlotInventoryModel:
 	return null
 
 
+## 从弱引用取得目标库存，并检查其脚本类型。
+## [br]
+## @api private
 func _get_target() -> GFSlotInventoryModel:
 	if _target_ref == null:
 		return null
@@ -638,6 +757,9 @@ func _get_target() -> GFSlotInventoryModel:
 	return null
 
 
+## 构造闭合的类型化结果，先规范数量再调用一次性配置接口。
+## [br]
+## @api private
 func _make_result(
 	status: StringName,
 	item_id: StringName,
@@ -651,7 +773,11 @@ func _make_result(
 		status,
 		item_id,
 		maxi(requested_amount, 0),
-		clampi(transferred_amount, 0, maxi(requested_amount, 0)),
+		clampi(
+			transferred_amount,
+			0,
+			maxi(requested_amount, 0)
+		),
 		_source_slot,
 		_target_slot,
 		source_revision,
@@ -661,11 +787,17 @@ func _make_result(
 	return result
 
 
+## 保存终态结果的隔离副本；重复完成会触发断言。
+## [br]
+## @api private
 func _complete(result: GFInventoryTransferResult) -> void:
 	assert(_result == null)
 	_result = result.duplicate_result()
 
 
+## 仅在已有终态且尚未发出时派发 completed 信号。
+## [br]
+## @api private
 func _emit_completed() -> void:
 	if _result == null or _completion_emitted:
 		return
@@ -673,6 +805,9 @@ func _emit_completed() -> void:
 	completed.emit(_result.duplicate_result())
 
 
+## 创建包含槽位、值项、字节、递归路径及失败标记的规划预算。
+## [br]
+## @api private
 func _make_budget() -> Dictionary:
 	return {
 		"slots": 0,
@@ -683,5 +818,8 @@ func _make_budget() -> Dictionary:
 	}
 
 
+## 对计划摘要组成项的序列化文本计算 SHA-256。
+## [br]
+## @api private
 func _plan_sha(parts: Array) -> String:
 	return var_to_str(parts).sha256_text()

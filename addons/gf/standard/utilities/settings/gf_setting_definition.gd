@@ -180,6 +180,10 @@ func duplicate_definition() -> GFSettingDefinition:
 
 # --- 私有/辅助方法 ---
 
+## 将 Variant、Vector2i 或带 x/y 字段的字典转换为 Vector2。
+## [br]
+## @api private
+## [br]
 func _coerce_vector2(value: Variant) -> Vector2:
 	if value is Vector2:
 		var vector2: Vector2 = value
@@ -190,28 +194,55 @@ func _coerce_vector2(value: Variant) -> Vector2:
 	if value is Dictionary:
 		var data: Dictionary = value
 		return Vector2(
-			GFVariantData.get_option_float(data, "x", 0.0),
-			GFVariantData.get_option_float(data, "y", 0.0)
+			GFVariantData.get_option_float(
+				data,
+				"x",
+				0.0
+			),
+			GFVariantData.get_option_float(
+				data,
+				"y",
+				0.0
+			)
 		)
 	return Vector2.ZERO
 
 
+## 将 Variant、Vector2 或带 x/y 字段的字典转换为 Vector2i。
+## [br]
+## @api private
+## [br]
 func _coerce_vector2i(value: Variant) -> Vector2i:
 	if value is Vector2i:
 		var vector2i: Vector2i = value
 		return vector2i
 	if value is Vector2:
 		var vector2: Vector2 = value
-		return Vector2i(roundi(vector2.x), roundi(vector2.y))
+		return Vector2i(
+			roundi(vector2.x),
+			roundi(vector2.y)
+		)
 	if value is Dictionary:
 		var data: Dictionary = value
 		return Vector2i(
-			GFVariantData.get_option_int(data, "x", 0),
-			GFVariantData.get_option_int(data, "y", 0)
+			GFVariantData.get_option_int(
+				data,
+				"x",
+				0
+			),
+			GFVariantData.get_option_int(
+				data,
+				"y",
+				0
+			)
 		)
 	return Vector2i.ZERO
 
 
+## 将 Variant、带 r/g/b/a 字段的字典或颜色文本转换为 Color。
+## [br]
+## @api private
+## [br]
 func _coerce_color(value: Variant) -> Color:
 	if value is Color:
 		var color: Color = value
@@ -219,10 +250,26 @@ func _coerce_color(value: Variant) -> Color:
 	if value is Dictionary:
 		var data: Dictionary = value
 		return Color(
-			GFVariantData.get_option_float(data, "r", 1.0),
-			GFVariantData.get_option_float(data, "g", 1.0),
-			GFVariantData.get_option_float(data, "b", 1.0),
-			GFVariantData.get_option_float(data, "a", 1.0)
+			GFVariantData.get_option_float(
+				data,
+				"r",
+				1.0
+			),
+			GFVariantData.get_option_float(
+				data,
+				"g",
+				1.0
+			),
+			GFVariantData.get_option_float(
+				data,
+				"b",
+				1.0
+			),
+			GFVariantData.get_option_float(
+				data,
+				"a",
+				1.0
+			)
 		)
 	if typeof(value) == TYPE_STRING:
 		return Color(GFVariantData.to_text(value))

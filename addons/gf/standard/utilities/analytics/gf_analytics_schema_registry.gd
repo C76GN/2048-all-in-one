@@ -17,23 +17,79 @@ extends Resource
 
 # --- 常量 ---
 
+## 单个 Registry 可注册的事件 Schema 总数上限。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_COUNT: int = 1024
+
+## 同一事件名下可注册的精确版本数量上限。
+## [br]
+## @api private
+## [br]
 const _MAX_VERSIONS_PER_EVENT: int = 32
+
+## 注册与查询接受的最大 schema_version。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_VERSION: int = 2_147_483_647
+
+## 所有已注册 Schema 共用的图节点累计上限。
+## [br]
+## @api private
+## [br]
 const _MAX_TOTAL_GRAPH_NODES: int = 65_536
+
+## 所有已注册 Schema 共用的 metadata/default 辅助节点累计上限。
+## [br]
+## @api private
+## [br]
 const _MAX_TOTAL_AUXILIARY_NODES: int = 131_072
+
+## 所有已注册 Schema 共用的定义文本 UTF-8 字节累计上限。
+## [br]
+## @api private
+## [br]
 const _MAX_TOTAL_TEXT_BYTES: int = 16 * 1024 * 1024
-const _GF_ANALYTICS_EVENT_SCHEMA_SCRIPT = preload(
-	"res://addons/gf/standard/utilities/analytics/gf_analytics_event_schema.gd"
-)
+
+## 注册表接受的内置 GFAnalyticsEventSchema 脚本资源。
+## [br]
+## @api private
+## [br]
+const _GF_ANALYTICS_EVENT_SCHEMA_SCRIPT = preload("res://addons/gf/standard/utilities/analytics/gf_analytics_event_schema.gd")
 
 
 # --- 私有变量 ---
 
+## 按事件名再按精确 schema_version 保存的隔离 Schema 副本。
+## [br]
+## @api private
+## [br]
 var _schemas_by_event: Dictionary = {}
+
+## 当前注册的 Schema 总数缓存。
+## [br]
+## @api private
+## [br]
 var _schema_count: int = 0
+
+## 当前所有注册定义占用的图节点累计数。
+## [br]
+## @api private
+## [br]
 var _registered_graph_nodes: int = 0
+
+## 当前所有注册定义占用的辅助节点累计数。
+## [br]
+## @api private
+## [br]
 var _registered_auxiliary_nodes: int = 0
+
+## 当前所有注册定义占用的文本 UTF-8 字节累计数。
+## [br]
+## @api private
+## [br]
 var _registered_text_bytes: int = 0
 
 
@@ -54,22 +110,18 @@ var _registered_text_bytes: int = 0
 ## @schema return: Dictionary with ok, reason, event_name, schema_version, registered_count, and validation.
 func register_schema(schema: GFAnalyticsEventSchema) -> Dictionary:
 	if schema == null:
-		var missing_report: GFValidationReport = GFValidationReport.new(
-			"GFAnalyticsSchemaRegistry.register_schema"
+		var missing_report: GFValidationReport = GFValidationReport.new("GFAnalyticsSchemaRegistry.register_schema")
+		var _missing_issue: RefCounted = missing_report.add_error(&"missing_schema", "Analytics event schema is required.")
+		return _make_registration_result(
+			false,
+			"invalid_schema",
+			&"",
+			0,
+			missing_report
 		)
-		var _missing_issue: RefCounted = missing_report.add_error(
-			&"missing_schema",
-			"Analytics event schema is required."
-		)
-		return _make_registration_result(false, "invalid_schema", &"", 0, missing_report)
 	if schema.get_script() != _GF_ANALYTICS_EVENT_SCHEMA_SCRIPT:
-		var unsupported_report: GFValidationReport = GFValidationReport.new(
-			"GFAnalyticsSchemaRegistry.register_schema"
-		)
-		var _unsupported_issue: RefCounted = unsupported_report.add_error(
-			&"unsupported_schema_definition_type",
-			"Analytics registry only accepts the built-in GFAnalyticsEventSchema script."
-		)
+		var unsupported_report: GFValidationReport = GFValidationReport.new("GFAnalyticsSchemaRegistry.register_schema")
+		var _unsupported_issue: RefCounted = unsupported_report.add_error(&"unsupported_schema_definition_type", "Analytics registry only accepts the built-in GFAnalyticsEventSchema script.")
 		return _make_registration_result(
 			false,
 			"invalid_schema",
@@ -100,18 +152,14 @@ func register_schema(schema: GFAnalyticsEventSchema) -> Dictionary:
 			&"registry_full",
 			"Analytics schema registry is full.",
 			schema,
-			{
-				"max_schema_count": _MAX_SCHEMA_COUNT,
-			}
+			{ "max_schema_count": _MAX_SCHEMA_COUNT, }
 		)
 	if bucket.size() >= _MAX_VERSIONS_PER_EVENT:
 		return _make_registration_failure(
 			&"version_limit_reached",
 			"Analytics event schema version limit is reached.",
 			schema,
-			{
-				"max_versions_per_event": _MAX_VERSIONS_PER_EVENT,
-			}
+			{ "max_versions_per_event": _MAX_VERSIONS_PER_EVENT, }
 		)
 
 	var footprint: Dictionary = schema.get_validated_definition_footprint_for_framework()
@@ -168,7 +216,11 @@ func register_schema(schema: GFAnalyticsEventSchema) -> Dictionary:
 ## [br]
 ## @return 已注册时返回 true。
 func has_schema(event_name: StringName, schema_version: int) -> bool:
-	if event_name == &"" or schema_version <= 0 or schema_version > _MAX_SCHEMA_VERSION:
+	if (
+		event_name == &""
+		or schema_version <= 0
+		or schema_version > _MAX_SCHEMA_VERSION
+	):
 		return false
 	return _get_event_bucket(event_name).has(schema_version)
 
@@ -184,10 +236,7 @@ func has_schema(event_name: StringName, schema_version: int) -> bool:
 ## @param schema_version: 1..2_147_483_647 范围内的精确版本。
 ## [br]
 ## @return 已注册 Schema 的副本；不存在时返回 null。
-func get_schema(
-	event_name: StringName,
-	schema_version: int
-) -> GFAnalyticsEventSchema:
+func get_schema(event_name: StringName, schema_version: int) -> GFAnalyticsEventSchema:
 	var stored_schema: GFAnalyticsEventSchema = _get_stored_schema(event_name, schema_version)
 	if stored_schema == null:
 		return null
@@ -244,21 +293,16 @@ func validate(
 	var stored_schema: GFAnalyticsEventSchema = _get_stored_schema(event_name, schema_version)
 	if stored_schema == null:
 		var missing_report: GFValidationReport = GFValidationReport.new(
-			"analytics:%s@%d" % [String(event_name), schema_version],
-			{
-				"event_name": String(event_name),
-				"schema_version": schema_version,
-			}
+			"analytics:%s@%d"
+			% [String(event_name), schema_version],
+			{ "event_name": String(event_name), "schema_version": schema_version, }
 		)
 		var _missing_issue: RefCounted = missing_report.add_error(
 			&"schema_not_registered",
 			"Exact analytics event schema version is not registered.",
 			String(event_name),
 			"properties",
-			{
-				"event_name": String(event_name),
-				"schema_version": schema_version,
-			}
+			{ "event_name": String(event_name), "schema_version": schema_version, }
 		)
 		return missing_report
 	return stored_schema.validate_registered_properties_for_framework(properties, options)
@@ -282,10 +326,7 @@ func get_debug_snapshot() -> Dictionary:
 
 	var event_summaries: Array[Dictionary] = []
 	for event_name_text: String in event_names:
-		event_summaries.append({
-			"event_name": event_name_text,
-			"versions": get_versions(StringName(event_name_text)),
-		})
+		event_summaries.append({ "event_name": event_name_text, "versions": get_versions(StringName(event_name_text)), })
 	return {
 		"event_count": _schemas_by_event.size(),
 		"schema_count": _schema_count,
@@ -303,6 +344,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 读取事件名对应的版本字典；缺失或类型不符时返回空字典。
+## [br]
+## @api private
+## [br]
 func _get_event_bucket(event_name: StringName) -> Dictionary:
 	var bucket_value: Variant = _schemas_by_event.get(event_name)
 	if bucket_value is Dictionary:
@@ -311,11 +356,16 @@ func _get_event_bucket(event_name: StringName) -> Dictionary:
 	return {}
 
 
-func _get_stored_schema(
-	event_name: StringName,
-	schema_version: int
-) -> GFAnalyticsEventSchema:
-	if event_name == &"" or schema_version <= 0 or schema_version > _MAX_SCHEMA_VERSION:
+## 验证事件名与版本范围后读取对应已注册 Schema 实例；缺失时返回 null。
+## [br]
+## @api private
+## [br]
+func _get_stored_schema(event_name: StringName, schema_version: int) -> GFAnalyticsEventSchema:
+	if (
+		event_name == &""
+		or schema_version <= 0
+		or schema_version > _MAX_SCHEMA_VERSION
+	):
 		return null
 	var bucket: Dictionary = _get_event_bucket(event_name)
 	var schema_value: Variant = bucket.get(schema_version)
@@ -325,6 +375,10 @@ func _get_stored_schema(
 	return null
 
 
+## 构造包含事件名、版本和可选 metadata 的错误报告，再封装注册失败结果。
+## [br]
+## @api private
+## [br]
 func _make_registration_failure(
 	kind: StringName,
 	message: String,
@@ -332,11 +386,9 @@ func _make_registration_failure(
 	metadata: Dictionary = {}
 ) -> Dictionary:
 	var report: GFValidationReport = GFValidationReport.new(
-		"analytics:%s@%d" % [String(schema.event_name), schema.schema_version],
-		{
-			"event_name": String(schema.event_name),
-			"schema_version": schema.schema_version,
-		}
+		"analytics:%s@%d"
+		% [String(schema.event_name), schema.schema_version],
+		{ "event_name": String(schema.event_name), "schema_version": schema.schema_version, }
 	)
 	var issue_metadata: Dictionary = metadata.duplicate(true)
 	issue_metadata["event_name"] = String(schema.event_name)
@@ -357,6 +409,10 @@ func _make_registration_failure(
 	)
 
 
+## 生成带注册状态、事件版本、当前计数和校验报告字典的结果。
+## [br]
+## @api private
+## [br]
 func _make_registration_result(
 	ok: bool,
 	reason: String,

@@ -25,6 +25,8 @@ signal slot_changed(slot_index: int)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param slot_index: 变化的槽位索引。
 ## [br]
 ## @param before_stack_data: 变化前的槽位堆叠字典；空槽为 `{}`。
@@ -34,7 +36,11 @@ signal slot_changed(slot_index: int)
 ## @schema before_stack_data: Dictionary，GFInventoryStack.to_dict() 形状的槽位快照；空槽为空字典。
 ## [br]
 ## @schema after_stack_data: Dictionary，GFInventoryStack.to_dict() 形状的槽位快照；空槽为空字典。
-signal slot_state_changed(slot_index: int, before_stack_data: Dictionary, after_stack_data: Dictionary)
+signal slot_state_changed(
+	slot_index: int,
+	before_stack_data: Dictionary,
+	after_stack_data: Dictionary
+)
 
 ## 槽位从空变为有内容时发出。
 ## [br]
@@ -62,23 +68,35 @@ signal slot_emptied(slot_index: int, previous_stack_data: Dictionary)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param slot_index: 物品加入的槽位索引。
 ## [br]
 ## @param item_id: 加入的物品 ID。
 ## [br]
 ## @param amount: 实际加入数量。
-signal item_added(slot_index: int, item_id: StringName, amount: int)
+signal item_added(
+	slot_index: int,
+	item_id: StringName,
+	amount: int
+)
 
 ## 物品从槽位移除后发出。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param slot_index: 物品移除的槽位索引。
 ## [br]
 ## @param item_id: 移除的物品 ID。
 ## [br]
 ## @param amount: 实际移除数量。
-signal item_removed(slot_index: int, item_id: StringName, amount: int)
+signal item_removed(
+	slot_index: int,
+	item_id: StringName,
+	amount: int
+)
 
 ## 库存整体发生变化时发出。
 ## [br]
@@ -114,9 +132,11 @@ var slot_definitions: Array[GFInventorySlotDefinition]:
 			return
 		if value.size() != _slots.size():
 			push_error(
-				"[GFSlotInventoryModel] slot_definitions 失败：规则数量必须与槽位数量一致"
-				+ "（expected=%d, actual=%d）。请先调用 set_slot_count() 调整槽位。"
-				% [_slots.size(), value.size()]
+				"[GFSlotInventoryModel][slot_inventory_model.slot_definition_count_mismatch] slot_definitions failed: the rule count must match the slot count."
+				+ (
+					" (expected=%d, actual=%d). Call set_slot_count() first to resize the slots."
+					% [_slots.size(), value.size()]
+				)
 			)
 			return
 		if _same_slot_definition_array(_slot_definitions, value):
@@ -145,20 +165,79 @@ var default_slot_count: int = 0
 
 # --- 私有变量 ---
 
+## 按槽位索引保存堆叠或空槽 null。
+## [br]
+## @api private
 var _slots: Array = []
+
+## 可选物品定义注册表。
+## [br]
+## @api private
 var _registry: GFInventoryItemRegistry = null
+
+## 是否允许自动增加新槽位。
+## [br]
+## @api private
 var _allow_growth: bool = false
+
+## 与槽位数量对应的可选接收规则。
+## [br]
+## @api private
 var _slot_definitions: Array[GFInventorySlotDefinition] = []
+
+## 按物品 ID 缓存的槽位索引。
+## [br]
+## @api private
 var _item_slot_index: Dictionary = {}
+
+## 标记物品到槽位索引缓存是否需要重建。
+## [br]
+## @api private
 var _index_dirty: bool = true
+
+## 库存内容、结构或转移配置的变更版本。
+## [br]
+## @api private
 var _revision: int = 0
+
+## 当前同步变更调用的嵌套深度。
+## [br]
+## @api private
 var _mutation_depth: int = 0
+
+## 标记库存变更通知是否正在派发。
+## [br]
+## @api private
 var _is_emitting_inventory_events: bool = false
+
+## 当前转移协调锁持有者的弱引用。
+## [br]
+## @api private
 var _transfer_lock_owner: WeakRef = null
+
+## 标记当前变更结束时是否要发出整体库存变更通知。
+## [br]
+## @api private
 var _inventory_changed_pending: bool = false
+
+## 按槽位索引合并保存的待派发前后快照。
+## [br]
+## @api private
 var _pending_slot_changes: Dictionary = {}
+
+## 待派发槽位变更的首次发生顺序。
+## [br]
+## @api private
 var _pending_slot_change_order: Array[int] = []
+
+## 待派发的物品加入事件数据。
+## [br]
+## @api private
 var _pending_item_added_events: Array[Dictionary] = []
+
+## 待派发的物品移除事件数据。
+## [br]
+## @api private
 var _pending_item_removed_events: Array[Dictionary] = []
 
 
@@ -232,7 +311,12 @@ func set_slot_count(count: int, preserve_existing: bool = true) -> void:
 	var next_count: int = maxi(count, 0)
 	var structure_changed: bool = next_count != _slots.size()
 	var definition_structure_changed: bool = next_count != _slot_definitions.size()
-	var before_slots: Array[Dictionary] = _snapshot_slots(maxi(_slots.size(), next_count))
+	var before_slots: Array[Dictionary] = _snapshot_slots(
+		maxi(
+			_slots.size(),
+			next_count
+		)
+	)
 	var next_slots: Array = []
 	for index: int in range(next_count):
 		if preserve_existing and index < _slots.size():
@@ -242,7 +326,11 @@ func set_slot_count(count: int, preserve_existing: bool = true) -> void:
 	_slots = next_slots
 	_resize_slot_definitions(next_count)
 	for index: int in range(before_slots.size()):
-		_record_slot_change(index, before_slots[index], _snapshot_slot_data(index))
+		_record_slot_change(
+			index,
+			before_slots[index],
+			_snapshot_slot_data(index)
+		)
 	if structure_changed or definition_structure_changed:
 		_mark_inventory_changed()
 	_end_inventory_mutation()
@@ -283,7 +371,7 @@ func set_slot_definition(slot_index: int, definition: GFInventorySlotDefinition)
 	if not is_valid_slot(slot_index):
 		return false
 	if _slot_definitions.size() != _slots.size():
-		push_error("[GFSlotInventoryModel] set_slot_definition 失败：槽位规则内部结构与槽位数量不一致。")
+		push_error("[GFSlotInventoryModel][slot_inventory_model.invalid_slot_definition_structure] set_slot_definition failed: the internal slot rule structure does not match the slot count.")
 		return false
 	if _slot_definitions[slot_index] == definition:
 		return true
@@ -326,11 +414,19 @@ func can_accept_item_at_slot(
 	item_id: StringName,
 	instance_data: Dictionary = {}
 ) -> bool:
-	if not is_valid_slot(slot_index) or item_id == &"" or not _accepts_item(item_id):
+	if (
+		not is_valid_slot(slot_index)
+		or item_id == &""
+		or not _accepts_item(item_id)
+	):
 		return false
 
 	var normalized_data: Dictionary = _normalize_instance_data(item_id, instance_data)
-	return _slot_accepts_item(slot_index, item_id, normalized_data)
+	return _slot_accepts_item(
+		slot_index,
+		item_id,
+		normalized_data
+	)
 
 
 ## 获取槽位堆叠副本。
@@ -422,7 +518,11 @@ func clear() -> void:
 	var before_slots: Array[Dictionary] = _snapshot_slots(_slots.size())
 	for index: int in range(_slots.size()):
 		_slots[index] = null
-		_record_slot_change(index, before_slots[index], _snapshot_slot_data(index))
+		_record_slot_change(
+			index,
+			before_slots[index],
+			_snapshot_slot_data(index)
+		)
 	_end_inventory_mutation()
 
 
@@ -451,23 +551,55 @@ func add_item(
 	partial_add: bool = true
 ) -> GFInventoryOperationResult:
 	if item_id == &"" or amount <= 0:
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"invalid_request")
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"invalid_request"
+		)
 	if not _accepts_item(item_id):
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"item_not_registered")
-	if not partial_add and get_remaining_capacity_for_item(item_id, instance_data) < amount:
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"not_enough_space")
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"item_not_registered"
+		)
 	if not _begin_inventory_mutation("add_item"):
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"reentrant_mutation")
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"reentrant_mutation"
+		)
 
+	var original_slots: Array = _slots
+	var original_definitions: Array[GFInventorySlotDefinition] = _slot_definitions
+	if not partial_add:
+		_slots = []
+		for stack_value: Variant in original_slots:
+			var stack: GFInventoryStack = _get_inventory_stack_value(stack_value)
+			_slots.append(stack.duplicate_stack() if stack != null else null)
+		_slot_definitions = original_definitions.duplicate()
 	var normalized_data: Dictionary = _normalize_instance_data(item_id, instance_data)
 	var remaining: int = amount
 	for slot_index: int in _ordered_slot_indices(start_slot):
-		remaining = _try_add_to_existing_stack(slot_index, item_id, remaining, normalized_data)
+		remaining = _try_add_to_existing_stack(
+			slot_index,
+			item_id,
+			remaining,
+			normalized_data
+		)
 		if remaining <= 0:
 			_end_inventory_mutation()
 			return GFInventoryOperationResult.success(item_id, amount)
 
-	while remaining > 0 and (_has_empty_slot_for_item(item_id, normalized_data) or allow_growth):
+	while (
+		remaining > 0
+		and (
+			_has_empty_slot_for_item(item_id, normalized_data)
+			or allow_growth
+		)
+	):
 		if not _can_create_new_stack(item_id):
 			break
 		var empty_slot: int = _find_empty_slot_for_item(item_id, normalized_data)
@@ -477,12 +609,32 @@ func add_item(
 			empty_slot = _slots.size() - 1
 		if empty_slot == -1:
 			break
-		remaining = _try_add_to_empty_slot(empty_slot, item_id, remaining, normalized_data)
+		remaining = _try_add_to_empty_slot(
+			empty_slot,
+			item_id,
+			remaining,
+			normalized_data
+		)
 
 	var accepted: int = amount - remaining
 	var reason: StringName = &"ok" if remaining <= 0 else &"not_enough_space"
+	if not partial_add and remaining > 0:
+		_slots = original_slots
+		_slot_definitions = original_definitions
+		_mark_index_dirty()
+		_inventory_changed_pending = false
+		_pending_slot_changes.clear()
+		_pending_slot_change_order.clear()
+		_pending_item_added_events.clear()
+		_pending_item_removed_events.clear()
+		accepted = 0
 	_end_inventory_mutation()
-	return GFInventoryOperationResult.partial(item_id, amount, accepted, reason)
+	return GFInventoryOperationResult.partial(
+		item_id,
+		amount,
+		accepted,
+		reason
+	)
 
 
 ## 添加物品到指定槽位。
@@ -507,32 +659,103 @@ func add_item_to_slot(
 	instance_data: Dictionary = {}
 ) -> GFInventoryOperationResult:
 	if not is_valid_slot(slot_index):
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"invalid_slot", -1, slot_index)
-	if item_id == &"" or amount <= 0 or not _accepts_item(item_id):
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"invalid_request", -1, slot_index)
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"invalid_slot",
+			-1,
+			slot_index
+		)
+	if (
+		item_id == &""
+		or amount <= 0
+		or not _accepts_item(item_id)
+	):
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"invalid_request",
+			-1,
+			slot_index
+		)
 	if not _begin_inventory_mutation("add_item_to_slot"):
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"reentrant_mutation", -1, slot_index)
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"reentrant_mutation",
+			-1,
+			slot_index
+		)
 
 	var normalized_data: Dictionary = _normalize_instance_data(item_id, instance_data)
-	if not _slot_accepts_item(slot_index, item_id, normalized_data):
+	if not _slot_accepts_item(
+		slot_index,
+		item_id,
+		normalized_data
+	):
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"slot_rejects_item", -1, slot_index)
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"slot_rejects_item",
+			-1,
+			slot_index
+		)
 
 	var stack: GFInventoryStack = _get_stack_ref(slot_index)
 	var remaining: int = amount
 	if stack == null:
 		if not _can_create_new_stack(item_id):
 			_end_inventory_mutation()
-			return GFInventoryOperationResult.partial(item_id, amount, 0, &"stack_count_limit", -1, slot_index)
-		remaining = _try_add_to_empty_slot(slot_index, item_id, remaining, normalized_data)
-	elif stack.can_merge(item_id, normalized_data, registry):
-		remaining = _try_add_to_existing_stack(slot_index, item_id, remaining, normalized_data)
+			return GFInventoryOperationResult.partial(
+				item_id,
+				amount,
+				0,
+				&"stack_count_limit",
+				-1,
+				slot_index
+			)
+		remaining = _try_add_to_empty_slot(
+			slot_index,
+			item_id,
+			remaining,
+			normalized_data
+		)
+	elif stack.can_merge(
+		item_id,
+		normalized_data,
+		registry
+	):
+		remaining = _try_add_to_existing_stack(
+			slot_index,
+			item_id,
+			remaining,
+			normalized_data
+		)
 	else:
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"incompatible_stack", -1, slot_index)
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"incompatible_stack",
+			-1,
+			slot_index
+		)
 
 	_end_inventory_mutation()
-	return GFInventoryOperationResult.partial(item_id, amount, amount - remaining, &"ok", -1, slot_index)
+	return GFInventoryOperationResult.partial(
+		item_id,
+		amount,
+		amount - remaining,
+		&"ok",
+		-1,
+		slot_index
+	)
 
 
 ## 从库存移除物品。
@@ -560,23 +783,46 @@ func remove_item(
 	partial_remove: bool = true
 ) -> GFInventoryOperationResult:
 	if item_id == &"" or amount <= 0:
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"invalid_request")
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"invalid_request"
+		)
 	var normalized_data: Dictionary = _normalize_instance_data(item_id, instance_data)
 	if not partial_remove and get_item_total(item_id, normalized_data) < amount:
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"not_enough_items")
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"not_enough_items"
+		)
 	if not _begin_inventory_mutation("remove_item"):
-		return GFInventoryOperationResult.partial(item_id, amount, 0, &"reentrant_mutation")
+		return GFInventoryOperationResult.partial(
+			item_id,
+			amount,
+			0,
+			&"reentrant_mutation"
+		)
 
 	var remaining: int = amount
 	for slot_index: int in _ordered_slot_indices(start_slot):
 		var stack: GFInventoryStack = _get_stack_ref(slot_index)
-		if stack == null or not stack.can_merge(item_id, normalized_data, registry):
+		if stack == null or not stack.can_merge(
+			item_id,
+			normalized_data,
+			registry
+		):
 			continue
 		var before_stack_data: Dictionary = _snapshot_slot_data(slot_index)
 		var removed: int = stack.remove_amount(remaining)
 		remaining -= removed
 		if removed > 0:
-			_record_item_removed(slot_index, item_id, removed)
+			_record_item_removed(
+				slot_index,
+				item_id,
+				removed
+			)
 			if stack.is_empty():
 				_slots[slot_index] = null
 			_record_slot_after_change(slot_index, before_stack_data)
@@ -587,7 +833,12 @@ func remove_item(
 	var accepted: int = amount - remaining
 	var reason: StringName = &"ok" if remaining <= 0 else &"not_enough_items"
 	_end_inventory_mutation()
-	return GFInventoryOperationResult.partial(item_id, amount, accepted, reason)
+	return GFInventoryOperationResult.partial(
+		item_id,
+		amount,
+		accepted,
+		reason
+	)
 
 
 ## 从指定槽位移除物品。
@@ -601,21 +852,43 @@ func remove_item(
 ## @return: 操作结果。
 func remove_item_from_slot(slot_index: int, amount: int = 1) -> GFInventoryOperationResult:
 	if not _begin_inventory_mutation("remove_item_from_slot"):
-		return GFInventoryOperationResult.partial(&"", amount, 0, &"reentrant_mutation", slot_index)
+		return GFInventoryOperationResult.partial(
+			&"",
+			amount,
+			0,
+			&"reentrant_mutation",
+			slot_index
+		)
 	var stack: GFInventoryStack = _get_stack_ref(slot_index)
 	if stack == null or amount <= 0:
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(&"", amount, 0, &"invalid_slot", slot_index)
+		return GFInventoryOperationResult.partial(
+			&"",
+			amount,
+			0,
+			&"invalid_slot",
+			slot_index
+		)
 	var item_id: StringName = stack.item_id
 	var before_stack_data: Dictionary = _snapshot_slot_data(slot_index)
 	var removed: int = stack.remove_amount(amount)
 	if stack.is_empty():
 		_slots[slot_index] = null
 	if removed > 0:
-		_record_item_removed(slot_index, item_id, removed)
+		_record_item_removed(
+			slot_index,
+			item_id,
+			removed
+		)
 		_record_slot_after_change(slot_index, before_stack_data)
 	_end_inventory_mutation()
-	return GFInventoryOperationResult.partial(item_id, amount, removed, &"ok", slot_index)
+	return GFInventoryOperationResult.partial(
+		item_id,
+		amount,
+		removed,
+		&"ok",
+		slot_index
+	)
 
 
 ## 交换两个槽位内容。
@@ -640,10 +913,7 @@ func swap_slots(first_slot: int, second_slot: int) -> bool:
 		return true
 	var first_stack: GFInventoryStack = _get_stack_ref(first_slot)
 	var second_stack: GFInventoryStack = _get_stack_ref(second_slot)
-	if (
-		not _slot_accepts_stack(first_slot, second_stack)
-		or not _slot_accepts_stack(second_slot, first_stack)
-	):
+	if (not _slot_accepts_stack(first_slot, second_stack) or not _slot_accepts_stack(second_slot, first_stack)):
 		_end_inventory_mutation()
 		return false
 	var first_before: Dictionary = _snapshot_slot_data(first_slot)
@@ -675,19 +945,29 @@ func sort_slots(order_resolver: Callable = Callable()) -> bool:
 	var before_slots: Array[Dictionary] = _snapshot_slots(_slots.size())
 	var entries: Array[Dictionary] = []
 	for index: int in range(_slots.size()):
-		entries.append({
-			"slot_index": index,
-			"stack": _slots[index],
-			"stack_data": before_slots[index].duplicate(true),
-		})
+		entries.append(
+			{
+				"slot_index": index,
+				"stack": _slots[index],
+				"stack_data": before_slots[index].duplicate(true),
+			}
+		)
 
-	entries.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
-		return _should_sort_entry_before(left, right, order_resolver)
+	entries.sort_custom(
+		func(left: Dictionary, right: Dictionary) -> bool:
+			return _should_sort_entry_before(
+				left,
+				right,
+				order_resolver
+			)
 	)
 
 	for index: int in range(entries.size()):
 		var planned_stack: GFInventoryStack = _get_inventory_stack_value(
-			GFVariantData.get_option_value(entries[index], "stack")
+			GFVariantData.get_option_value(
+				entries[index],
+				"stack"
+			)
 		)
 		if not _slot_accepts_stack(index, planned_stack):
 			_end_inventory_mutation()
@@ -695,7 +975,11 @@ func sort_slots(order_resolver: Callable = Callable()) -> bool:
 
 	for index: int in range(entries.size()):
 		_slots[index] = entries[index]["stack"]
-		_record_slot_change(index, before_slots[index], _snapshot_slot_data(index))
+		_record_slot_change(
+			index,
+			before_slots[index],
+			_snapshot_slot_data(index)
+		)
 
 	var changed: bool = not _pending_slot_change_order.is_empty()
 	if changed:
@@ -708,6 +992,8 @@ func sort_slots(order_resolver: Callable = Callable()) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param source_slot: 源槽位。
 ## [br]
 ## @param target_slot: 目标槽位。
@@ -715,34 +1001,84 @@ func sort_slots(order_resolver: Callable = Callable()) -> bool:
 ## @param amount: 移动数量；小于等于 0 时移动全部。
 ## [br]
 ## @return: 操作结果。
-func move_between_slots(source_slot: int, target_slot: int, amount: int = 0) -> GFInventoryOperationResult:
+func move_between_slots(
+	source_slot: int,
+	target_slot: int,
+	amount: int = 0
+) -> GFInventoryOperationResult:
 	if not _begin_inventory_mutation("move_between_slots"):
-		return GFInventoryOperationResult.partial(&"", amount, 0, &"reentrant_mutation", source_slot, target_slot)
+		return GFInventoryOperationResult.partial(
+			&"",
+			amount,
+			0,
+			&"reentrant_mutation",
+			source_slot,
+			target_slot
+		)
 	if source_slot == target_slot:
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(&"", amount, 0, &"same_slot", source_slot, target_slot)
+		return GFInventoryOperationResult.partial(
+			&"",
+			amount,
+			0,
+			&"same_slot",
+			source_slot,
+			target_slot
+		)
 	var source_stack: GFInventoryStack = _get_stack_ref(source_slot)
 	if source_stack == null or not is_valid_slot(target_slot):
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(&"", amount, 0, &"invalid_slot", source_slot, target_slot)
+		return GFInventoryOperationResult.partial(
+			&"",
+			amount,
+			0,
+			&"invalid_slot",
+			source_slot,
+			target_slot
+		)
 
 	var source_before: Dictionary = _snapshot_slot_data(source_slot)
 	var target_before: Dictionary = _snapshot_slot_data(target_slot)
 	var move_amount: int = source_stack.amount if amount <= 0 else mini(amount, source_stack.amount)
 	var target_stack: GFInventoryStack = _get_stack_ref(target_slot)
-	if not _slot_accepts_item(target_slot, source_stack.item_id, source_stack.instance_data):
+	if not _slot_accepts_item(
+		target_slot,
+		source_stack.item_id,
+		source_stack.instance_data
+	):
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(source_stack.item_id, move_amount, 0, &"slot_rejects_item", source_slot, target_slot)
+		return GFInventoryOperationResult.partial(
+			source_stack.item_id,
+			move_amount,
+			0,
+			&"slot_rejects_item",
+			source_slot,
+			target_slot
+		)
 
 	if target_stack == null:
 		if source_stack.amount > move_amount and not _can_create_new_stack(source_stack.item_id):
 			_end_inventory_mutation()
-			return GFInventoryOperationResult.partial(source_stack.item_id, move_amount, 0, &"stack_count_limit", source_slot, target_slot)
+			return GFInventoryOperationResult.partial(
+				source_stack.item_id,
+				move_amount,
+				0,
+				&"stack_count_limit",
+				source_slot,
+				target_slot
+			)
 		var moved_stack: GFInventoryStack = source_stack.duplicate_stack()
 		var moved_amount: int = source_stack.remove_amount(move_amount)
 		if moved_amount <= 0:
 			_end_inventory_mutation()
-			return GFInventoryOperationResult.partial(source_stack.item_id, move_amount, 0, &"invalid_slot", source_slot, target_slot)
+			return GFInventoryOperationResult.partial(
+				source_stack.item_id,
+				move_amount,
+				0,
+				&"invalid_slot",
+				source_slot,
+				target_slot
+			)
 		moved_stack.amount = moved_amount
 		_slots[target_slot] = moved_stack
 		if source_stack.is_empty():
@@ -750,16 +1086,42 @@ func move_between_slots(source_slot: int, target_slot: int, amount: int = 0) -> 
 		_record_slot_after_change(source_slot, source_before)
 		_record_slot_after_change(target_slot, target_before)
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.success(moved_stack.item_id, moved_amount, source_slot, target_slot)
+		return GFInventoryOperationResult.success(
+			moved_stack.item_id,
+			moved_amount,
+			source_slot,
+			target_slot
+		)
 
-	if not target_stack.can_merge(source_stack.item_id, source_stack.instance_data, registry):
+	if not target_stack.can_merge(
+		source_stack.item_id,
+		source_stack.instance_data,
+		registry
+	):
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(source_stack.item_id, move_amount, 0, &"incompatible_stack", source_slot, target_slot)
+		return GFInventoryOperationResult.partial(
+			source_stack.item_id,
+			move_amount,
+			0,
+			&"incompatible_stack",
+			source_slot,
+			target_slot
+		)
 
-	var accepted: int = mini(move_amount, target_stack.get_available_space(registry))
+	var accepted: int = mini(
+		move_amount,
+		target_stack.get_available_space(registry)
+	)
 	if accepted <= 0:
 		_end_inventory_mutation()
-		return GFInventoryOperationResult.partial(source_stack.item_id, move_amount, 0, &"not_enough_space", source_slot, target_slot)
+		return GFInventoryOperationResult.partial(
+			source_stack.item_id,
+			move_amount,
+			0,
+			&"not_enough_space",
+			source_slot,
+			target_slot
+		)
 	target_stack.amount += accepted
 	var removed_from_source: int = source_stack.remove_amount(accepted)
 	if removed_from_source < accepted:
@@ -770,7 +1132,14 @@ func move_between_slots(source_slot: int, target_slot: int, amount: int = 0) -> 
 	_record_slot_after_change(source_slot, source_before)
 	_record_slot_after_change(target_slot, target_before)
 	_end_inventory_mutation()
-	return GFInventoryOperationResult.partial(target_stack.item_id, move_amount, accepted, &"ok", source_slot, target_slot)
+	return GFInventoryOperationResult.partial(
+		target_stack.item_id,
+		move_amount,
+		accepted,
+		&"ok",
+		source_slot,
+		target_slot
+	)
 
 
 ## 获取指定物品总数量。
@@ -792,7 +1161,11 @@ func get_item_total(item_id: StringName, instance_data: Dictionary = {}) -> int:
 		var stack: GFInventoryStack = _get_inventory_stack_value(stack_variant)
 		if stack == null or stack.item_id != item_id:
 			continue
-		if filter_by_instance and not stack.can_merge(item_id, normalized_data, registry):
+		if filter_by_instance and not stack.can_merge(
+			item_id,
+			normalized_data,
+			registry
+		):
 			continue
 		total += stack.amount
 	return total
@@ -801,6 +1174,8 @@ func get_item_total(item_id: StringName, instance_data: Dictionary = {}) -> int:
 ## 检查是否拥有足够数量。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param item_id: 物品标识。
 ## [br]
@@ -811,7 +1186,11 @@ func get_item_total(item_id: StringName, instance_data: Dictionary = {}) -> int:
 ## @return: 数量足够返回 true。
 ## [br]
 ## @schema instance_data: Dictionary，项目自定义物品实例数据；为空时统计全部同 ID 物品。
-func has_item(item_id: StringName, amount: int = 1, instance_data: Dictionary = {}) -> bool:
+func has_item(
+	item_id: StringName,
+	amount: int = 1,
+	instance_data: Dictionary = {}
+) -> bool:
 	return get_item_total(item_id, instance_data) >= amount
 
 
@@ -835,7 +1214,15 @@ func get_remaining_capacity_for_item(item_id: StringName, instance_data: Diction
 		var stack: GFInventoryStack = _get_inventory_stack_value(_slots[index])
 		if stack == null:
 			continue
-		if stack.can_merge(item_id, normalized_data, registry) and _slot_accepts_item(index, item_id, normalized_data):
+		if stack.can_merge(
+			item_id,
+			normalized_data,
+			registry
+		) and _slot_accepts_item(
+			index,
+			item_id,
+			normalized_data
+		):
 			capacity += stack.get_available_space(registry)
 
 	var max_stack_count: int = _get_max_stack_count(item_id)
@@ -844,7 +1231,10 @@ func get_remaining_capacity_for_item(item_id: StringName, instance_data: Diction
 	if allow_growth and max_stack_count <= 0:
 		return capacity + 2147483647
 	if max_stack_count > 0:
-		var remaining_stack_slots: int = maxi(max_stack_count - current_stack_count, 0)
+		var remaining_stack_slots: int = maxi(
+			max_stack_count - current_stack_count,
+			0
+		)
 		free_stack_slots = remaining_stack_slots if allow_growth else mini(free_stack_slots, remaining_stack_slots)
 	capacity += free_stack_slots * _get_max_stack_amount(item_id)
 	return capacity
@@ -897,7 +1287,11 @@ func get_slots_for_item(item_id: StringName, instance_data: Dictionary = {}) -> 
 		var stack: GFInventoryStack = _get_stack_ref(slot_index)
 		if stack == null:
 			continue
-		if filter_by_instance and not stack.can_merge(item_id, normalized_data, registry):
+		if filter_by_instance and not stack.can_merge(
+			item_id,
+			normalized_data,
+			registry
+		):
 			continue
 		_append_packed_int32(result, slot_index)
 	return result
@@ -965,21 +1359,60 @@ func validate_inventory() -> Dictionary:
 		if stack == null:
 			continue
 		if stack.is_empty():
-			_add_validation_issue(report, "warning", "empty_stack", index, stack.item_id, "槽位中存在空堆叠。")
+			_add_validation_issue(
+				report,
+				"warning",
+				"empty_stack",
+				index,
+				stack.item_id,
+				"槽位中存在空堆叠。"
+			)
 			continue
 		if not _accepts_item(stack.item_id):
-			_add_validation_issue(report, "error", "unregistered_item", index, stack.item_id, "物品未被注册表接受。")
-		if not _slot_accepts_item(index, stack.item_id, stack.instance_data):
-			_add_validation_issue(report, "error", "slot_rejects_item", index, stack.item_id, "槽位规则拒绝该物品。")
+			_add_validation_issue(
+				report,
+				"error",
+				"unregistered_item",
+				index,
+				stack.item_id,
+				"物品未被注册表接受。"
+			)
+		if not _slot_accepts_item(
+			index,
+			stack.item_id,
+			stack.instance_data
+		):
+			_add_validation_issue(
+				report,
+				"error",
+				"slot_rejects_item",
+				index,
+				stack.item_id,
+				"槽位规则拒绝该物品。"
+			)
 		var stack_limit: int = _get_max_stack_amount(stack.item_id)
 		if stack.amount > stack_limit:
-			_add_validation_issue(report, "error", "stack_amount_exceeds_limit", index, stack.item_id, "堆叠数量超过单堆叠上限。")
+			_add_validation_issue(
+				report,
+				"error",
+				"stack_amount_exceeds_limit",
+				index,
+				stack.item_id,
+				"堆叠数量超过单堆叠上限。"
+			)
 		stack_counts[stack.item_id] = GFVariantData.get_option_int(stack_counts, stack.item_id) + 1
 
 	for item_id: StringName in stack_counts.keys():
 		var max_stack_count: int = _get_max_stack_count(item_id)
 		if max_stack_count > 0 and GFVariantData.get_option_int(stack_counts, item_id) > max_stack_count:
-			_add_validation_issue(report, "error", "stack_count_exceeds_limit", -1, item_id, "物品堆叠数量超过注册表上限。")
+			_add_validation_issue(
+				report,
+				"error",
+				"stack_count_exceeds_limit",
+				-1,
+				item_id,
+				"物品堆叠数量超过注册表上限。"
+			)
 	_finalize_validation_report(report)
 	return report
 
@@ -1008,7 +1441,15 @@ func apply_registry_constraints(repair: bool = false) -> Dictionary:
 		if stack == null:
 			continue
 		var before_stack_data: Dictionary = _snapshot_slot_data(index)
-		if stack.is_empty() or not _accepts_item(stack.item_id) or not _slot_accepts_item(index, stack.item_id, stack.instance_data):
+		if (
+			stack.is_empty()
+			or not _accepts_item(stack.item_id)
+			or not _slot_accepts_item(
+				index,
+				stack.item_id,
+				stack.instance_data
+			)
+		):
 			_slots[index] = null
 			_record_slot_after_change(index, before_stack_data)
 			continue
@@ -1073,19 +1514,31 @@ func to_dict() -> Dictionary:
 ## [br]
 ## @schema data: Dictionary，包含 slot_count、allow_growth 与 slots；slots 每项为 GFInventoryStack.to_dict() 形状或空字典。
 func from_dict(data: Dictionary) -> void:
-	var slot_count_value: Variant = GFVariantData.get_option_value(data, "slot_count", null)
-	var slots_value: Variant = GFVariantData.get_option_value(data, "slots", null)
+	var slot_count_value: Variant = GFVariantData.get_option_value(
+		data,
+		"slot_count",
+		null
+	)
+	var slots_value: Variant = GFVariantData.get_option_value(
+		data,
+		"slots",
+		null
+	)
 	if (
 		typeof(slot_count_value) != TYPE_INT
 		or GFVariantData.to_int(slot_count_value, -1) < 0
 		or not (slots_value is Array)
 		or GFVariantData.as_array(slots_value).size() != GFVariantData.to_int(slot_count_value, -1)
 	):
-		push_error("[GFSlotInventoryModel] from_dict 失败：快照必须包含非负整数 slot_count，且 slots 数量必须与其一致。")
+		push_error("[GFSlotInventoryModel][slot_inventory_model.invalid_snapshot_slots] from_dict failed: the snapshot must contain a nonnegative integer slot_count and a matching number of slots.")
 		return
 	if not _begin_inventory_mutation("from_dict"):
 		return
-	var next_allow_growth: bool = GFVariantData.get_option_bool(data, "allow_growth", allow_growth)
+	var next_allow_growth: bool = GFVariantData.get_option_bool(
+		data,
+		"allow_growth",
+		allow_growth
+	)
 	var growth_changed: bool = next_allow_growth != _allow_growth
 	_allow_growth = next_allow_growth
 	var slot_count: int = GFVariantData.get_option_int(data, "slot_count")
@@ -1093,7 +1546,12 @@ func from_dict(data: Dictionary) -> void:
 	var count: int = maxi(slot_count, 0)
 	var old_count: int = _slots.size()
 	var old_definition_count: int = _slot_definitions.size()
-	var before_slots: Array[Dictionary] = _snapshot_slots(maxi(_slots.size(), count))
+	var before_slots: Array[Dictionary] = _snapshot_slots(
+		maxi(
+			_slots.size(),
+			count
+		)
+	)
 	_slots.clear()
 	for index: int in range(count):
 		var stack_data: Dictionary = {}
@@ -1106,8 +1564,16 @@ func from_dict(data: Dictionary) -> void:
 			_slots.append(stack if not stack.is_empty() else null)
 	_resize_slot_definitions(count)
 	for index: int in range(before_slots.size()):
-		_record_slot_change(index, before_slots[index], _snapshot_slot_data(index))
-	if count != old_count or count != old_definition_count or growth_changed:
+		_record_slot_change(
+			index,
+			before_slots[index],
+			_snapshot_slot_data(index)
+		)
+	if (
+		count != old_count
+		or count != old_definition_count
+		or growth_changed
+	):
 		_mark_inventory_changed()
 	_end_inventory_mutation()
 
@@ -1166,7 +1632,11 @@ func _should_sort_slot_before(
 ## [br]
 ## @return: 模型空闲且锁由 owner 取得时返回 true。
 func lock_inventory_transfer_for_framework(owner: Object) -> bool:
-	if owner == null or _mutation_depth > 0 or _is_emitting_inventory_events:
+	if (
+		owner == null
+		or _mutation_depth > 0
+		or _is_emitting_inventory_events
+	):
 		return false
 	var current_owner: Object = _get_transfer_lock_owner()
 	if current_owner != null:
@@ -1200,10 +1670,7 @@ func unlock_inventory_transfer_for_framework(owner: Object) -> void:
 ## @param slot_index: 槽位索引。
 ## [br]
 ## @return: 锁和槽位均有效时返回内部只读引用，否则返回 null。
-func get_inventory_transfer_stack_for_framework(
-	owner: Object,
-	slot_index: int
-) -> GFInventoryStack:
+func get_inventory_transfer_stack_for_framework(owner: Object, slot_index: int) -> GFInventoryStack:
 	if _get_transfer_lock_owner() != owner:
 		return null
 	return _get_stack_ref(slot_index)
@@ -1263,6 +1730,9 @@ func flush_inventory_transfer_events_for_framework(owner: Object) -> void:
 
 # --- 私有/辅助方法 ---
 
+## 解析转移锁弱引用，并清除已失效的引用。
+## [br]
+## @api private
 func _get_transfer_lock_owner() -> Object:
 	if _transfer_lock_owner == null:
 		return null
@@ -1272,10 +1742,10 @@ func _get_transfer_lock_owner() -> Object:
 	return owner
 
 
-func _same_slot_definition_array(
-	left: Array[GFInventorySlotDefinition],
-	right: Array[GFInventorySlotDefinition]
-) -> bool:
+## 比较两组槽位定义的长度及对应项。
+## [br]
+## @api private
+func _same_slot_definition_array(left: Array[GFInventorySlotDefinition], right: Array[GFInventorySlotDefinition]) -> bool:
 	if left.size() != right.size():
 		return false
 	for index: int in range(left.size()):
@@ -1284,6 +1754,9 @@ func _same_slot_definition_array(
 	return true
 
 
+## 将非空 StringName 或去除首尾空格后的 String 转为 StringName。
+## [br]
+## @api private
 func _get_non_empty_string_name(value: Variant, default_value: StringName = &"") -> StringName:
 	if value is StringName:
 		var string_name_value: StringName = value
@@ -1295,103 +1768,157 @@ func _get_non_empty_string_name(value: Variant, default_value: StringName = &"")
 	return default_value
 
 
+## 将任意值收窄为 GFInventoryStack 实例，否则返回 null。
+## [br]
+## @api private
 func _get_inventory_stack_value(value: Variant) -> GFInventoryStack:
 	if value is GFInventoryStack:
 		return value
 	return null
 
 
+## 保留 PackedInt32Array，或将 Array 元素转换为整数后返回。
+## [br]
+## @api private
 func _get_packed_int32_array_value(value: Variant) -> PackedInt32Array:
 	if value is PackedInt32Array:
 		return value
 	var result: PackedInt32Array = PackedInt32Array()
 	if value is Array:
 		for item: Variant in GFVariantData.as_array(value):
-			_append_packed_int32(result, GFVariantData.to_int(item))
+			_append_packed_int32(
+				result,
+				GFVariantData.to_int(item)
+			)
 	return result
 
 
+## 读取物品索引项并规范为 PackedInt32Array。
+## [br]
+## @api private
 func _get_slot_index_entries(item_id: StringName) -> PackedInt32Array:
-	return _get_packed_int32_array_value(GFVariantData.get_option_value(_item_slot_index, item_id, PackedInt32Array()))
+	return _get_packed_int32_array_value(
+		GFVariantData.get_option_value(
+			_item_slot_index,
+			item_id,
+			PackedInt32Array()
+		)
+	)
 
 
+## 向索引数组追加一个整数。
+## [br]
+## @api private
 func _append_packed_int32(target: PackedInt32Array, value: int) -> void:
 	var appended: bool = target.append(value)
 	if appended:
 		return
 
 
+## 从字典中移除指定键。
+## [br]
+## @api private
 func _erase_dictionary_key(target: Dictionary, key: Variant) -> void:
 	var erased: bool = target.erase(key)
 	if erased:
 		return
 
 
+## 拒绝通知、重入变更或转移锁期间的操作，否则进入变更区段。
+## [br]
+## @api private
 func _begin_inventory_mutation(method_name: String) -> bool:
 	if _is_emitting_inventory_events:
-		push_error("[GFSlotInventoryModel] %s 失败：库存变更通知派发中不允许同步修改库存。请使用 call_deferred() 或在当前通知结束后再修改。" % method_name)
+		push_error("[GFSlotInventoryModel][slot_inventory_model.mutation_during_notification] %s failed: inventory cannot be modified synchronously while change notifications are being dispatched. Use call_deferred() or wait until the current notification finishes." % method_name)
 		return false
 	if _mutation_depth > 0:
-		push_error("[GFSlotInventoryModel] %s 失败：库存变更处理中不允许同步修改库存。请在当前操作结束后再修改。" % method_name)
+		push_error("[GFSlotInventoryModel][slot_inventory_model.mutation_during_change] %s failed: inventory cannot be modified synchronously while a change is being processed. Wait until the current operation finishes." % method_name)
 		return false
 	if _get_transfer_lock_owner() != null:
-		push_error("[GFSlotInventoryModel] %s 失败：库存原子转移期间不允许同步修改库存。请在事务终态后再修改。" % method_name)
+		push_error("[GFSlotInventoryModel][slot_inventory_model.mutation_during_transfer] %s failed: inventory cannot be modified synchronously during an atomic transfer. Wait until the transaction reaches a terminal state." % method_name)
 		return false
 	_mutation_depth += 1
 	return true
 
 
+## 结束变更区段；最外层结束时更新 revision 并派发待处理事件。
+## [br]
+## @api private
 func _end_inventory_mutation() -> void:
-	_mutation_depth = maxi(_mutation_depth - 1, 0)
+	_mutation_depth = maxi(
+		_mutation_depth - 1,
+		0
+	)
 	if _mutation_depth == 0:
 		if _inventory_changed_pending:
 			_revision += 1
 		_flush_inventory_events()
 
 
+## 检查通知派发、变更执行或转移锁期间是否应拒绝公开变更。
+## [br]
+## @api private
 func _reject_reentrant_mutation(method_name: String) -> bool:
 	if _is_emitting_inventory_events:
-		push_error("[GFSlotInventoryModel] %s 失败：库存变更通知派发中不允许同步修改库存。请使用 call_deferred() 或在当前通知结束后再修改。" % method_name)
+		push_error("[GFSlotInventoryModel][slot_inventory_model.mutation_during_notification] %s failed: inventory cannot be modified synchronously while change notifications are being dispatched. Use call_deferred() or wait until the current notification finishes." % method_name)
 		return true
 	if _mutation_depth > 0:
-		push_error("[GFSlotInventoryModel] %s 失败：库存变更处理中不允许同步修改库存。请在当前操作结束后再修改。" % method_name)
+		push_error("[GFSlotInventoryModel][slot_inventory_model.mutation_during_change] %s failed: inventory cannot be modified synchronously while a change is being processed. Wait until the current operation finishes." % method_name)
 		return true
 	if _get_transfer_lock_owner() != null:
-		push_error("[GFSlotInventoryModel] %s 失败：库存原子转移期间不允许同步修改库存。请在事务终态后再修改。" % method_name)
+		push_error("[GFSlotInventoryModel][slot_inventory_model.mutation_during_transfer] %s failed: inventory cannot be modified synchronously during an atomic transfer. Wait until the transaction reaches a terminal state." % method_name)
 		return true
 	return false
 
 
+## 返回有效槽位中的堆叠引用，无效索引或空槽返回 null。
+## [br]
+## @api private
 func _get_stack_ref(slot_index: int) -> GFInventoryStack:
 	if not is_valid_slot(slot_index):
 		return null
 	return _get_inventory_stack_value(_slots[slot_index])
 
 
+## 委托注册表检查物品；无注册表时只接受非空 ID。
+## [br]
+## @api private
 func _accepts_item(item_id: StringName) -> bool:
 	if registry == null:
 		return item_id != &""
 	return registry.accepts_item(item_id)
 
 
+## 使用注册表规范实例数据；无注册表时返回深拷贝。
+## [br]
+## @api private
 func _normalize_instance_data(item_id: StringName, instance_data: Dictionary) -> Dictionary:
 	if registry == null:
 		return instance_data.duplicate(true)
 	return registry.normalize_instance_data(item_id, instance_data)
 
 
+## 读取单堆叠容量；无注册表时使用 99。
+## [br]
+## @api private
 func _get_max_stack_amount(item_id: StringName) -> int:
 	if registry == null:
 		return 99
 	return registry.get_max_stack_amount(item_id)
 
 
+## 读取堆叠数量上限；无注册表时使用 0（不限制）。
+## [br]
+## @api private
 func _get_max_stack_count(item_id: StringName) -> int:
 	if registry == null:
 		return 0
 	return registry.get_max_stack_count(item_id)
 
 
+## 统计库存中物品 ID 相同的堆叠数。
+## [br]
+## @api private
 func _get_stack_count_for_item(item_id: StringName) -> int:
 	var count: int = 0
 	for stack_variant: Variant in _slots:
@@ -1401,11 +1928,17 @@ func _get_stack_count_for_item(item_id: StringName) -> int:
 	return count
 
 
+## 根据物品堆叠数上限检查能否创建新堆叠。
+## [br]
+## @api private
 func _can_create_new_stack(item_id: StringName) -> bool:
 	var max_stack_count: int = _get_max_stack_count(item_id)
 	return max_stack_count <= 0 or _get_stack_count_for_item(item_id) < max_stack_count
 
 
+## 增补或裁剪槽位定义数组，使其长度等于槽位数。
+## [br]
+## @api private
 func _resize_slot_definitions(count: int) -> void:
 	while _slot_definitions.size() < count:
 		_slot_definitions.append(null)
@@ -1413,7 +1946,14 @@ func _resize_slot_definitions(count: int) -> void:
 		_slot_definitions.remove_at(_slot_definitions.size() - 1)
 
 
-func _slot_accepts_item(slot_index: int, item_id: StringName, instance_data: Dictionary) -> bool:
+## 检查槽位定义及可选回调是否接受物品，并在回调后使候选视图失效。
+## [br]
+## @api private
+func _slot_accepts_item(
+	slot_index: int,
+	item_id: StringName,
+	instance_data: Dictionary
+) -> bool:
 	if not is_valid_slot(slot_index):
 		return false
 
@@ -1434,7 +1974,7 @@ func _slot_accepts_item(slot_index: int, item_id: StringName, instance_data: Dic
 		)
 	var read_view: GFInventoryReadView = GFInventoryReadView.new()
 	if not read_view.configure_for_framework(_slots, registry):
-		push_error("[GFSlotInventoryModel] 槽位规则失败：无法创建只读候选投影。")
+		push_error("[GFSlotInventoryModel][slot_inventory_model.candidate_projection_failed] Slot rule failed: could not create a read-only candidate projection.")
 		return false
 	var accepted: bool = slot_definition.can_accept(
 		item_id,
@@ -1447,6 +1987,9 @@ func _slot_accepts_item(slot_index: int, item_id: StringName, instance_data: Dic
 	return accepted
 
 
+## 空堆叠可直接通过；否则按物品 ID 和实例数据检查槽位规则。
+## [br]
+## @api private
 func _slot_accepts_stack(slot_index: int, stack: GFInventoryStack) -> bool:
 	if stack == null or stack.is_empty():
 		return true
@@ -1457,16 +2000,29 @@ func _slot_accepts_stack(slot_index: int, stack: GFInventoryStack) -> bool:
 	)
 
 
+## 从给定起点开始，按环绕顺序返回每个槽位索引。
+## [br]
+## @api private
 func _ordered_slot_indices(start_slot: int) -> PackedInt32Array:
 	var result: PackedInt32Array = PackedInt32Array()
 	if _slots.is_empty():
 		return result
-	var start: int = clampi(start_slot, 0, _slots.size() - 1) if start_slot >= 0 else 0
+	var start: int = clampi(
+		start_slot,
+		0,
+		_slots.size() - 1
+	) if start_slot >= 0 else 0
 	for offset: int in range(_slots.size()):
-		_append_packed_int32(result, (start + offset) % _slots.size())
+		_append_packed_int32(
+			result,
+			(start + offset) % _slots.size()
+		)
 	return result
 
 
+## 尝试向兼容且未满的现有堆叠加入数量并记录变更事件。
+## [br]
+## @api private
 func _try_add_to_existing_stack(
 	slot_index: int,
 	item_id: StringName,
@@ -1476,8 +2032,16 @@ func _try_add_to_existing_stack(
 	var stack: GFInventoryStack = _get_stack_ref(slot_index)
 	if (
 		stack == null
-		or not stack.can_merge(item_id, instance_data, registry)
-		or not _slot_accepts_item(slot_index, item_id, instance_data)
+		or not stack.can_merge(
+			item_id,
+			instance_data,
+			registry
+		)
+		or not _slot_accepts_item(
+			slot_index,
+			item_id,
+			instance_data
+		)
 	):
 		return remaining
 	var before_stack_data: Dictionary = _snapshot_slot_data(slot_index)
@@ -1485,66 +2049,122 @@ func _try_add_to_existing_stack(
 	var next_remaining: int = stack.add_amount(remaining, registry)
 	var added: int = stack.amount - before
 	if added > 0:
-		_record_item_added(slot_index, item_id, added)
+		_record_item_added(
+			slot_index,
+			item_id,
+			added
+		)
 		_record_slot_after_change(slot_index, before_stack_data)
 	return next_remaining
 
 
+## 在规则接受的空槽中创建新堆叠并记录加入与槽位事件。
+## [br]
+## @api private
 func _try_add_to_empty_slot(
 	slot_index: int,
 	item_id: StringName,
 	remaining: int,
 	instance_data: Dictionary
 ) -> int:
-	if not _slot_accepts_item(slot_index, item_id, instance_data):
+	if not _slot_accepts_item(
+		slot_index,
+		item_id,
+		instance_data
+	):
 		return remaining
-	var accepted: int = mini(remaining, _get_max_stack_amount(item_id))
+	var accepted: int = mini(
+		remaining,
+		_get_max_stack_amount(item_id)
+	)
 	if accepted <= 0:
 		return remaining
 	var before_stack_data: Dictionary = _snapshot_slot_data(slot_index)
-	_slots[slot_index] = GFInventoryStack.new(item_id, accepted, instance_data)
-	_record_item_added(slot_index, item_id, accepted)
+	_slots[slot_index] = GFInventoryStack.new(
+		item_id,
+		accepted,
+		instance_data
+	)
+	_record_item_added(
+		slot_index,
+		item_id,
+		accepted
+	)
 	_record_slot_after_change(slot_index, before_stack_data)
 	return remaining - accepted
 
 
+## 检查是否存在空闲且接受指定实例数据的槽位。
+## [br]
+## @api private
 func _has_empty_slot_for_item(item_id: StringName, instance_data: Dictionary) -> bool:
 	return _find_empty_slot_for_item(item_id, instance_data) != -1
 
 
+## 返回第一个空闲且接受指定实例数据的槽位索引。
+## [br]
+## @api private
 func _find_empty_slot_for_item(item_id: StringName, instance_data: Dictionary) -> int:
 	for index: int in range(_slots.size()):
-		if is_slot_empty(index) and _slot_accepts_item(index, item_id, instance_data):
+		if is_slot_empty(index) and _slot_accepts_item(
+			index,
+			item_id,
+			instance_data
+		):
 			return index
 	return -1
 
 
+## 统计接受指定实例数据的空槽数量。
+## [br]
+## @api private
 func _get_empty_slot_count_for_item(item_id: StringName, instance_data: Dictionary) -> int:
 	var count: int = 0
 	for index: int in range(_slots.size()):
-		if is_slot_empty(index) and _slot_accepts_item(index, item_id, instance_data):
+		if is_slot_empty(index) and _slot_accepts_item(
+			index,
+			item_id,
+			instance_data
+		):
 			count += 1
 	return count
 
 
+## 生成槽位当前快照并与变更前快照一起登记。
+## [br]
+## @api private
 func _record_slot_after_change(slot_index: int, before_stack_data: Dictionary) -> void:
-	_record_slot_change(slot_index, before_stack_data, _snapshot_slot_data(slot_index))
+	_record_slot_change(
+		slot_index,
+		before_stack_data,
+		_snapshot_slot_data(slot_index)
+	)
 
 
-func _record_slot_change(slot_index: int, before_stack_data: Dictionary, after_stack_data: Dictionary) -> void:
+## 合并同一槽位的前后快照，标记索引及库存变更，并消除净空变更。
+## [br]
+## @api private
+func _record_slot_change(
+	slot_index: int,
+	before_stack_data: Dictionary,
+	after_stack_data: Dictionary
+) -> void:
 	if before_stack_data == after_stack_data:
 		return
 	_mark_index_dirty()
 	_mark_inventory_changed()
 	if not _pending_slot_changes.has(slot_index):
 		_pending_slot_change_order.append(slot_index)
-		_pending_slot_changes[slot_index] = {
-			"before": before_stack_data.duplicate(true),
-			"after": after_stack_data.duplicate(true),
-		}
+		_pending_slot_changes[slot_index] = { "before": before_stack_data.duplicate(true), "after": after_stack_data.duplicate(true), }
 		return
 
-	var event: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(_pending_slot_changes, slot_index, {}))
+	var event: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			_pending_slot_changes,
+			slot_index,
+			{}
+		)
+	)
 	event["after"] = after_stack_data.duplicate(true)
 	var before_event_data: Dictionary = GFVariantData.get_option_dictionary(event, "before")
 	var after_event_data: Dictionary = GFVariantData.get_option_dictionary(event, "after")
@@ -1553,28 +2173,49 @@ func _record_slot_change(slot_index: int, before_stack_data: Dictionary, after_s
 		_pending_slot_change_order.erase(slot_index)
 
 
-func _record_item_added(slot_index: int, item_id: StringName, amount: int) -> void:
+## 对正加入数量排队记录并标记整体库存已变更。
+## [br]
+## @api private
+func _record_item_added(
+	slot_index: int,
+	item_id: StringName,
+	amount: int
+) -> void:
 	if amount <= 0:
 		return
-	_pending_item_added_events.append({
-		"slot_index": slot_index,
-		"item_id": item_id,
-		"amount": amount,
-	})
+	_pending_item_added_events.append(
+		{
+			"slot_index": slot_index,
+			"item_id": item_id,
+			"amount": amount,
+		}
+	)
 	_mark_inventory_changed()
 
 
-func _record_item_removed(slot_index: int, item_id: StringName, amount: int) -> void:
+## 对正移除数量排队记录并标记整体库存已变更。
+## [br]
+## @api private
+func _record_item_removed(
+	slot_index: int,
+	item_id: StringName,
+	amount: int
+) -> void:
 	if amount <= 0:
 		return
-	_pending_item_removed_events.append({
-		"slot_index": slot_index,
-		"item_id": item_id,
-		"amount": amount,
-	})
+	_pending_item_removed_events.append(
+		{
+			"slot_index": slot_index,
+			"item_id": item_id,
+			"amount": amount,
+		}
+	)
 	_mark_inventory_changed()
 
 
+## 清空待处理队列后按加入、移除、槽位变化和整体变化顺序派发通知。
+## [br]
+## @api private
 func _flush_inventory_events() -> void:
 	if (
 		not _inventory_changed_pending
@@ -1602,36 +2243,78 @@ func _flush_inventory_events() -> void:
 	for event_value: Variant in item_added_events:
 		var event: Dictionary = GFVariantData.as_dictionary(event_value)
 		item_added.emit(
-			GFVariantData.get_option_int(event, "slot_index", -1),
-			_get_non_empty_string_name(GFVariantData.get_option_value(event, "item_id", &"")),
+			GFVariantData.get_option_int(
+				event,
+				"slot_index",
+				-1
+			),
+			_get_non_empty_string_name(
+				GFVariantData.get_option_value(
+					event,
+					"item_id",
+					&""
+				)
+			),
 			GFVariantData.get_option_int(event, "amount")
 		)
 	for event_value: Variant in item_removed_events:
 		var event: Dictionary = GFVariantData.as_dictionary(event_value)
 		item_removed.emit(
-			GFVariantData.get_option_int(event, "slot_index", -1),
-			_get_non_empty_string_name(GFVariantData.get_option_value(event, "item_id", &"")),
+			GFVariantData.get_option_int(
+				event,
+				"slot_index",
+				-1
+			),
+			_get_non_empty_string_name(
+				GFVariantData.get_option_value(
+					event,
+					"item_id",
+					&""
+				)
+			),
 			GFVariantData.get_option_int(event, "amount")
 		)
 	for slot_index: int in slot_order:
-		var change: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(slot_changes, slot_index, {}))
+		var change: Dictionary = GFVariantData.as_dictionary(
+			GFVariantData.get_option_value(
+				slot_changes,
+				slot_index,
+				{}
+			)
+		)
 		var before_stack_data: Dictionary = GFVariantData.get_option_dictionary(change, "before")
 		var after_stack_data: Dictionary = GFVariantData.get_option_dictionary(change, "after")
-		slot_state_changed.emit(slot_index, before_stack_data.duplicate(true), after_stack_data.duplicate(true))
+		slot_state_changed.emit(
+			slot_index,
+			before_stack_data.duplicate(true),
+			after_stack_data.duplicate(true)
+		)
 		if _is_empty_stack_data(before_stack_data) and not _is_empty_stack_data(after_stack_data):
-			slot_filled.emit(slot_index, after_stack_data.duplicate(true))
+			slot_filled.emit(
+				slot_index,
+				after_stack_data.duplicate(true)
+			)
 		elif not _is_empty_stack_data(before_stack_data) and _is_empty_stack_data(after_stack_data):
-			slot_emptied.emit(slot_index, before_stack_data.duplicate(true))
+			slot_emptied.emit(
+				slot_index,
+				before_stack_data.duplicate(true)
+			)
 		slot_changed.emit(slot_index)
 	if should_emit_inventory_changed:
 		inventory_changed.emit()
 	_is_emitting_inventory_events = false
 
 
+## 将整体库存变化通知标记为待派发。
+## [br]
+## @api private
 func _mark_inventory_changed() -> void:
 	_inventory_changed_pending = true
 
 
+## 按给定数量生成槽位快照数组。
+## [br]
+## @api private
 func _snapshot_slots(count: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for index: int in range(count):
@@ -1639,6 +2322,9 @@ func _snapshot_slots(count: int) -> Array[Dictionary]:
 	return result
 
 
+## 将指定槽位转换为堆叠字典快照；空槽返回空字典。
+## [br]
+## @api private
 func _snapshot_slot_data(slot_index: int) -> Dictionary:
 	var stack: GFInventoryStack = _get_stack_ref(slot_index)
 	if stack == null or stack.is_empty():
@@ -1646,13 +2332,35 @@ func _snapshot_slot_data(slot_index: int) -> Dictionary:
 	return stack.to_dict()
 
 
+## 按字典内容判断快照是否表示空堆叠。
+## [br]
+## @api private
 func _is_empty_stack_data(stack_data: Dictionary) -> bool:
-	return stack_data.is_empty() or GFVariantData.get_option_string(stack_data, "item_id").is_empty() or GFVariantData.get_option_int(stack_data, "amount") <= 0
+	return (
+		stack_data.is_empty()
+		or GFVariantData.get_option_string(stack_data, "item_id").is_empty()
+		or GFVariantData.get_option_int(stack_data, "amount") <= 0
+	)
 
 
-func _should_sort_entry_before(left: Dictionary, right: Dictionary, order_resolver: Callable) -> bool:
-	var left_slot_index: int = GFVariantData.get_option_int(left, "slot_index", -1)
-	var right_slot_index: int = GFVariantData.get_option_int(right, "slot_index", -1)
+## 优先使用返回 bool 的排序回调，否则委托给 protected 槽位排序钩子。
+## [br]
+## @api private
+func _should_sort_entry_before(
+	left: Dictionary,
+	right: Dictionary,
+	order_resolver: Callable
+) -> bool:
+	var left_slot_index: int = GFVariantData.get_option_int(
+		left,
+		"slot_index",
+		-1
+	)
+	var right_slot_index: int = GFVariantData.get_option_int(
+		right,
+		"slot_index",
+		-1
+	)
 	var left_stack_data: Dictionary = GFVariantData.get_option_dictionary(left, "stack_data")
 	var right_stack_data: Dictionary = GFVariantData.get_option_dictionary(right, "stack_data")
 	if order_resolver.is_valid():
@@ -1664,9 +2372,17 @@ func _should_sort_entry_before(left: Dictionary, right: Dictionary, order_resolv
 		)
 		if typeof(result) == TYPE_BOOL:
 			return GFVariantData.to_bool(result)
-	return _should_sort_slot_before(left_slot_index, left_stack_data, right_slot_index, right_stack_data)
+	return _should_sort_slot_before(
+		left_slot_index,
+		left_stack_data,
+		right_slot_index,
+		right_stack_data
+	)
 
 
+## 按物品 ID 汇总所有槽位堆叠数量。
+## [br]
+## @api private
 func _get_item_totals() -> Dictionary:
 	var totals: Dictionary = {}
 	for stack_variant: Variant in _slots:
@@ -1678,15 +2394,24 @@ func _get_item_totals() -> Dictionary:
 	return totals
 
 
+## 标记物品到槽位索引缓存需要重建。
+## [br]
+## @api private
 func _mark_index_dirty() -> void:
 	_index_dirty = true
 
 
+## 仅在索引缓存已失效时调用 rebuild_index()。
+## [br]
+## @api private
 func _rebuild_index_if_needed() -> void:
 	if _index_dirty:
 		rebuild_index()
 
 
+## 创建初始通过且没有诊断项的校验报告。
+## [br]
+## @api private
 func _make_validation_report() -> Dictionary:
 	return {
 		"ok": true,
@@ -1696,6 +2421,9 @@ func _make_validation_report() -> Dictionary:
 	}
 
 
+## 追加校验诊断，并同步更新错误或警告计数及 ok 状态。
+## [br]
+## @api private
 func _add_validation_issue(
 	report: Dictionary,
 	severity: String,
@@ -1704,14 +2432,22 @@ func _add_validation_issue(
 	item_id: StringName,
 	message: String
 ) -> void:
-	var issues: Array = GFVariantData.as_array(GFVariantData.get_option_value(report, "issues", []))
-	issues.append({
-		"severity": severity,
-		"kind": kind,
-		"slot_index": slot_index,
-		"item_id": item_id,
-		"message": message,
-	})
+	var issues: Array = GFVariantData.as_array(
+		GFVariantData.get_option_value(
+			report,
+			"issues",
+			[]
+		)
+	)
+	issues.append(
+		{
+			"severity": severity,
+			"kind": kind,
+			"slot_index": slot_index,
+			"item_id": item_id,
+			"message": message,
+		}
+	)
 	report["issues"] = issues
 	if severity == "warning":
 		report["warning_count"] = GFVariantData.get_option_int(report, "warning_count") + 1
@@ -1720,5 +2456,8 @@ func _add_validation_issue(
 		report["ok"] = false
 
 
+## 根据最终错误计数更新校验报告的 ok 字段。
+## [br]
+## @api private
 func _finalize_validation_report(report: Dictionary) -> void:
 	report["ok"] = GFVariantData.get_option_int(report, "error_count") == 0

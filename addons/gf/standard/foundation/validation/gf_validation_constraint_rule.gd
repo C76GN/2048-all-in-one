@@ -34,7 +34,16 @@ enum ConstraintKind {
 
 # --- 常量 ---
 
+## 整数与浮点边界比较时使用的最小 64 位有符号整数浮点界。
+## [br]
+## @api private
+## [br]
 const _INT64_MIN_AS_FLOAT: float = -9_223_372_036_854_775_808.0
+
+## 整数与浮点边界比较时使用的 64 位有符号整数排他上界。
+## [br]
+## @api private
+## [br]
 const _INT64_EXCLUSIVE_MAX_AS_FLOAT: float = 9_223_372_036_854_775_808.0
 
 
@@ -157,8 +166,22 @@ const _INT64_EXCLUSIVE_MAX_AS_FLOAT: float = 9_223_372_036_854_775_808.0
 
 # --- 私有变量 ---
 
+## 缓存当前已编译正则所对应的模式文本。
+## [br]
+## @api private
+## [br]
 var _compiled_pattern: String = ""
+
+## 缓存当前模式对应的已编译 RegEx 实例。
+## [br]
+## @api private
+## [br]
 var _compiled_regex: RegEx = null
+
+## 缓存当前模式编译得到的 RegEx 错误码。
+## [br]
+## @api private
+## [br]
 var _compiled_regex_error: Error = OK
 
 
@@ -185,17 +208,37 @@ func configure_range(
 	options: Dictionary = {}
 ) -> GFValidationConstraintRule:
 	var _configured_rule: GFValidationRule = configure(
-		GFVariantData.get_option_string_name(options, "rule_id", &"range"),
+		GFVariantData.get_option_string_name(
+			options,
+			"rule_id",
+			&"range"
+		),
 		Callable(),
 		options
 	)
 	constraint_kind = ConstraintKind.RANGE
-	has_minimum = GFVariantData.get_option_bool(options, "has_minimum", true)
+	has_minimum = GFVariantData.get_option_bool(
+		options,
+		"has_minimum",
+		true
+	)
 	minimum = p_minimum
-	inclusive_minimum = GFVariantData.get_option_bool(options, "inclusive_minimum", true)
-	has_maximum = GFVariantData.get_option_bool(options, "has_maximum", true)
+	inclusive_minimum = GFVariantData.get_option_bool(
+		options,
+		"inclusive_minimum",
+		true
+	)
+	has_maximum = GFVariantData.get_option_bool(
+		options,
+		"has_maximum",
+		true
+	)
 	maximum = p_maximum
-	inclusive_maximum = GFVariantData.get_option_bool(options, "inclusive_maximum", true)
+	inclusive_maximum = GFVariantData.get_option_bool(
+		options,
+		"inclusive_maximum",
+		true
+	)
 	return self
 
 
@@ -216,13 +259,21 @@ func configure_range(
 ## @return 当前规则。
 func configure_set(p_allowed_values: Array, options: Dictionary = {}) -> GFValidationConstraintRule:
 	var _configured_rule: GFValidationRule = configure(
-		GFVariantData.get_option_string_name(options, "rule_id", &"allowed_value"),
+		GFVariantData.get_option_string_name(
+			options,
+			"rule_id",
+			&"allowed_value"
+		),
 		Callable(),
 		options
 	)
 	constraint_kind = ConstraintKind.SET
 	allowed_values = p_allowed_values.duplicate(true)
-	case_sensitive = GFVariantData.get_option_bool(options, "case_sensitive", true)
+	case_sensitive = GFVariantData.get_option_bool(
+		options,
+		"case_sensitive",
+		true
+	)
 	return self
 
 
@@ -241,14 +292,26 @@ func configure_set(p_allowed_values: Array, options: Dictionary = {}) -> GFValid
 ## @return 当前规则。
 func configure_regex(p_pattern: String, options: Dictionary = {}) -> GFValidationConstraintRule:
 	var _configured_rule: GFValidationRule = configure(
-		GFVariantData.get_option_string_name(options, "rule_id", &"pattern"),
+		GFVariantData.get_option_string_name(
+			options,
+			"rule_id",
+			&"pattern"
+		),
 		Callable(),
 		options
 	)
 	constraint_kind = ConstraintKind.REGEX
 	pattern = p_pattern
-	require_full_match = GFVariantData.get_option_bool(options, "require_full_match", false)
-	allow_empty = GFVariantData.get_option_bool(options, "allow_empty", true)
+	require_full_match = GFVariantData.get_option_bool(
+		options,
+		"require_full_match",
+		false
+	)
+	allow_empty = GFVariantData.get_option_bool(
+		options,
+		"allow_empty",
+		true
+	)
 	_clear_regex_cache()
 	return self
 
@@ -274,14 +337,26 @@ func configure_size(
 	options: Dictionary = {}
 ) -> GFValidationConstraintRule:
 	var _configured_rule: GFValidationRule = configure(
-		GFVariantData.get_option_string_name(options, "rule_id", &"size"),
+		GFVariantData.get_option_string_name(
+			options,
+			"rule_id",
+			&"size"
+		),
 		Callable(),
 		options
 	)
 	constraint_kind = ConstraintKind.SIZE
-	has_minimum_size = GFVariantData.get_option_bool(options, "has_minimum_size", true)
+	has_minimum_size = GFVariantData.get_option_bool(
+		options,
+		"has_minimum_size",
+		true
+	)
 	minimum_size = maxi(p_minimum_size, 0)
-	has_maximum_size = GFVariantData.get_option_bool(options, "has_maximum_size", true)
+	has_maximum_size = GFVariantData.get_option_bool(
+		options,
+		"has_maximum_size",
+		true
+	)
 	maximum_size = maxi(p_maximum_size, 0)
 	return self
 
@@ -394,22 +469,50 @@ static func constraint_kind_to_name(value: ConstraintKind) -> String:
 ## @return 约束校验结果。
 ## [br]
 ## @schema return: Variant validation hook result.
-func _validate(_target: Variant, _report: GFValidationReport, _context: Dictionary) -> Variant:
+func _validate(
+	_target: Variant,
+	_report: GFValidationReport,
+	_context: Dictionary
+) -> Variant:
 	match constraint_kind:
 		ConstraintKind.SET:
-			_validate_set(_target, _report, _context)
+			_validate_set(
+				_target,
+				_report,
+				_context
+			)
 		ConstraintKind.REGEX:
-			_validate_regex(_target, _report, _context)
+			_validate_regex(
+				_target,
+				_report,
+				_context
+			)
 		ConstraintKind.SIZE:
-			_validate_size(_target, _report, _context)
+			_validate_size(
+				_target,
+				_report,
+				_context
+			)
 		_:
-			_validate_range(_target, _report, _context)
+			_validate_range(
+				_target,
+				_report,
+				_context
+			)
 	return null
 
 
 # --- 私有/辅助方法 ---
 
-func _validate_range(target: Variant, report: GFValidationReport, context: Dictionary) -> void:
+## 校验数值范围配置及目标类型，并检查有限数值是否满足开闭边界。
+## [br]
+## @api private
+## [br]
+func _validate_range(
+	target: Variant,
+	report: GFValidationReport,
+	context: Dictionary
+) -> void:
 	if _has_invalid_range_configuration():
 		_add_constraint_issue(
 			report,
@@ -471,7 +574,15 @@ func _validate_range(target: Variant, report: GFValidationReport, context: Dicti
 		)
 
 
-func _validate_set(target: Variant, report: GFValidationReport, context: Dictionary) -> void:
+## 检查允许集合配置，并按 case_sensitive 规则查找匹配值。
+## [br]
+## @api private
+## [br]
+func _validate_set(
+	target: Variant,
+	report: GFValidationReport,
+	context: Dictionary
+) -> void:
 	if allowed_values.is_empty():
 		_add_constraint_issue(
 			report,
@@ -497,7 +608,15 @@ func _validate_set(target: Variant, report: GFValidationReport, context: Diction
 	)
 
 
-func _validate_regex(target: Variant, report: GFValidationReport, context: Dictionary) -> void:
+## 校验文本类型、可选空值和正则编译结果，再执行部分或完整匹配检查。
+## [br]
+## @api private
+## [br]
+func _validate_regex(
+	target: Variant,
+	report: GFValidationReport,
+	context: Dictionary
+) -> void:
 	if not _is_text_like(target):
 		_add_constraint_issue(
 			report,
@@ -536,7 +655,13 @@ func _validate_regex(target: Variant, report: GFValidationReport, context: Dicti
 			text
 		)
 		return
-	if require_full_match and (match_result.get_start() != 0 or match_result.get_end() != text.length()):
+	if (
+		require_full_match
+		and (
+			match_result.get_start() != 0
+			or match_result.get_end() != text.length()
+		)
+	):
 		_add_constraint_issue(
 			report,
 			&"regex_mismatch",
@@ -548,7 +673,15 @@ func _validate_regex(target: Variant, report: GFValidationReport, context: Dicti
 		)
 
 
-func _validate_size(target: Variant, report: GFValidationReport, context: Dictionary) -> void:
+## 校验大小范围配置，读取受支持值类型的长度或元素数并检查边界。
+## [br]
+## @api private
+## [br]
+func _validate_size(
+	target: Variant,
+	report: GFValidationReport,
+	context: Dictionary
+) -> void:
 	if _has_invalid_size_configuration():
 		_add_constraint_issue(
 			report,
@@ -584,6 +717,10 @@ func _validate_size(target: Variant, report: GFValidationReport, context: Dictio
 		)
 
 
+## 复制规则元数据及期望、实际值，结合上下文位置创建并追加校验问题。
+## [br]
+## @api private
+## [br]
 func _add_constraint_issue(
 	report: GFValidationReport,
 	fallback_kind: StringName,
@@ -609,31 +746,71 @@ func _add_constraint_issue(
 		issue_path,
 		issue_metadata
 	)
-	issue.subject = GFVariantData.get_option_string(context, "subject", String(rule_id))
-	issue.source_path = GFVariantData.get_option_string(context, "source_path", issue.source_path)
+	issue.subject = GFVariantData.get_option_string(
+		context,
+		"subject",
+		String(rule_id)
+	)
+	issue.source_path = GFVariantData.get_option_string(
+		context,
+		"source_path",
+		issue.source_path
+	)
 	if issue.source_path.is_empty():
-		issue.source_path = GFVariantData.get_option_string(context, "source", issue.source_path)
-	issue.line = GFVariantData.get_option_int(context, "line", issue.line)
-	issue.column = GFVariantData.get_option_int(context, "column", issue.column)
+		issue.source_path = GFVariantData.get_option_string(
+			context,
+			"source",
+			issue.source_path
+		)
+	issue.line = GFVariantData.get_option_int(
+		context,
+		"line",
+		issue.line
+	)
+	issue.column = GFVariantData.get_option_int(
+		context,
+		"column",
+		issue.column
+	)
 	var _added_issue: RefCounted = report.add_issue(issue)
 
 
+## 优先使用非空 rule_id 作为问题 kind，否则使用给定备用类别。
+## [br]
+## @api private
+## [br]
 func _get_constraint_issue_kind(fallback_kind: StringName) -> StringName:
 	return rule_id if rule_id != &"" else fallback_kind
 
 
+## 检查 Variant 是否为 int 或 float。
+## [br]
+## @api private
+## [br]
 func _is_numeric(value: Variant) -> bool:
 	return value is int or value is float
 
 
+## 检查浮点值既不是 NaN 也不是无穷大。
+## [br]
+## @api private
+## [br]
 func _is_finite_number(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)
 
 
+## 检查 Variant 是否为 String 或 StringName。
+## [br]
+## @api private
+## [br]
 func _is_text_like(value: Variant) -> bool:
 	return value is String or value is StringName
 
 
+## 按 case_sensitive 选择直接相等或文本小写后比较。
+## [br]
+## @api private
+## [br]
 func _values_match(left: Variant, right: Variant) -> bool:
 	if case_sensitive:
 		return left == right
@@ -642,6 +819,10 @@ func _values_match(left: Variant, right: Variant) -> bool:
 	return left == right
 
 
+## 按上下界是否启用及其包含标志检查浮点值范围。
+## [br]
+## @api private
+## [br]
 func _is_in_range(value: float) -> bool:
 	if has_minimum:
 		if inclusive_minimum:
@@ -658,6 +839,10 @@ func _is_in_range(value: float) -> bool:
 	return true
 
 
+## 通过整数与浮点边界的精确比较检查 int 的开闭范围。
+## [br]
+## @api private
+## [br]
 func _is_int_in_range(value: int) -> bool:
 	if has_minimum:
 		var minimum_comparison: int = _compare_int_to_float(value, minimum)
@@ -676,6 +861,10 @@ func _is_int_in_range(value: int) -> bool:
 	return true
 
 
+## 处理 64 位整数边界后比较整数与浮点值，避免先转整数造成小数边界误判。
+## [br]
+## @api private
+## [br]
 func _compare_int_to_float(integer_value: int, float_value: float) -> int:
 	if float_value >= _INT64_EXCLUSIVE_MAX_AS_FLOAT:
 		return -1
@@ -696,6 +885,10 @@ func _compare_int_to_float(integer_value: int, float_value: float) -> int:
 	return 0
 
 
+## 检查范围边界是否有限、顺序是否有效以及相等边界是否同时包含。
+## [br]
+## @api private
+## [br]
 func _has_invalid_range_configuration() -> bool:
 	if has_minimum and not _is_finite_number(minimum):
 		return true
@@ -704,11 +897,21 @@ func _has_invalid_range_configuration() -> bool:
 	if has_minimum and has_maximum:
 		if minimum > maximum:
 			return true
-		if minimum == maximum and (not inclusive_minimum or not inclusive_maximum):
+		if (
+			minimum == maximum
+			and (
+				not inclusive_minimum
+				or not inclusive_maximum
+			)
+		):
 			return true
 	return false
 
 
+## 返回当前数值范围配置的字段字典。
+## [br]
+## @api private
+## [br]
 func _describe_range() -> Dictionary:
 	return {
 		"has_minimum": has_minimum,
@@ -720,6 +923,10 @@ func _describe_range() -> Dictionary:
 	}
 
 
+## 按 pattern 缓存编译正则及错误码；模式变化时重新编译。
+## [br]
+## @api private
+## [br]
 func _get_regex() -> RegEx:
 	if pattern.is_empty():
 		_compiled_pattern = pattern
@@ -736,12 +943,20 @@ func _get_regex() -> RegEx:
 	return _compiled_regex
 
 
+## 清空已编译模式、RegEx 实例和错误码缓存。
+## [br]
+## @api private
+## [br]
 func _clear_regex_cache() -> void:
 	_compiled_pattern = ""
 	_compiled_regex = null
 	_compiled_regex_error = OK
 
 
+## 返回受支持文本、容器或 Packed 数组的长度；不支持的类型返回 -1。
+## [br]
+## @api private
+## [br]
 func _get_value_size(value: Variant) -> int:
 	if value is String or value is StringName:
 		return GFVariantData.to_text(value).length()
@@ -784,6 +999,10 @@ func _get_value_size(value: Variant) -> int:
 	return -1
 
 
+## 按启用的最小值和最大值检查容器大小。
+## [br]
+## @api private
+## [br]
 func _is_size_in_range(size: int) -> bool:
 	if has_minimum_size and size < minimum_size:
 		return false
@@ -792,10 +1011,22 @@ func _is_size_in_range(size: int) -> bool:
 	return true
 
 
+## 检查同时启用的最小大小是否大于最大大小。
+## [br]
+## @api private
+## [br]
 func _has_invalid_size_configuration() -> bool:
-	return has_minimum_size and has_maximum_size and minimum_size > maximum_size
+	return (
+		has_minimum_size
+		and has_maximum_size
+		and minimum_size > maximum_size
+	)
 
 
+## 返回当前大小范围配置的字段字典。
+## [br]
+## @api private
+## [br]
 func _describe_size_range() -> Dictionary:
 	return {
 		"has_minimum_size": has_minimum_size,
@@ -805,5 +1036,9 @@ func _describe_size_range() -> Dictionary:
 	}
 
 
+## 返回 Variant 类型对应的类型名称。
+## [br]
+## @api private
+## [br]
 func _typeof_name(value: Variant) -> String:
 	return type_string(typeof(value))

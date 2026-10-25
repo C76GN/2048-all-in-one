@@ -14,15 +14,24 @@ extends RefCounted
 
 # --- 常量 ---
 
-# 做加减法时，指数差超过该阈值则忽略较小项。
+## 加减时指数差达到该阈值后，直接返回量级较大的操作数副本。
+## [br]
+## @api private
 const _ADDITION_DROP_THRESHOLD: int = 18
 
-# to_plain_string() 默认保留的小数位数。
+## to_plain_string() 未指定小数位数时使用的默认值。
+## [br]
+## @api private
 const _DEFAULT_PLAIN_DECIMALS: int = 6
 
-# 大数用于玩法和显示近似，不承诺 int64 全范围指数算术。
+## 归一化指数、解析结果及指数运算接受的绝对上限。
+## [br]
+## @api private
 const _MAX_EXPONENT_MAGNITUDE: int = 1_000_000
 
+## 本类使用的十进制文本正规化与格式化器脚本。
+## [br]
+## @api private
 const _DECIMAL_STRING_FORMATTER = preload("res://addons/gf/standard/foundation/formatting/gf_decimal_string_formatter.gd")
 
 
@@ -75,7 +84,10 @@ static func one() -> GFBigNumber:
 ## [br]
 ## @return 归一化后的大数实例。
 static func from_int(value: int) -> GFBigNumber:
-	return GFBigNumber.new(float(value), 0)
+	return GFBigNumber.new(
+		float(value),
+		0
+	)
 
 
 ## 从 float 构建大数。
@@ -89,7 +101,7 @@ static func from_int(value: int) -> GFBigNumber:
 ## @return: 归一化后的大数实例；任意有限非零 float 都会保留为非零量级。
 static func from_float(value: float) -> GFBigNumber:
 	if is_nan(value) or is_inf(value):
-		push_error("[GFBigNumber] from_float 收到非法浮点值。")
+		push_error("[GFBigNumber][big_number.float_invalid] from_float received an invalid floating-point value.")
 		return GFBigNumber.zero()
 
 	return GFBigNumber.new(value, 0)
@@ -106,31 +118,42 @@ static func from_float(value: float) -> GFBigNumber:
 ## @param max_input_length: 最大输入字符数；小于等于 0 时使用框架默认预算。
 ## [br]
 ## @return 解析后的大数实例。
-static func from_string(
-	value: String,
-	max_input_length: int = GFDecimalStringFormatter.DEFAULT_MAX_NUMERIC_TEXT_LENGTH
-) -> GFBigNumber:
+static func from_string(value: String, max_input_length: int = GFDecimalStringFormatter.DEFAULT_MAX_NUMERIC_TEXT_LENGTH) -> GFBigNumber:
 	var normalization: Dictionary = _DECIMAL_STRING_FORMATTER.normalize_numeric_text(value, max_input_length)
 	if not GFVariantData.get_option_bool(normalization, "ok"):
-		push_error("[GFBigNumber] 无法解析数字字符串（%s）：%s" % [
-			GFVariantData.get_option_string(normalization, "error", "invalid_input"),
-			value.left(128),
-		])
+		push_error(
+			"[GFBigNumber][big_number.number_parse_failed_with_reason] Cannot parse the number string (%s): %s."
+			% [
+				GFVariantData.get_option_string(
+					normalization,
+					"error",
+					"invalid_input"
+				),
+				value.left(128),
+			]
+		)
 		return GFBigNumber.zero()
 	var trimmed: String = GFVariantData.get_option_string(normalization, "text")
 
 	var exponent_offset: int = 0
-	var scientific_index: int = maxi(trimmed.find("e"), trimmed.find("E"))
+	var scientific_index: int = maxi(
+		trimmed.find("e"),
+		trimmed.find("E")
+	)
 	if scientific_index != -1:
 		var exponent_text: String = trimmed.substr(scientific_index + 1)
 		trimmed = trimmed.substr(0, scientific_index)
 		var exponent_result: Dictionary = _try_parse_exponent_text(exponent_text)
-		if not GFVariantData.get_option_bool(exponent_result, &"ok", false):
+		if not GFVariantData.get_option_bool(
+			exponent_result,
+			&"ok",
+			false
+		):
 			if GFVariantData.get_option_string(exponent_result, &"reason") == "range":
-				push_error("[GFBigNumber] 指数超出支持范围。")
+				push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 				return GFBigNumber.zero()
 
-			push_error("[GFBigNumber] 无法解析科学计数法指数：%s" % value)
+			push_error("[GFBigNumber][big_number.exponent_parse_failed] Cannot parse the scientific notation exponent: %s." % value)
 			return GFBigNumber.zero()
 		exponent_offset = GFVariantData.get_option_int(exponent_result, &"value")
 
@@ -148,8 +171,12 @@ static func from_string(
 		integer_part = trimmed.substr(0, decimal_index)
 		fractional_part = trimmed.substr(decimal_index + 1)
 
-	if not _DECIMAL_STRING_FORMATTER.is_valid_decimal_parts(integer_part, fractional_part, decimal_index != -1):
-		push_error("[GFBigNumber] 无法解析数字字符串：%s" % value)
+	if not _DECIMAL_STRING_FORMATTER.is_valid_decimal_parts(
+		integer_part,
+		fractional_part,
+		decimal_index != -1
+	):
+		push_error("[GFBigNumber][big_number.number_parse_failed] Cannot parse the number string: %s." % value)
 		return GFBigNumber.zero()
 
 	var digits: String = integer_part + fractional_part
@@ -163,7 +190,13 @@ static func from_string(
 		return GFBigNumber.zero()
 
 	var significant_digits: String = digits.substr(first_non_zero)
-	var mantissa_digits: String = significant_digits.substr(0, mini(16, significant_digits.length()))
+	var mantissa_digits: String = significant_digits.substr(
+		0,
+		mini(
+			16,
+			significant_digits.length()
+		)
+	)
 	var mantissa_text: String = mantissa_digits.substr(0, 1)
 	if mantissa_digits.length() > 1:
 		mantissa_text += "." + mantissa_digits.substr(1)
@@ -171,7 +204,7 @@ static func from_string(
 	var mantissa_value: float = mantissa_text.to_float() * sign_multiplier
 	var normalized_exponent: int = integer_part.length() - first_non_zero - 1 + exponent_offset
 	if not _exponent_is_supported(normalized_exponent):
-		push_error("[GFBigNumber] 指数超出支持范围。")
+		push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 		return GFBigNumber.zero()
 	return GFBigNumber.new(mantissa_value, normalized_exponent)
 
@@ -204,7 +237,7 @@ static func from_variant(value: Variant) -> GFBigNumber:
 		var string_value: String = value
 		return GFBigNumber.from_string(string_value)
 
-	push_error("[GFBigNumber] from_variant 收到不支持的值类型。")
+	push_error("[GFBigNumber][big_number.value_type_unsupported] from_variant received an unsupported value type.")
 	return GFBigNumber.zero()
 
 
@@ -243,7 +276,10 @@ func is_negative() -> bool:
 ## [br]
 ## @return 新的大数实例。
 func abs_value() -> GFBigNumber:
-	return GFBigNumber.new(absf(mantissa), exponent)
+	return GFBigNumber.new(
+		absf(mantissa),
+		exponent
+	)
 
 
 ## 获取相反数。
@@ -347,11 +383,18 @@ func multiply(other: GFBigNumber) -> GFBigNumber:
 		return GFBigNumber.zero()
 
 	var exponent_result: Dictionary = _try_add_exponents(exponent, other.exponent)
-	if not GFVariantData.get_option_bool(exponent_result, &"ok", false):
-		push_error("[GFBigNumber] 指数超出支持范围。")
+	if not GFVariantData.get_option_bool(
+		exponent_result,
+		&"ok",
+		false
+	):
+		push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 		return GFBigNumber.zero()
 
-	return GFBigNumber.new(mantissa * other.mantissa, GFVariantData.get_option_int(exponent_result, &"value"))
+	return GFBigNumber.new(
+		mantissa * other.mantissa,
+		GFVariantData.get_option_int(exponent_result, &"value")
+	)
 
 
 ## 与另一个大数相除。
@@ -363,18 +406,25 @@ func multiply(other: GFBigNumber) -> GFBigNumber:
 ## @return 相除结果。
 func divide(other: GFBigNumber) -> GFBigNumber:
 	if other == null or other.is_zero():
-		push_error("[GFBigNumber] 尝试除以空值或零值。")
+		push_error("[GFBigNumber][big_number.divisor_null_or_zero] Cannot divide by a null or zero value.")
 		return GFBigNumber.zero()
 
 	if is_zero():
 		return GFBigNumber.zero()
 
 	var exponent_result: Dictionary = _try_add_exponents(exponent, -other.exponent)
-	if not GFVariantData.get_option_bool(exponent_result, &"ok", false):
-		push_error("[GFBigNumber] 指数超出支持范围。")
+	if not GFVariantData.get_option_bool(
+		exponent_result,
+		&"ok",
+		false
+	):
+		push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 		return GFBigNumber.zero()
 
-	return GFBigNumber.new(mantissa / other.mantissa, GFVariantData.get_option_int(exponent_result, &"value"))
+	return GFBigNumber.new(
+		mantissa / other.mantissa,
+		GFVariantData.get_option_int(exponent_result, &"value")
+	)
 
 
 ## 将当前大数提升到整数次幂。
@@ -387,7 +437,7 @@ func divide(other: GFBigNumber) -> GFBigNumber:
 func powi(power: int) -> GFBigNumber:
 	if is_zero():
 		if power < 0:
-			push_error("[GFBigNumber] 零值不能提升到负幂。")
+			push_error("[GFBigNumber][big_number.zero_negative_power] Zero cannot be raised to a negative power.")
 			return GFBigNumber.zero()
 		if power == 0:
 			return GFBigNumber.one()
@@ -396,7 +446,10 @@ func powi(power: int) -> GFBigNumber:
 	var sign_multiplier: float = 1.0
 	if is_negative() and power % 2 != 0:
 		sign_multiplier = -1.0
-	return _pow_with_logarithm(float(power), sign_multiplier)
+	return _pow_with_logarithm(
+		float(power),
+		sign_multiplier
+	)
 
 
 ## 将当前大数提升到浮点次幂。
@@ -408,12 +461,12 @@ func powi(power: int) -> GFBigNumber:
 ## @return 幂运算结果。
 func powf(power: float) -> GFBigNumber:
 	if is_nan(power) or is_inf(power):
-		push_error("[GFBigNumber] powf 收到非法指数。")
+		push_error("[GFBigNumber][big_number.power_invalid] powf received an invalid exponent.")
 		return GFBigNumber.zero()
 
 	if is_zero():
 		if power < 0.0:
-			push_error("[GFBigNumber] 零值不能提升到负幂。")
+			push_error("[GFBigNumber][big_number.zero_negative_power] Zero cannot be raised to a negative power.")
 			return GFBigNumber.zero()
 
 		if is_equal_approx(power, 0.0):
@@ -424,7 +477,7 @@ func powf(power: float) -> GFBigNumber:
 	var integer_power: float = round(power)
 	var is_integer_power: bool = is_equal_approx(power, integer_power)
 	if is_negative() and not is_integer_power:
-		push_error("[GFBigNumber] 负数不能执行非整数次幂。")
+		push_error("[GFBigNumber][big_number.negative_fractional_power] A negative number cannot be raised to a non-integer power.")
 		return GFBigNumber.zero()
 
 	var sign_multiplier: float = 1.0
@@ -432,6 +485,7 @@ func powf(power: float) -> GFBigNumber:
 		sign_multiplier = -1.0
 
 	return _pow_with_logarithm(power, sign_multiplier)
+
 
 ## 将当前值转换为 float。
 ## [br]
@@ -461,7 +515,12 @@ func to_plain_string(decimal_places: int = _DEFAULT_PLAIN_DECIMALS, trim_zeroes:
 	if exponent > 15 or exponent < -decimal_places - 1:
 		return to_scientific_string(decimal_places, trim_zeroes)
 
-	return _DECIMAL_STRING_FORMATTER.format_decimal_value(to_float(), decimal_places, trim_zeroes, false)
+	return _DECIMAL_STRING_FORMATTER.format_decimal_value(
+		to_float(),
+		decimal_places,
+		trim_zeroes,
+		false
+	)
 
 
 ## 输出科学计数法字符串。
@@ -485,41 +544,65 @@ func to_scientific_string(
 
 	var output_mantissa: float = mantissa
 	var output_exponent: int = exponent
-	var mantissa_text: String = _DECIMAL_STRING_FORMATTER.format_decimal_value(output_mantissa, decimal_places, trim_zeroes, use_truncation)
+	var mantissa_text: String = _DECIMAL_STRING_FORMATTER.format_decimal_value(
+		output_mantissa,
+		decimal_places,
+		trim_zeroes,
+		use_truncation
+	)
 	if absf(mantissa_text.to_float()) >= 10.0:
 		if not _exponent_is_supported(output_exponent + 1):
-			push_error("[GFBigNumber] 指数超出支持范围。")
+			push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 			return "0"
 
 		output_mantissa /= 10.0
 		output_exponent += 1
-		mantissa_text = _DECIMAL_STRING_FORMATTER.format_decimal_value(output_mantissa, decimal_places, trim_zeroes, use_truncation)
+		mantissa_text = _DECIMAL_STRING_FORMATTER.format_decimal_value(
+			output_mantissa,
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 
-	return "%se%d" % [mantissa_text, output_exponent]
+	return (
+		"%se%d"
+		% [mantissa_text, output_exponent]
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 在 log10 空间计算幂，避免先把完整大数转换为原生浮点数。
+## 指数非有限或超出支持范围时记录错误并返回零值。
+## [br]
+## @api private
 func _pow_with_logarithm(power: float, sign_multiplier: float) -> GFBigNumber:
 	var abs_mantissa: float = absf(mantissa)
 	var power_log10: float = (log(abs_mantissa) / log(10.0) + float(exponent)) * power
 	if is_nan(power_log10) or is_inf(power_log10):
-		push_error("[GFBigNumber] 指数超出支持范围。")
+		push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 		return GFBigNumber.zero()
 
 	var power_log10_floor: float = floor(power_log10)
 	if power_log10_floor < -float(_MAX_EXPONENT_MAGNITUDE) or power_log10_floor > float(_MAX_EXPONENT_MAGNITUDE):
-		push_error("[GFBigNumber] 指数超出支持范围。")
+		push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 		return GFBigNumber.zero()
 
 	var power_exponent: int = int(power_log10_floor)
-	var power_mantissa: float = pow(10.0, power_log10 - power_exponent) * sign_multiplier
+	var power_mantissa: float = pow(
+		10.0,
+		power_log10 - power_exponent
+	) * sign_multiplier
 	return GFBigNumber.new(power_mantissa, power_exponent)
 
 
+## 将尾数缩放到规范量级并把缩放量计入指数。
+## 非有限尾数或最终越界指数会重置为零值。
+## [br]
+## @api private
 func _normalize() -> void:
 	if is_nan(mantissa) or is_inf(mantissa):
-		push_error("[GFBigNumber] mantissa 必须是有限浮点值。")
+		push_error("[GFBigNumber][big_number.mantissa_non_finite] mantissa must be finite.")
 		mantissa = 0.0
 		exponent = 0
 		return
@@ -554,11 +637,14 @@ func _normalize() -> void:
 		exponent = 0
 
 	if not _exponent_is_supported(exponent):
-		push_error("[GFBigNumber] 指数超出支持范围。")
+		push_error("[GFBigNumber][big_number.exponent_out_of_range] Exponent exceeds the supported range.")
 		mantissa = 0.0
 		exponent = 0
 
 
+## 返回浮点数的符号：正数为 1、负数为 -1、零为 0。
+## [br]
+## @api private
 static func _get_sign(value: float) -> int:
 	if value > 0.0:
 		return 1
@@ -569,6 +655,10 @@ static func _get_sign(value: float) -> int:
 	return 0
 
 
+## 校验并解析带可选正负号的十进制指数文本。
+## 返回 `ok/value`，或以 `reason` 区分格式错误与范围错误。
+## [br]
+## @api private
 static func _try_parse_exponent_text(text: String) -> Dictionary:
 	var trimmed: String = text.strip_edges()
 	if trimmed.is_empty():
@@ -601,28 +691,29 @@ static func _try_parse_exponent_text(text: String) -> Dictionary:
 	var value: int = significant_digits.to_int()
 	if negative:
 		value = -value
-	return {
-		&"ok": true,
-		&"value": value,
-	}
+	return { &"ok": true, &"value": value, }
 
 
+## 相加指数并验证结果是否仍在支持范围内。
+## 越界时返回带空 reason 的失败字典。
+## [br]
+## @api private
 static func _try_add_exponents(left: int, right: int) -> Dictionary:
 	var result: int = left + right
 	if not _exponent_is_supported(result):
 		return _make_parse_error()
-	return {
-		&"ok": true,
-		&"value": result,
-	}
+	return { &"ok": true, &"value": result, }
 
 
+## 判断指数是否位于闭区间 [-_MAX_EXPONENT_MAGNITUDE, _MAX_EXPONENT_MAGNITUDE]。
+## [br]
+## @api private
 static func _exponent_is_supported(value: int) -> bool:
 	return value >= -_MAX_EXPONENT_MAGNITUDE and value <= _MAX_EXPONENT_MAGNITUDE
 
 
+## 构造统一的解析失败字典，并可选写入失败原因。
+## [br]
+## @api private
 static func _make_parse_error(reason: String = "") -> Dictionary:
-	return {
-		&"ok": false,
-		&"reason": reason,
-	}
+	return { &"ok": false, &"reason": reason, }

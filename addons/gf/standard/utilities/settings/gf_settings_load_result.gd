@@ -73,15 +73,64 @@ const STATUS_STORAGE_FAILED: StringName = &"storage_failed"
 
 # --- 私有变量 ---
 
+## 标记该结果是否已经成功完成框架配置。
+## [br]
+## @api private
+## [br]
 var _configured: bool = false
+
+## 加载或恢复操作是否成功。
+## [br]
+## @api private
+## [br]
 var _ok: bool = false
+
+## 冻结的稳定加载状态。
+## [br]
+## @api private
+## [br]
 var _status: StringName = &""
+
+## 本次操作使用的设置文件名。
+## [br]
+## @api private
+## [br]
 var _file_name: String = ""
+
+## 是否已将持久化载荷或默认值应用到设置状态。
+## [br]
+## @api private
+## [br]
 var _applied: bool = false
+
+## 是否执行了显式恢复动作。
+## [br]
+## @api private
+## [br]
 var _recovered: bool = false
+
+## 实际执行的恢复策略动作标识。
+## [br]
+## @api private
+## [br]
 var _recovery_action: StringName = &""
+
+## 与终态匹配的 Godot Error 码。
+## [br]
+## @api private
+## [br]
 var _error_code: Error = FAILED
+
+## 稳定的加载失败描述；成功终态为空。
+## [br]
+## @api private
+## [br]
 var _error: String = ""
+
+## 配置结果时复制保存的底层读取证据。
+## [br]
+## @api private
+## [br]
 var _storage_result: GFStorageReadResult = null
 
 
@@ -273,7 +322,7 @@ func configure_for_framework(
 	p_storage_result: GFStorageReadResult = null
 ) -> bool:
 	if _configured:
-		push_error("[GFSettingsLoadResult] 结果已经配置，不能重复修改。")
+		push_error("[GFSettingsLoadResult][settings_load_result.result_already_configured] The result is already configured and cannot be changed again.")
 		return false
 	if not _is_valid_configuration(
 		p_ok,
@@ -283,7 +332,7 @@ func configure_for_framework(
 		p_recovery_action,
 		p_storage_result
 	):
-		push_error("[GFSettingsLoadResult] 已拒绝不一致的加载终态配置。")
+		push_error("[GFSettingsLoadResult][settings_load_result.terminal_state_inconsistent] Rejected an inconsistent load terminal state configuration.")
 		return false
 
 	_configured = true
@@ -293,7 +342,15 @@ func configure_for_framework(
 	_applied = p_applied
 	_recovered = p_recovered
 	_recovery_action = p_recovery_action
-	_error_code = OK if p_ok else (p_error_code if p_error_code != OK else FAILED)
+	_error_code = (
+		OK
+		if p_ok
+		else (
+			p_error_code
+			if p_error_code != OK
+			else FAILED
+		)
+	)
 	_error = "" if p_ok else p_error.strip_edges()
 	_storage_result = p_storage_result.duplicate_result() if p_storage_result != null else null
 	return true
@@ -301,6 +358,10 @@ func configure_for_framework(
 
 # --- 私有/辅助方法 ---
 
+## 校验状态、应用与恢复标记和底层读取证据构成允许的结果组合。
+## [br]
+## @api private
+## [br]
 func _is_valid_configuration(
 	p_ok: bool,
 	p_status: StringName,
@@ -348,44 +409,47 @@ func _is_valid_configuration(
 	)
 
 
+## 判断状态标识是否属于 GFSettingsLoadResult 的闭合集。
+## [br]
+## @api private
+## [br]
 func _is_known_status(status: StringName) -> bool:
-	return status in [
-		STATUS_LOADED,
-		STATUS_RECOVERED,
-		STATUS_INVALID_REQUEST,
-		STATUS_MISSING,
-		STATUS_CORRUPT,
-		STATUS_FUTURE_SCHEMA,
-		STATUS_MIGRATION_FAILED,
-		STATUS_STORAGE_FAILED,
-	]
+	return (
+		status
+		in [
+			STATUS_LOADED,
+			STATUS_RECOVERED,
+			STATUS_INVALID_REQUEST,
+			STATUS_MISSING,
+			STATUS_CORRUPT,
+			STATUS_FUTURE_SCHEMA,
+			STATUS_MIGRATION_FAILED,
+			STATUS_STORAGE_FAILED,
+		]
+	)
 
 
+## 检查底层读取是否因缺失、损坏或未接受完整性而允许显式恢复。
+## [br]
+## @api private
+## [br]
 func _is_recoverable_storage_result(storage_result: GFStorageReadResult) -> bool:
 	if storage_result.ok:
 		return not storage_result.is_integrity_accepted()
-	return storage_result.failure_kind in [
-		GFStorageReadResult.FailureKind.NOT_FOUND,
-		GFStorageReadResult.FailureKind.CORRUPT,
-	]
+	return (storage_result.failure_kind in [GFStorageReadResult.FailureKind.NOT_FOUND, GFStorageReadResult.FailureKind.CORRUPT,])
 
 
-func _storage_result_matches_failure_status(
-	status: StringName,
-	storage_result: GFStorageReadResult
-) -> bool:
+## 按加载终态状态核对底层存储失败分类是否一致。
+## [br]
+## @api private
+## [br]
+func _storage_result_matches_failure_status(status: StringName, storage_result: GFStorageReadResult) -> bool:
 	var failure_kind: int = storage_result.failure_kind
 	match status:
 		STATUS_INVALID_REQUEST:
-			return (
-				not storage_result.ok
-				and failure_kind == GFStorageReadResult.FailureKind.INVALID_REQUEST
-			)
+			return (not storage_result.ok and failure_kind == GFStorageReadResult.FailureKind.INVALID_REQUEST)
 		STATUS_MISSING:
-			return (
-				not storage_result.ok
-				and failure_kind == GFStorageReadResult.FailureKind.NOT_FOUND
-			)
+			return (not storage_result.ok and failure_kind == GFStorageReadResult.FailureKind.NOT_FOUND)
 		STATUS_CORRUPT:
 			return (
 				(
@@ -398,27 +462,19 @@ func _storage_result_matches_failure_status(
 				)
 			)
 		STATUS_FUTURE_SCHEMA:
-			return (
-				not storage_result.ok
-				and failure_kind == GFStorageReadResult.FailureKind.FUTURE_VERSION
-			)
+			return (not storage_result.ok and failure_kind == GFStorageReadResult.FailureKind.FUTURE_VERSION)
 		STATUS_MIGRATION_FAILED:
-			return (
-				not storage_result.ok
-				and failure_kind == GFStorageReadResult.FailureKind.MIGRATION_FAILED
-			)
+			return (not storage_result.ok and failure_kind == GFStorageReadResult.FailureKind.MIGRATION_FAILED)
 		STATUS_STORAGE_FAILED:
-			return (
-				not storage_result.ok
-				and failure_kind in [
-					GFStorageReadResult.FailureKind.IO_FAILED,
-					GFStorageReadResult.FailureKind.UNAVAILABLE,
-				]
-			)
+			return (not storage_result.ok and (failure_kind in [GFStorageReadResult.FailureKind.IO_FAILED, GFStorageReadResult.FailureKind.UNAVAILABLE,]))
 		_:
 			return false
 
 
+## 返回底层存储结果字典，但移除其中的设置 payload。
+## [br]
+## @api private
+## [br]
 func _get_storage_result_summary() -> Dictionary:
 	if _storage_result == null:
 		return {}

@@ -34,33 +34,127 @@ signal projectile_finished(session: GFProjectileSession, reason: int)
 
 # --- 常量 ---
 
+## 为 body 快照、位移和运动结果提供有限数值检查。
+## [br]
+## @api private
 const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/gf_combat_finite_math.gd")
 
 
 # --- 私有变量 ---
 
+## 当前由 runtime 驱动的 projectile session。
+## [br]
+## @api private
 var _active_session: GFProjectileSession = null
+
+## 当前 session 使用的拓扑 binding；步骤边界会验证其 identity 和 topology。
+## [br]
+## @api private
 var _binding: GFProjectileBinding3D = null
+
+## 激活时使用的独立 launch input 快照。
+## [br]
+## @api private
 var _launch_input: GFProjectileLaunchInput3D = null
+
+## 当前 session 的 motion 策略状态。
+## [br]
+## @api private
 var _motion_state: GFProjectileMotionState = null
+
+## 最近一次成功捕获或应用的 3D body 结果。
+## [br]
+## @api private
 var _current_body: GFProjectileBodyResult3D = null
+
+## 每次激活递增并绑定到影响与结束回调，用于拒绝旧 generation 的通知。
+## [br]
+## @api private
 var _generation: int = 0
+
+## 当前占用 runtime 的 launch reservation；只有相同 identity 可释放该 claim。
+## [br]
+## @api private
 var _launch_claim: GFProjectileLaunchReservation = null
+
+## allocator 管理退休过程保留的 terminal session；claim 存在时拒绝新的 launch。
+## [br]
+## @api private
 var _managed_retirement_session: GFProjectileSession = null
+
+## 标记直接 launch 正在预检，阻止预检回调期间发生重复 launch 或 reservation。
+## [br]
+## @api private
 var _direct_preparing: bool = false
+
+## 预检通过后暂存的 binding，供后续激活 identity 校验。
+## [br]
+## @api private
 var _prepared_binding: GFProjectileBinding3D = null
+
+## 预检阶段冻结的独立输入副本。
+## [br]
+## @api private
 var _prepared_input: GFProjectileLaunchInput3D = null
+
+## 预检阶段读取的 motion 策略。
+## [br]
+## @api private
 var _prepared_motion: GFProjectileMotion = null
+
+## 预检阶段读取的可选 lifetime 策略。
+## [br]
+## @api private
 var _prepared_lifetime: GFProjectileLifetimePolicy = null
+
+## 预检阶段读取并验证类型的 body adapter。
+## [br]
+## @api private
 var _prepared_adapter: GFProjectileBodyAdapter3D = null
+
+## 预检阶段由 motion 策略创建的 session state。
+## [br]
+## @api private
 var _prepared_state: GFProjectileMotionState = null
+
+## 预检阶段捕获且验证成功的初始 body 结果。
+## [br]
+## @api private
 var _prepared_body: GFProjectileBodyResult3D = null
+
+## 当前 active session 使用的 motion 策略引用。
+## [br]
+## @api private
 var _active_motion: GFProjectileMotion = null
+
+## 当前 active session 使用的可选 lifetime 策略引用。
+## [br]
+## @api private
 var _active_lifetime: GFProjectileLifetimePolicy = null
+
+## 当前 active session 使用的 body adapter 引用。
+## [br]
+## @api private
 var _active_adapter: GFProjectileBodyAdapter3D = null
+
+## 已成功连接 hit_accepted 的 HitBox/HitScan 源，和回调数组按索引配对。
+## [br]
+## @api private
 var _impact_sources: Array[Node] = []
+
+## 与 _impact_sources 按索引配对的 generation-bound hit_accepted Callables。
+## [br]
+## @api private
 var _impact_callbacks: Array[Callable] = []
+
+## 标记当前正在 adapter.apply_intent 内执行的 session，结束时据此延后字段清理。
+## [br]
+## @api private
 var _body_application_session: GFProjectileSession = null
+
+## session 在 apply_intent 回调内结束时置位，待返回结果完成处理后再清理 active 状态。
+## [br]
+## @api private
 var _terminal_cleanup_pending: bool = false
 
 
@@ -87,17 +181,12 @@ func _exit_tree() -> void:
 			var root: Node = root_value
 			root_is_exiting = not root.is_inside_tree()
 		if root_is_exiting:
-			var _root_lost: bool = session.finish(
-				GFProjectileSession.EndReason.ROOT_LOST
-			)
+			var _root_lost: bool = session.finish(GFProjectileSession.EndReason.ROOT_LOST)
 		else:
 			# Root/ancestor 的 tree_exiting 信号在 child runtime 的 _exit_tree 之后。
 			# 延迟 RUNTIME_LOST 一拍，让真实 ROOT_LOST 保持 first-wins，也避免在
 			# Node 的 children lock 内触发 allocator retirement。
-			var _deferred_finish: Variant = session.call_deferred(
-				&"finish",
-				GFProjectileSession.EndReason.RUNTIME_LOST
-			)
+			var _deferred_finish: Variant = session.call_deferred(&"finish", GFProjectileSession.EndReason.RUNTIME_LOST)
 
 
 func _physics_process(delta: float) -> void:
@@ -113,7 +202,11 @@ func _physics_process(delta: float) -> void:
 	var binding_value: Variant = _binding
 	var motion_value: Variant = _active_motion
 	var adapter_value: Variant = _active_adapter
-	if not _step_topology_is_current(session, root, binding_value):
+	if not _step_topology_is_current(
+		session,
+		root,
+		binding_value
+	):
 		return
 	if not _is_live_object_of_type(motion_value, GFProjectileMotion):
 		var _motion_lost: bool = session.finish(GFProjectileSession.EndReason.MOTION_FAILED)
@@ -125,7 +218,13 @@ func _physics_process(delta: float) -> void:
 	var motion: GFProjectileMotion = motion_value
 	var adapter: GFProjectileBodyAdapter3D = adapter_value
 	var current_body_value: Variant = adapter.capture_body(root)
-	if not _step_dependencies_are_current(session, root, binding, motion, adapter):
+	if not _step_dependencies_are_current(
+		session,
+		root,
+		binding,
+		motion,
+		adapter
+	):
 		return
 	if not _is_live_object_of_type(current_body_value, GFProjectileBodyResult3D):
 		var _capture_failed: bool = session.finish(GFProjectileSession.EndReason.BODY_APPLICATION_FAILED)
@@ -133,28 +232,26 @@ func _physics_process(delta: float) -> void:
 	var current_body: GFProjectileBodyResult3D = current_body_value
 	if (
 		not current_body.is_successful()
-		or not _GF_COMBAT_FINITE_MATH.is_finite_transform3d(
-			current_body.get_transform()
-		)
-		or not _GF_COMBAT_FINITE_MATH.is_finite_vector3(
-			current_body.get_actual_displacement()
-		)
+		or not (_GF_COMBAT_FINITE_MATH.is_finite_transform3d(current_body.get_transform()))
+		or not (_GF_COMBAT_FINITE_MATH.is_finite_vector3(current_body.get_actual_displacement()))
 	):
-		var _capture_rejected: bool = session.finish(
-			GFProjectileSession.EndReason.BODY_APPLICATION_FAILED
-		)
+		var _capture_rejected: bool = session.finish(GFProjectileSession.EndReason.BODY_APPLICATION_FAILED)
 		return
 	var intent_value: Variant = motion.compute_intent_3d(
 		_motion_state,
 		current_body,
 		delta
 	)
-	if not _step_dependencies_are_current(session, root, binding, motion, adapter):
+	if not _step_dependencies_are_current(
+		session,
+		root,
+		binding,
+		motion,
+		adapter
+	):
 		return
 	if not _is_live_object_of_type(intent_value, GFProjectileMotionIntent3D):
-		var _missing_intent: bool = session.finish(
-			GFProjectileSession.EndReason.INVALID_MOTION_INTENT
-		)
+		var _missing_intent: bool = session.finish(GFProjectileSession.EndReason.INVALID_MOTION_INTENT)
 		return
 	var intent: GFProjectileMotionIntent3D = intent_value
 	if not intent.is_valid():
@@ -163,41 +260,42 @@ func _physics_process(delta: float) -> void:
 			reason = GFProjectileSession.EndReason.TARGET_LOST
 		var _intent_failed: bool = session.finish(reason)
 		return
-	if (
-		intent.get_kind() == GFProjectileMotionIntent3D.Kind.MOVE
-		and intent.get_delta_seconds() != delta
-	):
-		var _mismatched_delta: bool = session.finish(
-			GFProjectileSession.EndReason.INVALID_MOTION_INTENT
-		)
+	if (intent.get_kind() == GFProjectileMotionIntent3D.Kind.MOVE and intent.get_delta_seconds() != delta):
+		var _mismatched_delta: bool = session.finish(GFProjectileSession.EndReason.INVALID_MOTION_INTENT)
 		return
 	if intent.get_kind() == GFProjectileMotionIntent3D.Kind.FINISH:
-		var _motion_finished: bool = session.finish(
-			GFProjectileSession.EndReason.MOTION_FINISHED
-		)
+		var _motion_finished: bool = session.finish(GFProjectileSession.EndReason.MOTION_FINISHED)
 		return
 	_body_application_session = session
 	var applied_body_value: Variant = adapter.apply_intent(root, intent)
 	var session_survived_application: bool = is_instance_valid(session)
-	var finished_during_application: bool = (
-		session_survived_application and session.is_finished()
-	)
+	var finished_during_application: bool = session_survived_application and session.is_finished()
 	_body_application_session = null
 	if not session_survived_application:
 		_discard_invalid_active_state()
 		return
 	if not finished_during_application:
-		if not _step_dependencies_are_current(session, root, binding, motion, adapter):
+		if not _step_dependencies_are_current(
+			session,
+			root,
+			binding,
+			motion,
+			adapter
+		):
 			_finalize_terminal_cleanup(session)
 			return
-	elif not _terminal_application_is_owned(session, root, binding, motion, adapter):
+	elif not _terminal_application_is_owned(
+		session,
+		root,
+		binding,
+		motion,
+		adapter
+	):
 		_finalize_terminal_cleanup(session)
 		return
 	if not _is_live_object_of_type(applied_body_value, GFProjectileBodyResult3D):
 		if session.is_active():
-			var _apply_failed: bool = session.finish(
-				GFProjectileSession.EndReason.BODY_APPLICATION_FAILED
-			)
+			var _apply_failed: bool = session.finish(GFProjectileSession.EndReason.BODY_APPLICATION_FAILED)
 		_finalize_terminal_cleanup(session)
 		return
 	var applied_body: GFProjectileBodyResult3D = applied_body_value
@@ -208,9 +306,7 @@ func _physics_process(delta: float) -> void:
 		or not _GF_COMBAT_FINITE_MATH.is_finite_vector3(displacement)
 	):
 		if session.is_active():
-			var _application_rejected: bool = session.finish(
-				GFProjectileSession.EndReason.BODY_APPLICATION_FAILED
-			)
+			var _application_rejected: bool = session.finish(GFProjectileSession.EndReason.BODY_APPLICATION_FAILED)
 		_finalize_terminal_cleanup(session)
 		return
 	_current_body = applied_body
@@ -222,7 +318,10 @@ func _physics_process(delta: float) -> void:
 		)
 		_finalize_terminal_cleanup(session)
 		return
-	session.advance_for_framework(delta, displacement.length())
+	session.advance_for_framework(
+		delta,
+		displacement.length()
+	)
 	_evaluate_lifetime(session)
 
 
@@ -239,10 +338,7 @@ func _physics_process(delta: float) -> void:
 ## @param launch_input: 可选 typed 输入；runtime 会在用户 callback 前冻结副本。
 ## [br]
 ## @return: ACTIVE session；准入、预检或重入失败时返回 null。
-func launch(
-	binding: GFProjectileBinding3D,
-	launch_input: GFProjectileLaunchInput3D = null
-) -> GFProjectileSession:
+func launch(binding: GFProjectileBinding3D, launch_input: GFProjectileLaunchInput3D = null) -> GFProjectileSession:
 	if _active_session != null and not is_instance_valid(_active_session):
 		_discard_invalid_active_state()
 	if (
@@ -254,7 +350,11 @@ func launch(
 		return null
 	_direct_preparing = true
 	var effective_input: GFProjectileLaunchInput3D = _snapshot_input(launch_input, null)
-	if not _prepare_launch_payload(binding, effective_input, null):
+	if not _prepare_launch_payload(
+		binding,
+		effective_input,
+		null
+	):
 		_direct_preparing = false
 		_clear_prepared_payload()
 		return null
@@ -348,11 +448,12 @@ func reserve_launch_for_framework(
 	if initialize_result != OK:
 		return null
 	_launch_claim = reservation
-	var effective_input: GFProjectileLaunchInput3D = _snapshot_input(
-		launch_input,
+	var effective_input: GFProjectileLaunchInput3D = _snapshot_input(launch_input, reservation)
+	if not _prepare_launch_payload(
+		binding,
+		effective_input,
 		reservation
-	)
-	if not _prepare_launch_payload(binding, effective_input, reservation):
+	):
 		release_launch_claim_for_framework(reservation)
 		return null
 	if reservation.replace_launch_input_for_framework(self, _prepared_input) != OK:
@@ -373,7 +474,10 @@ func has_launch_claim_for_framework() -> bool:
 		_launch_claim != null
 		or _managed_retirement_session != null
 		or _direct_preparing
-		or (_active_session != null and is_instance_valid(_active_session))
+		or (
+			_active_session != null
+			and is_instance_valid(_active_session)
+		)
 	)
 
 
@@ -432,9 +536,7 @@ func consume_launch_reservation_for_framework(
 	if session != null:
 		var recorded: Error = reservation.record_activation_for_framework(self, session)
 		if recorded != OK:
-			var _invalidated: bool = session.finish(
-				GFProjectileSession.EndReason.INTERNAL_FAILURE
-			)
+			var _invalidated: bool = session.finish(GFProjectileSession.EndReason.INTERNAL_FAILURE)
 	release_launch_claim_for_framework(reservation)
 	return session
 
@@ -469,9 +571,7 @@ func publish_started_for_framework(session: GFProjectileSession) -> Error:
 ## @param session: 当前 ACTIVE session；emitter 将负责其最终 retirement。
 ## [br]
 ## @return: 首次建立 managed retirement claim 时为 OK。
-func begin_terminal_retirement_for_framework(
-	session: GFProjectileSession
-) -> Error:
+func begin_terminal_retirement_for_framework(session: GFProjectileSession) -> Error:
 	if (
 		session == null
 		or not is_instance_valid(session)
@@ -493,9 +593,7 @@ func begin_terminal_retirement_for_framework(
 ## @param session: 建立 claim 的同一 session。
 ## [br]
 ## @return: identity 匹配并释放时为 true。
-func release_terminal_retirement_for_framework(
-	session: GFProjectileSession
-) -> bool:
+func release_terminal_retirement_for_framework(session: GFProjectileSession) -> bool:
 	if session == null or session != _managed_retirement_session:
 		return false
 	_managed_retirement_session = null
@@ -513,10 +611,7 @@ func release_terminal_retirement_for_framework(
 ## @param instance_root: allocator 记录的同一完整 root。
 ## [br]
 ## @return: ACTIVE 或 barrier 内 FINISHED session 的 frozen topology 仍完整时为 true。
-func publication_is_current_for_framework(
-	session: GFProjectileSession,
-	instance_root: Node
-) -> bool:
+func publication_is_current_for_framework(session: GFProjectileSession, instance_root: Node) -> bool:
 	if (
 		session == null
 		or not is_instance_valid(session)
@@ -537,6 +632,9 @@ func publication_is_current_for_framework(
 
 # --- 私有/辅助方法 ---
 
+## 校验当前 session、root identity 和 binding topology；root 失效或拓扑失效时结束 session 并拒绝本步。
+## [br]
+## @api private
 func _step_topology_is_current(
 	session_value: Variant,
 	root_value: Variant,
@@ -557,19 +655,18 @@ func _step_topology_is_current(
 		var _root_identity_lost: bool = session.finish(GFProjectileSession.EndReason.ROOT_LOST)
 		return false
 	if not _is_live_object_of_type(binding_value, GFProjectileBinding3D):
-		var _topology_lost: bool = session.finish(
-			GFProjectileSession.EndReason.IMPACT_SOURCE_LOST
-		)
+		var _topology_lost: bool = session.finish(GFProjectileSession.EndReason.IMPACT_SOURCE_LOST)
 		return false
 	var binding: GFProjectileBinding3D = binding_value
 	if binding != _binding or not binding.is_topology_current_for_framework():
-		var _binding_lost: bool = session.finish(
-			GFProjectileSession.EndReason.IMPACT_SOURCE_LOST
-		)
+		var _binding_lost: bool = session.finish(GFProjectileSession.EndReason.IMPACT_SOURCE_LOST)
 		return false
 	return true
 
 
+## 确认结束中的 session 仍拥有待完成的 body application 与相同 binding/motion/adapter。
+## [br]
+## @api private
 func _terminal_application_is_owned(
 	session_value: Variant,
 	root_value: Variant,
@@ -597,6 +694,9 @@ func _terminal_application_is_owned(
 	)
 
 
+## 在 topology 校验后验证 motion/state 和 adapter identity；依赖丢失时以对应原因结束 session。
+## [br]
+## @api private
 func _step_dependencies_are_current(
 	session_value: Variant,
 	root_value: Variant,
@@ -604,7 +704,11 @@ func _step_dependencies_are_current(
 	motion_value: Variant,
 	adapter_value: Variant
 ) -> bool:
-	if not _step_topology_is_current(session_value, root_value, binding_value):
+	if not _step_topology_is_current(
+		session_value,
+		root_value,
+		binding_value
+	):
 		return false
 	var session: GFProjectileSession = session_value
 	if (
@@ -614,21 +718,16 @@ func _step_dependencies_are_current(
 	):
 		var _motion_lost: bool = session.finish(GFProjectileSession.EndReason.MOTION_FAILED)
 		return false
-	if (
-		not _is_live_object_of_type(adapter_value, GFProjectileBodyAdapter3D)
-		or adapter_value != _active_adapter
-	):
-		var _adapter_lost: bool = session.finish(
-			GFProjectileSession.EndReason.BODY_APPLICATION_FAILED
-		)
+	if (not _is_live_object_of_type(adapter_value, GFProjectileBodyAdapter3D) or adapter_value != _active_adapter):
+		var _adapter_lost: bool = session.finish(GFProjectileSession.EndReason.BODY_APPLICATION_FAILED)
 		return false
 	return true
 
 
-func _activate_prepared(
-	binding: GFProjectileBinding3D,
-	launch_input: GFProjectileLaunchInput3D
-) -> GFProjectileSession:
+## 校验所需预备对象后递增 generation、激活 session、保存运行时引用并连接结束/影响信号。
+## [br]
+## @api private
+func _activate_prepared(binding: GFProjectileBinding3D, launch_input: GFProjectileLaunchInput3D) -> GFProjectileSession:
 	if (
 		binding == null
 		or not is_instance_valid(binding)
@@ -671,15 +770,15 @@ func _activate_prepared(
 	_active_adapter = _prepared_adapter
 	_active_session = session
 	var finished_callback: Callable = _on_session_finished.bind(_generation)
-	var _finished_connected: int = session.finished.connect(
-		finished_callback,
-		CONNECT_ONE_SHOT
-	)
+	var _finished_connected: int = session.finished.connect(finished_callback, CONNECT_ONE_SHOT)
 	_connect_impact_sources(binding, _generation)
 	set_physics_process(true)
 	return session
 
 
+## 捕获并验证初始 body、创建 motion state、复制输入；各次策略调用后重验依赖再暂存结果。
+## [br]
+## @api private
 func _prepare_launch_payload(
 	binding: GFProjectileBinding3D,
 	launch_input: GFProjectileLaunchInput3D,
@@ -730,12 +829,8 @@ func _prepare_launch_payload(
 	var initial_body: GFProjectileBodyResult3D = initial_body_value
 	if (
 		not initial_body.is_successful()
-		or not _GF_COMBAT_FINITE_MATH.is_finite_transform3d(
-			initial_body.get_transform()
-		)
-		or not _GF_COMBAT_FINITE_MATH.is_finite_vector3(
-			initial_body.get_actual_displacement()
-		)
+		or not (_GF_COMBAT_FINITE_MATH.is_finite_transform3d(initial_body.get_transform()))
+		or not (_GF_COMBAT_FINITE_MATH.is_finite_vector3(initial_body.get_actual_displacement()))
 	):
 		return false
 	var state_value: Variant = motion.create_state_3d(launch_input, initial_body)
@@ -750,9 +845,7 @@ func _prepare_launch_payload(
 	):
 		return false
 	if not _is_live_object_of_type(state_value, GFProjectileMotionState):
-		var _state_creation_failed: bool = binding.fail_for_framework(
-			GFProjectileBinding.FailureReason.MOTION_STATE_CREATION_FAILED
-		)
+		var _state_creation_failed: bool = binding.fail_for_framework(GFProjectileBinding.FailureReason.MOTION_STATE_CREATION_FAILED)
 		return false
 	var state: GFProjectileMotionState = state_value
 	var frozen_input_value: Variant = launch_input.duplicate_input()
@@ -779,6 +872,9 @@ func _prepare_launch_payload(
 	return true
 
 
+## 在预检回调边界确认 reservation owner、binding/root、definition、motion、lifetime 和 adapter 仍为同一对象。
+## [br]
+## @api private
 func _preparation_dependencies_are_current(
 	reservation: GFProjectileLaunchReservation,
 	binding_value: Variant,
@@ -802,33 +898,28 @@ func _preparation_dependencies_are_current(
 	var definition: GFProjectileDefinition = definition_value
 	if binding.get_definition() != definition:
 		return false
-	if (
-		not _is_live_object_of_type(motion_value, GFProjectileMotion)
-		or definition.motion != motion_value
-	):
+	if (not _is_live_object_of_type(motion_value, GFProjectileMotion) or definition.motion != motion_value):
 		return false
 	if lifetime_value == null:
 		if definition.lifetime_policy != null:
 			return false
-	elif (
-		not _is_live_object_of_type(lifetime_value, GFProjectileLifetimePolicy)
-		or definition.lifetime_policy != lifetime_value
-	):
+	elif (not _is_live_object_of_type(lifetime_value, GFProjectileLifetimePolicy) or definition.lifetime_policy != lifetime_value):
 		return false
-	return (
-		_is_live_object_of_type(adapter_value, GFProjectileBodyAdapter3D)
-		and binding.get_body_adapter() == adapter_value
-	)
+	return (_is_live_object_of_type(adapter_value, GFProjectileBodyAdapter3D) and binding.get_body_adapter() == adapter_value)
 
 
-func _preparation_owner_is_current(
-	reservation: GFProjectileLaunchReservation
-) -> bool:
+## reservation 为空时要求 direct prepare 独占且无 claim；否则要求同一 claim 且未进入 direct prepare。
+## [br]
+## @api private
+func _preparation_owner_is_current(reservation: GFProjectileLaunchReservation) -> bool:
 	if reservation == null:
 		return _direct_preparing and _launch_claim == null
 	return _launch_claim == reservation and not _direct_preparing
 
 
+## 清空预检阶段暂存的 binding、input、策略、adapter、state 和初始 body 引用。
+## [br]
+## @api private
 func _clear_prepared_payload() -> void:
 	_prepared_binding = null
 	_prepared_input = null
@@ -839,20 +930,17 @@ func _clear_prepared_payload() -> void:
 	_prepared_body = null
 
 
-func _snapshot_input(
-	launch_input: GFProjectileLaunchInput3D,
-	reservation: GFProjectileLaunchReservation
-) -> GFProjectileLaunchInput3D:
+## 将 target kind、节点或位置目标及 metadata 复制到新输入；读取边界失效或值类型不符时返回 null。
+## [br]
+## @api private
+func _snapshot_input(launch_input: GFProjectileLaunchInput3D, reservation: GFProjectileLaunchReservation) -> GFProjectileLaunchInput3D:
 	var result: GFProjectileLaunchInput3D = GFProjectileLaunchInput3D.new()
 	if launch_input == null:
 		return result
 	if not is_instance_valid(launch_input):
 		return null
 	var kind_value: Variant = launch_input.call(&"get_target_kind")
-	if (
-		not _input_snapshot_boundary_is_current(launch_input, reservation)
-		or typeof(kind_value) != TYPE_INT
-	):
+	if (not _input_snapshot_boundary_is_current(launch_input, reservation) or typeof(kind_value) != TYPE_INT):
 		return null
 	var kind: int = kind_value
 	match kind:
@@ -875,10 +963,7 @@ func _snapshot_input(
 				return null
 		GFProjectileLaunchInput3D.TargetKind.POSITION:
 			var position_value: Variant = launch_input.call(&"get_target_position")
-			if (
-				not _input_snapshot_boundary_is_current(launch_input, reservation)
-				or typeof(position_value) != TYPE_VECTOR3
-			):
+			if (not _input_snapshot_boundary_is_current(launch_input, reservation) or typeof(position_value) != TYPE_VECTOR3):
 				return null
 			var position: Vector3 = position_value
 			result.set_target_position(position)
@@ -887,20 +972,17 @@ func _snapshot_input(
 		_:
 			return null
 	var metadata_value: Variant = launch_input.call(&"get_metadata")
-	if (
-		not _input_snapshot_boundary_is_current(launch_input, reservation)
-		or typeof(metadata_value) != TYPE_DICTIONARY
-	):
+	if (not _input_snapshot_boundary_is_current(launch_input, reservation) or typeof(metadata_value) != TYPE_DICTIONARY):
 		return null
 	var metadata: Dictionary = metadata_value
 	result.set_metadata(metadata)
 	return result
 
 
-func _input_snapshot_boundary_is_current(
-	launch_input_value: Variant,
-	reservation: GFProjectileLaunchReservation
-) -> bool:
+## 仅当输入仍是有效 typed 对象、runtime 未排队删除且当前 prepare owner 未变化时通过。
+## [br]
+## @api private
+func _input_snapshot_boundary_is_current(launch_input_value: Variant, reservation: GFProjectileLaunchReservation) -> bool:
 	return (
 		_is_live_object_of_type(launch_input_value, GFProjectileLaunchInput3D)
 		and not is_queued_for_deletion()
@@ -908,6 +990,9 @@ func _input_snapshot_boundary_is_current(
 	)
 
 
+## 先断开旧源，再为 binding 中支持的 HitBox/HitScan 连接带 generation 的回调，只记录连接成功项。
+## [br]
+## @api private
 func _connect_impact_sources(binding: GFProjectileBinding3D, generation: int) -> void:
 	_disconnect_impact_sources()
 	for source_node: Node in binding.get_impact_sources():
@@ -924,8 +1009,16 @@ func _connect_impact_sources(binding: GFProjectileBinding3D, generation: int) ->
 			_impact_callbacks.append(callback)
 
 
+## 按源与 Callable 的配对索引断开仍有效的信号连接，随后清空两组记录。
+## [br]
+## @api private
 func _disconnect_impact_sources() -> void:
-	for index: int in range(mini(_impact_sources.size(), _impact_callbacks.size())):
+	for index: int in range(
+		mini(
+			_impact_sources.size(),
+			_impact_callbacks.size()
+		)
+	):
 		var source: Node = _impact_sources[index]
 		var callback: Callable = _impact_callbacks[index]
 		if not is_instance_valid(source):
@@ -942,6 +1035,9 @@ func _disconnect_impact_sources() -> void:
 	_impact_callbacks.clear()
 
 
+## 调用当前 lifetime 策略后重验 topology 与策略 identity；非法原因转为 INTERNAL_FAILURE，非 NONE 原因结束 session。
+## [br]
+## @api private
 func _evaluate_lifetime(session: GFProjectileSession) -> void:
 	if (
 		not _is_live_object_of_type(session, GFProjectileSession)
@@ -955,29 +1051,29 @@ func _evaluate_lifetime(session: GFProjectileSession) -> void:
 	var root_value: Variant = session.get_instance_root()
 	var binding_value: Variant = _binding
 	var reason_value: Variant = lifetime_policy.call(&"get_end_reason", session)
-	if not _step_topology_is_current(session, root_value, binding_value):
+	if not _step_topology_is_current(
+		session,
+		root_value,
+		binding_value
+	):
 		return
 	if lifetime_policy != _active_lifetime:
 		return
 	if typeof(reason_value) != TYPE_INT:
-		var _invalid_reason: bool = session.finish(
-			GFProjectileSession.EndReason.INTERNAL_FAILURE
-		)
+		var _invalid_reason: bool = session.finish(GFProjectileSession.EndReason.INTERNAL_FAILURE)
 		return
 	var reason_int: int = reason_value
-	if (
-		reason_int < GFProjectileSession.EndReason.NONE
-		or reason_int > GFProjectileSession.EndReason.INTERNAL_FAILURE
-	):
-		var _out_of_range_reason: bool = session.finish(
-			GFProjectileSession.EndReason.INTERNAL_FAILURE
-		)
+	if (reason_int < GFProjectileSession.EndReason.NONE or reason_int > GFProjectileSession.EndReason.INTERNAL_FAILURE):
+		var _out_of_range_reason: bool = session.finish(GFProjectileSession.EndReason.INTERNAL_FAILURE)
 		return
 	var reason: GFProjectileSession.EndReason = reason_int as GFProjectileSession.EndReason
 	if reason != GFProjectileSession.EndReason.NONE:
 		var _finished: bool = session.finish(reason)
 
 
+## 仅当 session 仍有效、属于当前 runtime 且 cleanup pending 时清除 pending 并释放 active 状态。
+## [br]
+## @api private
 func _finalize_terminal_cleanup(session_value: Variant) -> void:
 	if (
 		not _is_live_object_of_type(session_value, GFProjectileSession)
@@ -990,6 +1086,9 @@ func _finalize_terminal_cleanup(session_value: Variant) -> void:
 	_clear_active_session(session)
 
 
+## 清除本 session 的运行时依赖引用；仅在 active identity 匹配时清空 _active_session。
+## [br]
+## @api private
 func _clear_active_session(finished_session: GFProjectileSession) -> void:
 	_binding = null
 	_launch_input = null
@@ -1002,6 +1101,9 @@ func _clear_active_session(finished_session: GFProjectileSession) -> void:
 		_active_session = null
 
 
+## 清理已失效 session 的信号连接、物理处理开关和所有 active/应用中状态引用。
+## [br]
+## @api private
 func _discard_invalid_active_state() -> void:
 	_disconnect_impact_sources()
 	set_physics_process(false)
@@ -1017,6 +1119,9 @@ func _discard_invalid_active_state() -> void:
 	_terminal_cleanup_pending = false
 
 
+## 仅接受有效 Node 实例且未排队删除的值。
+## [br]
+## @api private
 func _is_live_node(value: Variant) -> bool:
 	if (
 		typeof(value) != TYPE_OBJECT
@@ -1028,6 +1133,9 @@ func _is_live_node(value: Variant) -> bool:
 	return not node.is_queued_for_deletion()
 
 
+## 接受有效 Object；若对象是 Node，还要求它未排队删除。
+## [br]
+## @api private
 func _is_live_owner(value: Variant) -> bool:
 	if typeof(value) != TYPE_OBJECT or not is_instance_valid(value):
 		return false
@@ -1037,6 +1145,9 @@ func _is_live_owner(value: Variant) -> bool:
 	return true
 
 
+## 检查 Variant 是有效对象且属于指定运行时类型。
+## [br]
+## @api private
 func _is_live_object_of_type(value: Variant, expected_type: Variant) -> bool:
 	return (
 		typeof(value) == TYPE_OBJECT
@@ -1047,6 +1158,9 @@ func _is_live_object_of_type(value: Variant, expected_type: Variant) -> bool:
 
 # --- 信号处理函数 ---
 
+## 忽略非 active 或旧 generation 的影响通知；拓扑仍有效时记录影响并重算 lifetime。
+## [br]
+## @api private
 func _on_impact_accepted(
 	_context: GFCombatHitContext,
 	_receiver: Object,
@@ -1073,6 +1187,9 @@ func _on_impact_accepted(
 	_evaluate_lifetime(session)
 
 
+## 仅处理当前 session/generation 的结束事件；先断连并停物理处理，再发信号，body application 内延后清理。
+## [br]
+## @api private
 func _on_session_finished(
 	finished_session: GFProjectileSession,
 	reason: int,

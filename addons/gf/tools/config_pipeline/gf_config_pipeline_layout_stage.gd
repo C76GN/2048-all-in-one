@@ -26,17 +26,66 @@ const STAGE_ID: String = "gf.config.layout.builtin"
 ## @api public
 ## [br]
 ## @since 9.0.0
-const IMPLEMENTATION_VERSION: int = 3
+const IMPLEMENTATION_VERSION: int = 6
 
+## XLSX 单个 ZIP 条目默认允许的压缩或解压字节数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_ENTRY_BYTES: int = 8 * 1024 * 1024
+
+## XLSX 整个归档默认允许的文件字节数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_FILE_BYTES: int = 64 * 1024 * 1024
+
+## XLSX ZIP 归档默认允许的条目数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_ENTRY_COUNT: int = 4096
+
+## XLSX ZIP 条目默认允许的压缩率上限。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_COMPRESSION_RATIO: int = 100
+
+## XLSX ZIP 条目路径默认允许的最大字符数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_PATH_LENGTH: int = 512
+
+## XLSX ZIP 条目路径默认允许的最大目录深度。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_PATH_DEPTH: int = 32
+
+## XLSX 工作簿默认允许读取的共享字符串数量。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_SHARED_STRINGS: int = 100000
+
+## XLSX 工作表默认允许解析的行数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_ROWS: int = 100000
+
+## XLSX 工作表默认允许解析的列数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_COLUMNS: int = 512
+
+## 提供有界 XLSX ZIP 归档读取的内部支持脚本。
+## [br]
+## @api private
+## [br]
 const _GF_BOUNDED_ZIP_SUPPORT = preload("res://addons/gf/tools/config_pipeline/gf_bounded_zip_support.gd")
 
 
@@ -52,15 +101,15 @@ const _GF_BOUNDED_ZIP_SUPPORT = preload("res://addons/gf/tools/config_pipeline/g
 ## [br]
 ## @param read_result: Reader 阶段结果。
 ## [br]
-## @schema read_result: Dictionary，符合 gf.config_pipeline.reader_result@1。
+## @schema read_result: Dictionary，符合 gf.config_pipeline.reader_result@3。
 ## [br]
 ## @param options: 布局解析选项。
 ## [br]
-## @schema options: Dictionary，可包含 parse_options；其字段覆盖 source.parse_options。
+## @schema options: Dictionary，可包含 work_limits 或共享 work_budget（二者互斥），以及 parse_options；解析选项覆盖 source.parse_options，但两处解析选项都不能声明 work_limits 或 work_budget。XLSX 展开单元格文本与 Reader 归档字节共同累计输入。
 ## [br]
 ## @return: Layout 阶段结果。
 ## [br]
-## @schema return: Dictionary，包含 success、phase、data、header、row_locations、source、source_path、format、error_kind、error、error_line 和 error_column，并可包含格式专属字段。
+## @schema return: Dictionary，包含 success、phase、data、header、header_location、row_locations、source、source_path、format、error_kind、error、error_line 和 error_column；预算失败另含 budget_report。表格返回真实表头位置，XLSX 成功时还包含实际 sheet_name 和 sheet_path。
 func decode_source(
 	source: GFConfigPipelineTableSource,
 	read_result: Dictionary,
@@ -68,30 +117,70 @@ func decode_source(
 ) -> Dictionary:
 	if source == null:
 		return _make_layout_failure("invalid_table_source", "表来源声明为空。")
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
+	var overrides: Dictionary = GFVariantData.as_dictionary(options.get("parse_options"))
+	if (
+		source.parse_options.has("work_limits")
+		or source.parse_options.has("work_budget")
+		or overrides.has("work_limits")
+		or overrides.has("work_budget")
+	):
+		return _make_budget_failure(
+			source,
+			GFConfigWorkBudget.from_options({ "work_budget": null })
+		)
+	if not budget.admit_value(
+		[source.parse_options, overrides],
+		"layout.parse_options"
+	):
+		return _make_budget_failure(source, budget)
 	var resolved_format: StringName = source.get_resolved_format()
 	var source_path: String = source.source_path
 	if not GFVariantData.get_option_bool(read_result, "success"):
 		return _make_layout_failure(
-			GFVariantData.get_option_string(read_result, "error_kind", "reader_failed"),
+			GFVariantData.get_option_string(
+				read_result,
+				"error_kind",
+				"reader_failed"
+			),
 			GFVariantData.get_option_string(read_result, "error"),
 			source_path,
 			resolved_format,
-			GFVariantData.get_option_int(read_result, "error_code", ERR_CANT_OPEN),
+			GFVariantData.get_option_int(
+				read_result,
+				"error_code",
+				ERR_CANT_OPEN
+			),
 			GFVariantData.get_option_dictionary(read_result, "context")
 		)
 
 	var parse_options: Dictionary = source.parse_options.duplicate(true)
-	var _merge_result: Dictionary = GFVariantData.merge_dictionary(
-		parse_options,
-		GFVariantData.get_option_dictionary(options, "parse_options")
-	)
+	var _merge_result: Dictionary = GFVariantData.merge_dictionary(parse_options, overrides)
+	if parse_options.has("layout") and not parse_options["layout"] is Dictionary:
+		return _make_layout_failure(
+			"invalid_structured_layout",
+			"layout must be a dictionary.",
+			source_path,
+			resolved_format
+		)
+	if (
+		parse_options.has("layout")
+		and (
+			resolved_format != GFConfigPipelineTableSource.FORMAT_CSV
+			and resolved_format != GFConfigPipelineTableSource.FORMAT_XLSX
+		)
+	):
+		return _make_layout_failure(
+			"unsupported_structured_layout",
+			"Structured layout requires CSV or XLSX cells.",
+			source_path,
+			resolved_format
+		)
+	parse_options["work_budget"] = budget
 	if not source_path.is_empty():
 		parse_options["source"] = source_path
 
-	var source_receipt: Dictionary = GFVariantData.get_option_dictionary(
-		read_result,
-		"source_receipt"
-	)
+	var source_receipt: Dictionary = GFVariantData.get_option_dictionary(read_result, "source_receipt")
 	var parse_result: Dictionary = {}
 	if resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX:
 		if GFVariantData.get_option_string(read_result, "payload_kind") != "file":
@@ -102,7 +191,11 @@ func decode_source(
 				resolved_format,
 				ERR_INVALID_DATA
 			)
-		parse_result = _parse_xlsx_file(source_path, parse_options, source_receipt)
+		parse_result = _parse_xlsx_file(
+			source_path,
+			parse_options,
+			source_receipt
+		)
 	else:
 		if GFVariantData.get_option_string(read_result, "payload_kind") != "text":
 			return _make_layout_failure(
@@ -114,7 +207,7 @@ func decode_source(
 			)
 		var text: String = GFVariantData.get_option_string(read_result, "text")
 		if resolved_format == GFConfigPipelineTableSource.FORMAT_CSV:
-			parse_result = GFConfigTableImporter.parse_csv_table(text, parse_options)
+			parse_result = _decode_structured_csv(text, parse_options) if parse_options.has("layout") else GFConfigTableImporter.parse_csv_table(text, parse_options)
 		elif resolved_format == GFConfigPipelineTableSource.FORMAT_JSON:
 			parse_result = GFConfigTableImporter.parse_json_table(text, parse_options)
 		elif resolved_format == GFConfigPipelineTableSource.FORMAT_CONFIG_FILE:
@@ -127,7 +220,13 @@ func decode_source(
 				resolved_format,
 				ERR_FILE_UNRECOGNIZED
 			)
-	var result: Dictionary = _with_stage_result(parse_result, source_path, resolved_format)
+	if not budget.is_ok():
+		return _make_budget_failure(source, budget)
+	var result: Dictionary = _with_stage_result(
+		parse_result,
+		source_path,
+		resolved_format
+	)
 	result["source_receipt"] = source_receipt.duplicate(true)
 	return result
 
@@ -145,20 +244,74 @@ func get_stage_descriptor() -> Dictionary:
 	return {
 		"stage_id": STAGE_ID,
 		"implementation_version": IMPLEMENTATION_VERSION,
-		"input_contract": "gf.config_pipeline.reader_result@2",
-		"output_contract": "gf.config_pipeline.layout_result@2",
+		"input_contract": "gf.config_pipeline.reader_result@3",
+		"output_contract": "gf.config_pipeline.layout_result@3",
 		"implementation_dependencies": [
 			"res://addons/gf/tools/config_pipeline/gf_bounded_zip_support.gd",
+			"res://addons/gf/tools/config_pipeline/gf_config_structured_layout.gd",
 			"res://addons/gf/tools/config_pipeline/gf_config_pipeline_table_source.gd",
 			"res://addons/gf/standard/utilities/config/gf_config_table_importer.gd",
+			"res://addons/gf/standard/utilities/config/gf_config_work_budget.gd",
+			"res://addons/gf/standard/common/gf_execution_budget.gd",
 			"res://addons/gf/standard/foundation/variant/gf_variant_data.gd",
 		],
-		"supported_formats": ["csv", "json", "config_file", "xlsx"],
+		"supported_formats": [
+			"csv",
+			"json",
+			"config_file",
+			"xlsx",
+		],
 	}
 
 
 # --- 私有/辅助方法 ---
 
+## CSV 只复用已有词法解析器；结构化映射消费同一次解码的单元格与真实行号。
+## [br]
+## @api private
+func _decode_structured_csv(text: String, options: Dictionary) -> Dictionary:
+	var decoded: Dictionary = GFConfigTableImporter.decode_csv_rows(text, options)
+	if not GFVariantData.get_option_bool(decoded, "success"):
+		return decoded
+	var rows: Array[Dictionary] = []
+	var raw_rows: Array = GFVariantData.get_option_array(decoded, "rows")
+	var row_numbers: PackedInt32Array = decoded["row_numbers"]
+	for index: int in range(raw_rows.size()):
+		var raw_row: PackedStringArray = raw_rows[index]
+		var cells: Dictionary = {}
+		for column: int in range(raw_row.size()):
+			cells[column] = raw_row[column]
+		rows.append(
+			{
+				"row_number": row_numbers[index],
+				"logical_row": index + 1,
+				"cells": cells,
+			}
+		)
+	return GFConfigStructuredLayout.new().decode(rows, options)
+
+
+## 预算失败清空布局载荷，保留首次失败的固定报告。
+## [br]
+## @api private
+func _make_budget_failure(source: GFConfigPipelineTableSource, budget: GFConfigWorkBudget) -> Dictionary:
+	var report: Dictionary = budget.get_report()
+	var result: Dictionary = _make_layout_failure(
+		GFVariantData.get_option_string(report, "error_kind"),
+		GFVariantData.get_option_string(report, "error"),
+		source.source_path,
+		source.get_resolved_format(),
+		ERR_OUT_OF_MEMORY,
+		{ "budget_report": report }
+	)
+	result["budget_report"] = report
+	return result
+
+
+## 将解析器结果补齐为 Layout 阶段约定的来源、格式和错误字段。
+## [br]
+## @api private
+## [br]
 func _with_stage_result(
 	parse_result: Dictionary,
 	source_path: String,
@@ -174,29 +327,40 @@ func _with_stage_result(
 		result["error_kind"] = ""
 		result["error_code"] = OK
 	else:
-		result["error_kind"] = GFVariantData.get_option_string(result, "error_kind", "parse_failed")
-		result["error_code"] = GFVariantData.get_option_int(result, "error_code", ERR_PARSE_ERROR)
+		result["error_kind"] = GFVariantData.get_option_string(
+			result,
+			"error_kind",
+			"parse_failed"
+		)
+		result["error_code"] = GFVariantData.get_option_int(
+			result,
+			"error_code",
+			ERR_PARSE_ERROR
+		)
 	return result
 
 
+## 按文件及归档预算打开 XLSX，并以可选 Reader 收据约束文件身份；在同一会话内读取目标表，清理失败优先于任何解析结果。
+## [br]
+## @api private
 func _parse_xlsx_file(
 	path: String,
 	options: Dictionary,
 	source_receipt: Dictionary = {}
 ) -> Dictionary:
-	var file_limit: int = _get_xlsx_limit(options, "max_xlsx_file_bytes", _DEFAULT_MAX_XLSX_FILE_BYTES)
-	var archive_file_limit: int = _resolve_xlsx_archive_file_limit(
-		file_limit
+	var file_limit: int = _get_xlsx_limit(
+		options,
+		"max_xlsx_file_bytes",
+		_DEFAULT_MAX_XLSX_FILE_BYTES
 	)
-	var total_uncompressed_limit: int = (
-		_resolve_xlsx_total_uncompressed_limit(
-			options,
-			file_limit
-		)
-	)
+	var archive_file_limit: int = _resolve_xlsx_archive_file_limit(file_limit)
+	var total_uncompressed_limit: int = _resolve_xlsx_total_uncompressed_limit(options, file_limit)
 	var size_file: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if size_file == null:
-		return _make_xlsx_parse_failure("XLSX open failed: %s" % error_string(FileAccess.get_open_error()), path)
+		return _make_xlsx_parse_failure(
+			"XLSX open failed: %s" % error_string(FileAccess.get_open_error()),
+			path
+		)
 	var file_size: int = int(size_file.get_length())
 	size_file.close()
 	if _is_xlsx_limit_exceeded(file_size, file_limit):
@@ -205,7 +369,11 @@ func _parse_xlsx_file(
 	var expected_identity: Dictionary = {}
 	if not source_receipt.is_empty():
 		expected_identity = {
-			"size_bytes": GFVariantData.get_option_int(source_receipt, "size_bytes", -1),
+			"size_bytes": GFVariantData.get_option_int(
+				source_receipt,
+				"size_bytes",
+				-1
+			),
 			"sha256": GFVariantData.get_option_string(source_receipt, "sha256"),
 		}
 	var archive_session: Dictionary = _GF_BOUNDED_ZIP_SUPPORT.open_archive(
@@ -251,9 +419,7 @@ func _parse_xlsx_file(
 			_xlsx_archive_session_error(archive_session),
 			path
 		)
-	var files: PackedStringArray = _GF_BOUNDED_ZIP_SUPPORT.get_files(
-		archive_session
-	)
+	var files: PackedStringArray = _GF_BOUNDED_ZIP_SUPPORT.get_files(archive_session)
 	var shared_strings_result: Dictionary = _read_xlsx_shared_strings(
 		archive_session,
 		files,
@@ -261,11 +427,11 @@ func _parse_xlsx_file(
 	)
 	if not GFVariantData.get_option_bool(shared_strings_result, "success"):
 		if _close_zip_session(archive_session) != OK:
-			return _make_xlsx_parse_failure(
-				"XLSX bounded ZIP session cleanup failed.",
-				path
-			)
-		return _make_xlsx_parse_failure(GFVariantData.get_option_string(shared_strings_result, "error"), path)
+			return _make_xlsx_parse_failure("XLSX bounded ZIP session cleanup failed.", path)
+		return _make_xlsx_parse_failure(
+			GFVariantData.get_option_string(shared_strings_result, "error"),
+			path
+		)
 	var shared_strings: PackedStringArray = _get_packed_string_array_value(GFVariantData.get_option_value(shared_strings_result, "strings"))
 	var workbook_result: Dictionary = _read_xlsx_workbook_sheets(
 		archive_session,
@@ -274,65 +440,195 @@ func _parse_xlsx_file(
 	)
 	if not GFVariantData.get_option_bool(workbook_result, "success"):
 		if _close_zip_session(archive_session) != OK:
-			return _make_xlsx_parse_failure(
-				"XLSX bounded ZIP session cleanup failed.",
-				path
-			)
+			return _make_xlsx_parse_failure("XLSX bounded ZIP session cleanup failed.", path)
 		return _make_xlsx_parse_failure(
 			GFVariantData.get_option_string(workbook_result, "error"),
 			path
 		)
-	var workbook_sheets: Array[Dictionary] = _get_dictionary_array_value(
-		GFVariantData.get_option_value(workbook_result, "sheets")
-	)
-	var worksheet_path: String = _resolve_xlsx_worksheet_path(files, workbook_sheets, options)
-	if worksheet_path.is_empty():
-		if _close_zip_session(archive_session) != OK:
-			return _make_xlsx_parse_failure(
-				"XLSX bounded ZIP session cleanup failed.",
-				path
-			)
-		return _make_xlsx_parse_failure("XLSX sheet not found.", path)
-
-	var worksheet_result: Dictionary = _zip_read_bytes(
+	var workbook_sheets: Array[Dictionary] = _get_dictionary_array_value(GFVariantData.get_option_value(workbook_result, "sheets"))
+	var parsed_sheets: Dictionary = _decode_xlsx_sheets(
 		archive_session,
 		files,
-		worksheet_path,
-		_get_xlsx_limit(
-			options,
-			"max_xlsx_entry_bytes",
-			_DEFAULT_MAX_XLSX_ENTRY_BYTES
-		)
+		workbook_sheets,
+		shared_strings,
+		options,
+		path
 	)
 	var close_error: Error = _close_zip_session(archive_session)
 	if close_error != OK:
-		return _make_xlsx_parse_failure(
-			"XLSX bounded ZIP session cleanup failed.",
-			path
-		)
-	if not GFVariantData.get_option_bool(worksheet_result, "success"):
-		return _make_xlsx_parse_failure(
-			GFVariantData.get_option_string(worksheet_result, "error"),
-			path
-		)
-	var worksheet_bytes: PackedByteArray = _get_packed_byte_array_value(
-		GFVariantData.get_option_value(worksheet_result, "bytes")
-	)
-	if worksheet_bytes.size() == 0:
-		return _make_xlsx_parse_failure("XLSX worksheet is empty: %s" % worksheet_path, path)
-	return _parse_xlsx_sheet(worksheet_bytes, shared_strings, options, worksheet_path)
+		return _make_xlsx_parse_failure("XLSX bounded ZIP session cleanup failed.", path)
+	return parsed_sheets
 
 
+## 同一有界归档会话内按显式顺序读取工作表；名称索引与选择共享预算，任一失败撤销整批记录，不跨工作表续行。
+## [br]
+## @api private
+func _decode_xlsx_sheets(
+	session: Dictionary,
+	files: PackedStringArray,
+	sheets: Array[Dictionary],
+	shared_strings: PackedStringArray,
+	options: Dictionary,
+	source_path: String
+) -> Dictionary:
+	var selected: Array[Dictionary] = []
+	if options.has("sheet_names"):
+		if (
+			options.has("sheet_name")
+			or options.has("sheet_index")
+			or not options["sheet_names"] is Array
+		):
+			return _make_layout_failure(
+				"invalid_sheet_selection",
+				"sheet_names must be an array and cannot combine with sheet_name or sheet_index.",
+				source_path
+			)
+		var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
+		var sheets_by_name: Dictionary = {}
+		for sheet: Dictionary in sheets:
+			if not budget.consume_work(1, "layout.xlsx_sheet_name_index"):
+				return _make_xlsx_parse_failure(
+					GFVariantData.get_option_string(
+						budget.get_report(),
+						"error"
+					),
+					source_path
+				)
+			var sheet_name: String = GFVariantData.get_option_string(sheet, "name")
+			var matches: Array = sheets_by_name.get(sheet_name, [])
+			matches.append(sheet)
+			sheets_by_name[sheet_name] = matches
+		var names: Array = options["sheet_names"]
+		var seen: Dictionary = {}
+		for value: Variant in names:
+			if not budget.consume_work(1, "layout.xlsx_sheet_selection"):
+				return _make_xlsx_parse_failure(
+					GFVariantData.get_option_string(
+						budget.get_report(),
+						"error"
+					),
+					source_path
+				)
+			if (
+				not value is String
+				or value == ""
+				or seen.has(value)
+			):
+				return _make_layout_failure(
+					"invalid_sheet_selection",
+					"sheet_names must contain unique non-empty strings.",
+					source_path
+				)
+			var sheet_name: String = value
+			seen[sheet_name] = true
+			var matches: Array = sheets_by_name.get(sheet_name, [])
+			if matches.size() != 1:
+				return _make_layout_failure(
+					"invalid_sheet_selection",
+					"A selected sheet is missing or ambiguous: %s." % sheet_name,
+					source_path
+				)
+			selected.append(matches[0])
+		if selected.is_empty():
+			return _make_layout_failure(
+				"invalid_sheet_selection",
+				"sheet_names cannot be empty.",
+				source_path
+			)
+	else:
+		var worksheet_path: String = _resolve_xlsx_worksheet_path(
+			files,
+			sheets,
+			options
+		)
+		if worksheet_path.is_empty():
+			return _make_xlsx_parse_failure("XLSX sheet not found.", source_path)
+		var selected_sheet: Dictionary = { "path": worksheet_path, "name": "" }
+		for sheet: Dictionary in sheets:
+			if GFVariantData.get_option_string(sheet, "path") == worksheet_path:
+				selected_sheet = sheet
+				break
+		selected.append(selected_sheet)
+	var result: Dictionary = {}
+	var records: Array[Dictionary] = []
+	var locations: Array[Dictionary] = []
+	var sheet_origins: Array[Dictionary] = []
+	for sheet: Dictionary in selected:
+		var worksheet_path: String = GFVariantData.get_option_string(sheet, "path")
+		var worksheet_result: Dictionary = _zip_read_bytes(
+			session,
+			files,
+			worksheet_path,
+			_get_xlsx_limit(
+				options,
+				"max_xlsx_entry_bytes",
+				_DEFAULT_MAX_XLSX_ENTRY_BYTES
+			)
+		)
+		if not GFVariantData.get_option_bool(worksheet_result, "success"):
+			return _make_xlsx_parse_failure(
+				GFVariantData.get_option_string(worksheet_result, "error"),
+				source_path
+			)
+		var bytes: PackedByteArray = _get_packed_byte_array_value(worksheet_result.get("bytes"))
+		if bytes.is_empty():
+			return _make_xlsx_parse_failure(
+				"XLSX worksheet is empty: %s." % worksheet_path,
+				source_path
+			)
+		var sheet_options: Dictionary = options.duplicate()
+		sheet_options["sheet_name"] = GFVariantData.get_option_string(sheet, "name")
+		sheet_options["sheet_path"] = worksheet_path
+		var parsed: Dictionary = _parse_xlsx_sheet(
+			bytes,
+			shared_strings,
+			sheet_options,
+			worksheet_path
+		)
+		if not GFVariantData.get_option_bool(parsed, "success"):
+			return parsed
+		if not result.is_empty() and parsed.get("header") != result.get("header"):
+			return _make_layout_failure(
+				"inconsistent_sheet_headers",
+				"Merged sheets must produce the same root fields.",
+				source_path
+			)
+		result = parsed
+		var sheet_records: Array[Dictionary] = _get_dictionary_array_value(parsed.get("data"))
+		var sheet_locations: Array[Dictionary] = _get_dictionary_array_value(parsed.get("row_locations"))
+		for index: int in range(sheet_records.size()):
+			var location: Dictionary = sheet_locations[index]
+			location["row_index"] = records.size()
+			records.append(sheet_records[index])
+			locations.append(location)
+		sheet_origins.append({ "sheet_name": sheet_options["sheet_name"], "sheet_path": worksheet_path })
+	result["data"] = records
+	result["row_locations"] = locations
+	result["sheets"] = sheet_origins
+	if selected.size() == 1:
+		result["sheet_name"] = selected[0]["name"]
+		result["sheet_path"] = selected[0]["path"]
+	else:
+		var _sheet_name_erased: bool = result.erase("sheet_name")
+		var _sheet_path_erased: bool = result.erase("sheet_path")
+	return result
+
+
+## 将 XLSX 文件大小限制中的零值解析为 ZIP 支持脚本的绝对归档上限。
+## [br]
+## @api private
+## [br]
 func _resolve_xlsx_archive_file_limit(file_limit: int) -> int:
 	if file_limit != 0:
 		return file_limit
 	return _GF_BOUNDED_ZIP_SUPPORT.get_absolute_max_archive_bytes()
 
 
-func _resolve_xlsx_total_uncompressed_limit(
-	options: Dictionary,
-	file_limit: int
-) -> int:
+## 解析 XLSX 总解压大小限制；配置为零时使用 ZIP 支持脚本的绝对上限。
+## [br]
+## @api private
+## [br]
+func _resolve_xlsx_total_uncompressed_limit(options: Dictionary, file_limit: int) -> int:
 	var total_uncompressed_limit: int = _get_xlsx_limit(
 		options,
 		"max_xlsx_total_uncompressed_bytes",
@@ -340,17 +636,18 @@ func _resolve_xlsx_total_uncompressed_limit(
 	)
 	if total_uncompressed_limit != 0:
 		return total_uncompressed_limit
-	return (
-		_GF_BOUNDED_ZIP_SUPPORT
-		.get_absolute_max_total_uncompressed_bytes()
-	)
+	return _GF_BOUNDED_ZIP_SUPPORT.get_absolute_max_total_uncompressed_bytes()
 
 
+## 有界读取共享字符串 XML，将同一 si 内各 t 的文本和 CDATA 拼接为一项；缺失内容视为空表，数量或解析失败保留部分值但返回失败状态。
+## [br]
+## @api private
 func _read_xlsx_shared_strings(
 	archive_session: Dictionary,
 	files: PackedStringArray,
 	options: Dictionary
 ) -> Dictionary:
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
 	var result: PackedStringArray = PackedStringArray()
 	var read_result: Dictionary = _zip_read_bytes(
 		archive_session,
@@ -368,30 +665,50 @@ func _read_xlsx_shared_strings(
 			result,
 			GFVariantData.get_option_string(read_result, "error")
 		)
-	var bytes: PackedByteArray = _get_packed_byte_array_value(
-		GFVariantData.get_option_value(read_result, "bytes")
-	)
+	var bytes: PackedByteArray = _get_packed_byte_array_value(GFVariantData.get_option_value(read_result, "bytes"))
 	if bytes.size() == 0:
 		return _make_xlsx_shared_strings_result(true, result)
 	var structure_error: String = _get_xlsx_xml_structure_error(
 		bytes,
 		"sst",
-		"xl/sharedStrings.xml"
+		"xl/sharedStrings.xml",
+		budget
 	)
 	if not structure_error.is_empty():
-		return _make_xlsx_shared_strings_result(false, result, structure_error)
+		return _make_xlsx_shared_strings_result(
+			false,
+			result,
+			structure_error
+		)
 
 	var parser: XMLParser = XMLParser.new()
 	var open_error: Error = parser.open_buffer(bytes)
 	if open_error != OK:
-		return _make_xlsx_shared_strings_result(false, result, "XLSX sharedStrings.xml parse failed: %s" % error_string(open_error))
+		return _make_xlsx_shared_strings_result(
+			false,
+			result,
+			"XLSX sharedStrings.xml parse failed: %s" % error_string(open_error)
+		)
 
-	var max_shared_strings: int = _get_xlsx_limit(options, "max_xlsx_shared_strings", _DEFAULT_MAX_XLSX_SHARED_STRINGS)
+	var max_shared_strings: int = _get_xlsx_limit(
+		options,
+		"max_xlsx_shared_strings",
+		_DEFAULT_MAX_XLSX_SHARED_STRINGS
+	)
 	var current_text: String = ""
 	var in_shared_string: bool = false
 	var in_text: bool = false
 	var read_error: Error = OK
 	while true:
+		if not budget.consume_work(1, "layout.xlsx_shared_strings"):
+			return _make_xlsx_shared_strings_result(
+				false,
+				PackedStringArray(),
+				GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				)
+			)
 		read_error = parser.read()
 		if read_error != OK:
 			break
@@ -399,20 +716,51 @@ func _read_xlsx_shared_strings(
 		if node_type == XMLParser.NODE_ELEMENT:
 			var node_name: String = parser.get_node_name()
 			if node_name == "si":
-				in_shared_string = true
+				in_shared_string = not parser.is_empty()
+				in_text = false
 				current_text = ""
+				if parser.is_empty():
+					if _is_xlsx_limit_exceeded(
+						result.size() + 1,
+						max_shared_strings
+					):
+						return _make_xlsx_shared_strings_result(
+							false,
+							result,
+							"XLSX shared string count exceeds max_xlsx_shared_strings."
+						)
+					var _empty_text_appended: bool = result.append("")
 			elif in_shared_string and node_name == "t":
-				in_text = true
+				in_text = not parser.is_empty()
 		elif node_type == XMLParser.NODE_TEXT or node_type == XMLParser.NODE_CDATA:
 			if in_shared_string and in_text:
+				if not budget.admit_value(
+					parser.get_node_data(),
+					"layout.xlsx_shared_text"
+				):
+					return _make_xlsx_shared_strings_result(
+						false,
+						PackedStringArray(),
+						GFVariantData.get_option_string(
+							budget.get_report(),
+							"error"
+						)
+					)
 				current_text += parser.get_node_data()
 		elif node_type == XMLParser.NODE_ELEMENT_END:
 			var end_name: String = parser.get_node_name()
 			if end_name == "t":
 				in_text = false
 			elif end_name == "si":
-				if _is_xlsx_limit_exceeded(result.size() + 1, max_shared_strings):
-					return _make_xlsx_shared_strings_result(false, result, "XLSX shared string count exceeds max_xlsx_shared_strings.")
+				if _is_xlsx_limit_exceeded(
+					result.size() + 1,
+					max_shared_strings
+				):
+					return _make_xlsx_shared_strings_result(
+						false,
+						result,
+						"XLSX shared string count exceeds max_xlsx_shared_strings."
+					)
 				var _text_appended: bool = result.append(current_text)
 				in_shared_string = false
 				in_text = false
@@ -426,6 +774,10 @@ func _read_xlsx_shared_strings(
 	return _make_xlsx_shared_strings_result(true, result)
 
 
+## 统一构造共享字符串读取结果，并复制传入的 PackedStringArray。
+## [br]
+## @api private
+## [br]
 func _make_xlsx_shared_strings_result(
 	success: bool,
 	strings: PackedStringArray,
@@ -438,11 +790,15 @@ func _make_xlsx_shared_strings_result(
 	}
 
 
+## 读取工作簿及关系表，将非空关系目标归一后写入对应 sheet；缺失关系保留空路径，由后续工作表选择处理。
+## [br]
+## @api private
 func _read_xlsx_workbook_sheets(
 	archive_session: Dictionary,
 	files: PackedStringArray,
 	options: Dictionary
 ) -> Dictionary:
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
 	var max_entry_bytes: int = _get_xlsx_limit(
 		options,
 		"max_xlsx_entry_bytes",
@@ -460,22 +816,22 @@ func _read_xlsx_workbook_sheets(
 			"sheets": [],
 			"error": GFVariantData.get_option_string(workbook_result, "error"),
 		}
-	var workbook_bytes: PackedByteArray = _get_packed_byte_array_value(
-		GFVariantData.get_option_value(workbook_result, "bytes")
-	)
+	var workbook_bytes: PackedByteArray = _get_packed_byte_array_value(GFVariantData.get_option_value(workbook_result, "bytes"))
 	if workbook_bytes.size() == 0:
-		return { "success": true, "sheets": [], "error": "" }
+		return {
+			"success": true,
+			"sheets": [],
+			"error": "",
+		}
 
-	var sheets_result: Dictionary = _parse_xlsx_workbook_sheet_entries(workbook_bytes)
+	var sheets_result: Dictionary = _parse_xlsx_workbook_sheet_entries(workbook_bytes, budget)
 	if not GFVariantData.get_option_bool(sheets_result, "success"):
 		return {
 			"success": false,
 			"sheets": [],
 			"error": GFVariantData.get_option_string(sheets_result, "error"),
 		}
-	var sheets: Array[Dictionary] = _get_dictionary_array_value(
-		GFVariantData.get_option_value(sheets_result, "sheets")
-	)
+	var sheets: Array[Dictionary] = _get_dictionary_array_value(GFVariantData.get_option_value(sheets_result, "sheets"))
 	var relationships_result: Dictionary = _zip_read_bytes(
 		archive_session,
 		files,
@@ -489,9 +845,8 @@ func _read_xlsx_workbook_sheets(
 			"error": GFVariantData.get_option_string(relationships_result, "error"),
 		}
 	var parsed_relationships: Dictionary = _parse_xlsx_workbook_relationships(
-		_get_packed_byte_array_value(
-			GFVariantData.get_option_value(relationships_result, "bytes")
-		)
+		_get_packed_byte_array_value(GFVariantData.get_option_value(relationships_result, "bytes")),
+		budget
 	)
 	if not GFVariantData.get_option_bool(parsed_relationships, "success"):
 		return {
@@ -499,24 +854,29 @@ func _read_xlsx_workbook_sheets(
 			"sheets": [],
 			"error": GFVariantData.get_option_string(parsed_relationships, "error"),
 		}
-	var relationships: Dictionary = GFVariantData.get_option_dictionary(
-		parsed_relationships,
-		"relationships"
-	)
+	var relationships: Dictionary = GFVariantData.get_option_dictionary(parsed_relationships, "relationships")
 	for sheet: Dictionary in sheets:
 		var relation_id: String = GFVariantData.get_option_string(sheet, "relation_id")
 		var target: String = GFVariantData.get_option_string(relationships, relation_id)
 		if not target.is_empty():
 			sheet["path"] = _normalize_xlsx_relationship_target("xl/workbook.xml", target)
-	return { "success": true, "sheets": sheets, "error": "" }
+	return {
+		"success": true,
+		"sheets": sheets,
+		"error": "",
+	}
 
 
-func _parse_xlsx_workbook_sheet_entries(bytes: PackedByteArray) -> Dictionary:
+## 验证精确 workbook 根名后按文档顺序收集 sheet 的名称、编号和 r:id 或 id；此处不拒绝空标识或重复标识。
+## [br]
+## @api private
+func _parse_xlsx_workbook_sheet_entries(bytes: PackedByteArray, budget: GFConfigWorkBudget) -> Dictionary:
 	var result: Array[Dictionary] = []
 	var structure_error: String = _get_xlsx_xml_structure_error(
 		bytes,
 		"workbook",
-		"xl/workbook.xml"
+		"xl/workbook.xml",
+		budget
 	)
 	if not structure_error.is_empty():
 		return {
@@ -535,6 +895,15 @@ func _parse_xlsx_workbook_sheet_entries(bytes: PackedByteArray) -> Dictionary:
 
 	var read_error: Error = OK
 	while true:
+		if not budget.consume_work(1, "layout.xlsx_workbook"):
+			return {
+				"success": false,
+				"sheets": [],
+				"error": GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				),
+			}
 		read_error = parser.read()
 		if read_error != OK:
 			break
@@ -546,7 +915,10 @@ func _parse_xlsx_workbook_sheet_entries(bytes: PackedByteArray) -> Dictionary:
 		var entry: Dictionary = {
 			"name": _get_xml_attribute(parser, "name"),
 			"sheet_id": _get_xml_attribute(parser, "sheetId"),
-			"relation_id": _get_xml_attribute_any(parser, PackedStringArray(["r:id", "id"])),
+			"relation_id": _get_xml_attribute_any(
+				parser,
+				PackedStringArray(["r:id", "id"])
+			),
 			"path": "",
 		}
 		result.append(entry)
@@ -556,17 +928,29 @@ func _parse_xlsx_workbook_sheet_entries(bytes: PackedByteArray) -> Dictionary:
 			"sheets": result,
 			"error": "XLSX xl/workbook.xml parse failed: %s." % error_string(read_error),
 		}
-	return { "success": true, "sheets": result, "error": "" }
+	return {
+		"success": true,
+		"sheets": result,
+		"error": "",
+	}
 
 
-func _parse_xlsx_workbook_relationships(bytes: PackedByteArray) -> Dictionary:
+## 读取精确 Relationship 元素的 Id 和 Target，跳过空 Id，重复 Id 由后项覆盖；空关系文件作为空映射成功返回。
+## [br]
+## @api private
+func _parse_xlsx_workbook_relationships(bytes: PackedByteArray, budget: GFConfigWorkBudget) -> Dictionary:
 	var result: Dictionary = {}
 	if bytes.size() == 0:
-		return { "success": true, "relationships": result, "error": "" }
+		return {
+			"success": true,
+			"relationships": result,
+			"error": "",
+		}
 	var structure_error: String = _get_xlsx_xml_structure_error(
 		bytes,
 		"Relationships",
-		"xl/_rels/workbook.xml.rels"
+		"xl/_rels/workbook.xml.rels",
+		budget
 	)
 	if not structure_error.is_empty():
 		return {
@@ -586,6 +970,15 @@ func _parse_xlsx_workbook_relationships(bytes: PackedByteArray) -> Dictionary:
 
 	var read_error: Error = OK
 	while true:
+		if not budget.consume_work(1, "layout.xlsx_relationships"):
+			return {
+				"success": false,
+				"relationships": {},
+				"error": GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				),
+			}
 		read_error = parser.read()
 		if read_error != OK:
 			break
@@ -604,9 +997,16 @@ func _parse_xlsx_workbook_relationships(bytes: PackedByteArray) -> Dictionary:
 			"relationships": result,
 			"error": "XLSX xl/_rels/workbook.xml.rels parse failed: %s." % error_string(read_error),
 		}
-	return { "success": true, "relationships": result, "error": "" }
+	return {
+		"success": true,
+		"relationships": result,
+		"error": "",
+	}
 
 
+## 优先按明确 sheet_name 查找且不回退；否则按非负索引选择关系路径，不可用时尝试标准 sheetN.xml，最终必须存在于归档列表。
+## [br]
+## @api private
 func _resolve_xlsx_worksheet_path(
 	files: PackedStringArray,
 	sheets: Array[Dictionary],
@@ -621,7 +1021,14 @@ func _resolve_xlsx_worksheet_path(
 			return named_path if _zip_has_file(files, named_path) else ""
 		return ""
 
-	var sheet_index: int = maxi(GFVariantData.get_option_int(options, "sheet_index", 0), 0)
+	var sheet_index: int = maxi(
+		GFVariantData.get_option_int(
+			options,
+			"sheet_index",
+			0
+		),
+		0
+	)
 	if sheet_index < sheets.size():
 		var sheet: Dictionary = sheets[sheet_index]
 		var indexed_path: String = GFVariantData.get_option_string(sheet, "path")
@@ -632,16 +1039,21 @@ func _resolve_xlsx_worksheet_path(
 	return fallback_path if _zip_has_file(files, fallback_path) else ""
 
 
+## 把 v 和 inlineStr 文本收集为稀疏单元格；结构化模式拒绝非法或重复坐标并保留合并区域，平表保持原有读取约定。
+## [br]
+## @api private
 func _parse_xlsx_sheet(
 	bytes: PackedByteArray,
 	shared_strings: PackedStringArray,
 	options: Dictionary,
 	entry_path: String = "xl/worksheets/sheet.xml"
 ) -> Dictionary:
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
 	var structure_error: String = _get_xlsx_xml_structure_error(
 		bytes,
 		"worksheet",
-		entry_path
+		entry_path,
+		budget
 	)
 	if not structure_error.is_empty():
 		return _make_xlsx_parse_failure(
@@ -651,23 +1063,45 @@ func _parse_xlsx_sheet(
 	var parser: XMLParser = XMLParser.new()
 	var open_error: Error = parser.open_buffer(bytes)
 	if open_error != OK:
-		return _make_xlsx_parse_failure("XLSX worksheet parse failed: %s" % error_string(open_error), GFVariantData.get_option_string(options, "source"))
+		return _make_xlsx_parse_failure(
+			"XLSX worksheet parse failed: %s" % error_string(open_error),
+			GFVariantData.get_option_string(options, "source")
+		)
 
 	var rows: Array[Dictionary] = []
-	var max_rows: int = _get_xlsx_limit(options, "max_xlsx_rows", _DEFAULT_MAX_XLSX_ROWS)
-	var max_columns: int = _get_xlsx_limit(options, "max_xlsx_columns", _DEFAULT_MAX_XLSX_COLUMNS)
+	var merged_ranges: Array[Dictionary] = []
+	var structured: bool = options.has("layout")
+	var max_rows: int = _get_xlsx_limit(
+		options,
+		"max_xlsx_rows",
+		_DEFAULT_MAX_XLSX_ROWS
+	)
+	var max_columns: int = _get_xlsx_limit(
+		options,
+		"max_xlsx_columns",
+		_DEFAULT_MAX_XLSX_COLUMNS
+	)
 	var current_cells: Dictionary = {}
 	var current_row_number: int = 0
 	var row_fallback_number: int = 0
 	var current_cell_ref: String = ""
 	var current_cell_type: String = ""
 	var current_cell_value: String = ""
+	var resolved_input_bytes: int = 0
 	var in_cell: bool = false
 	var in_value: bool = false
 	var in_inline_text: bool = false
 
 	var read_error: Error = OK
 	while true:
+		if not budget.consume_work(1, "layout.xlsx_sheet"):
+			return _make_xlsx_parse_failure(
+				GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				),
+				GFVariantData.get_option_string(options, "source")
+			)
 		read_error = parser.read()
 		if read_error != OK:
 			break
@@ -676,17 +1110,64 @@ func _parse_xlsx_sheet(
 			var node_name: String = parser.get_node_name()
 			if node_name == "row":
 				row_fallback_number += 1
-				current_row_number = _parse_positive_int(_get_xml_attribute(parser, "r"), row_fallback_number)
+				var row_reference: String = _get_xml_attribute(parser, "r")
+				current_row_number = _parse_positive_int(row_reference, row_fallback_number)
 				current_cells = {}
+				if structured:
+					if not row_reference.is_valid_int() or row_reference.to_int() <= 0:
+						return _make_xlsx_parse_failure(
+							"Structured XLSX requires explicit positive row references.",
+							GFVariantData.get_option_string(options, "source")
+						)
+					if parser.is_empty():
+						if _is_xlsx_limit_exceeded(
+							rows.size() + 1,
+							max_rows
+						):
+							return _make_xlsx_parse_failure(
+								"XLSX row count exceeds max_xlsx_rows.",
+								GFVariantData.get_option_string(options, "source")
+							)
+						rows.append({ "row_number": current_row_number, "cells": {} })
 			elif node_name == "c":
 				in_cell = true
 				current_cell_ref = _get_xml_attribute(parser, "r")
 				current_cell_type = _get_xml_attribute(parser, "t")
 				current_cell_value = ""
+				if structured:
+					var coordinate: Vector2i = _parse_xlsx_coordinate(current_cell_ref)
+					if (
+						coordinate.x != current_row_number
+						or coordinate.y <= 0
+						or current_cells.has(coordinate.y - 1)
+						or _is_xlsx_limit_exceeded(coordinate.y, max_columns)
+					):
+						return _make_xlsx_parse_failure(
+							"Structured XLSX requires unique cells within the declared row and column limits.",
+							GFVariantData.get_option_string(options, "source"),
+							current_row_number,
+							coordinate.y
+						)
+					if parser.is_empty():
+						current_cells[coordinate.y - 1] = ""
+						in_cell = false
 			elif in_cell and node_name == "v":
 				in_value = true
-			elif in_cell and current_cell_type == "inlineStr" and node_name == "t":
+			elif (
+				in_cell
+				and current_cell_type == "inlineStr"
+				and node_name == "t"
+			):
 				in_inline_text = true
+			elif structured and node_name == "mergeCell":
+				var merge_ref: String = _get_xml_attribute(parser, "ref")
+				var range_result: Dictionary = _parse_xlsx_merge_range(merge_ref)
+				if range_result.is_empty():
+					return _make_xlsx_parse_failure(
+						"Invalid XLSX merged range: %s." % merge_ref,
+						GFVariantData.get_option_string(options, "source")
+					)
+				merged_ranges.append(range_result)
 		elif node_type == XMLParser.NODE_TEXT or node_type == XMLParser.NODE_CDATA:
 			if in_value or in_inline_text:
 				current_cell_value += parser.get_node_data()
@@ -698,15 +1179,35 @@ func _parse_xlsx_sheet(
 				in_inline_text = false
 			elif end_name == "c":
 				var column_index: int = _xlsx_column_index_from_cell_ref(current_cell_ref)
+				if structured:
+					var coordinate: Vector2i = _parse_xlsx_coordinate(current_cell_ref)
+					if (
+						coordinate.x != current_row_number
+						or coordinate.y != column_index + 1
+						or current_cells.has(column_index)
+					):
+						return _make_xlsx_parse_failure(
+							"Structured XLSX requires unique cells with exact row and column references.",
+							GFVariantData.get_option_string(options, "source"),
+							current_row_number,
+							column_index + 1
+						)
 				if column_index >= 0:
-					if _is_xlsx_limit_exceeded(column_index + 1, max_columns):
+					if _is_xlsx_limit_exceeded(
+						column_index + 1,
+						max_columns
+					):
 						return _make_xlsx_parse_failure(
 							"XLSX column count exceeds max_xlsx_columns.",
 							GFVariantData.get_option_string(options, "source"),
 							current_row_number,
 							column_index + 1
 						)
-					var cell_result: Dictionary = _resolve_xlsx_cell_value(current_cell_value, current_cell_type, shared_strings)
+					var cell_result: Dictionary = _resolve_xlsx_cell_value(
+						current_cell_value,
+						current_cell_type,
+						shared_strings
+					)
 					if not GFVariantData.get_option_bool(cell_result, "success"):
 						return _make_xlsx_parse_failure(
 							GFVariantData.get_option_string(cell_result, "error"),
@@ -714,44 +1215,144 @@ func _parse_xlsx_sheet(
 							current_row_number,
 							column_index + 1
 						)
-					current_cells[column_index] = GFVariantData.get_option_string(cell_result, "value")
+					var cell_value: String = GFVariantData.get_option_string(cell_result, "value")
+					if not budget.admit_value(cell_value, "layout.xlsx_cell"):
+						return _make_xlsx_parse_failure(
+							GFVariantData.get_option_string(
+								budget.get_report(),
+								"error"
+							),
+							GFVariantData.get_option_string(options, "source")
+						)
+					var cell_input_bytes: int = _get_xlsx_text_input_bytes(cell_value, budget)
+					# 预检全部物理单元格；同坐标覆盖与空白裁剪不得减少已经解析的输入。
+					if cell_input_bytes < 0 or not budget.check_input_bytes(
+						resolved_input_bytes + cell_input_bytes,
+						"layout.xlsx_cell_input"
+					):
+						return _make_xlsx_parse_failure(
+							GFVariantData.get_option_string(
+								budget.get_report(),
+								"error"
+							),
+							GFVariantData.get_option_string(options, "source")
+						)
+					resolved_input_bytes += cell_input_bytes
+					current_cells[column_index] = cell_value
 				in_cell = false
 				in_value = false
 				in_inline_text = false
 			elif end_name == "row":
-				if _is_xlsx_limit_exceeded(rows.size() + 1, max_rows):
+				if _is_xlsx_limit_exceeded(
+					rows.size() + 1,
+					max_rows
+				):
 					return _make_xlsx_parse_failure(
 						"XLSX row count exceeds max_xlsx_rows.",
 						GFVariantData.get_option_string(options, "source"),
 						current_row_number,
 						1
 					)
-				rows.append({
-					"row_number": current_row_number,
-					"cells": current_cells.duplicate(true),
-				})
+				rows.append({ "row_number": current_row_number, "cells": current_cells.duplicate(true), })
 				current_cells = {}
 
 	if read_error != ERR_FILE_EOF:
 		return _make_xlsx_parse_failure(
-			"XLSX %s parse failed: %s." % [entry_path, error_string(read_error)],
+			"XLSX %s parse failed: %s."
+			% [entry_path, error_string(read_error)],
 			GFVariantData.get_option_string(options, "source"),
 			current_row_number,
 			1
 		)
-	return _xlsx_rows_to_parse_result(rows, options)
+	return _xlsx_rows_to_parse_result(
+		rows,
+		options,
+		resolved_input_bytes,
+		merged_ranges
+	)
 
 
-func _xlsx_rows_to_parse_result(rows: Array[Dictionary], options: Dictionary) -> Dictionary:
-	var trim_cells: bool = GFVariantData.get_option_bool(options, "trim_cells", true)
+## 将稀疏单元格展开为行数组，同时传递物理行号；补计被覆盖或裁剪的输入字节，保留文本由通用行导入器计量，避免重复收费。
+## [br]
+## @api private
+func _xlsx_rows_to_parse_result(
+	rows: Array[Dictionary],
+	options: Dictionary,
+	resolved_input_bytes: int,
+	merged_ranges: Array[Dictionary] = []
+) -> Dictionary:
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
+	if options.has("layout"):
+		if not budget.consume_input_bytes(resolved_input_bytes, "layout.xlsx_structured_input"):
+			return _make_xlsx_parse_failure(
+				GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				),
+				GFVariantData.get_option_string(options, "source")
+			)
+		return GFConfigStructuredLayout.new().decode(
+			rows,
+			options,
+			merged_ranges
+		)
+	var trim_cells: bool = GFVariantData.get_option_bool(
+		options,
+		"trim_cells",
+		true
+	)
 	var parsed_rows: Array[PackedStringArray] = []
 	var row_numbers: PackedInt32Array = PackedInt32Array()
+	var retained_input_bytes: int = 0
 	for row_info: Dictionary in rows:
 		var row_number: int = GFVariantData.get_option_int(row_info, "row_number")
 		var cells: Dictionary = GFVariantData.get_option_dictionary(row_info, "cells")
-		parsed_rows.append(_xlsx_cells_to_row(cells, trim_cells))
+		var row_width: int = 0
+		for column_value: Variant in cells:
+			row_width = maxi(
+				row_width,
+				GFVariantData.to_int(column_value) + 1
+			)
+		if not budget.consume_work(row_width, "layout.xlsx_row_expansion"):
+			return _make_xlsx_parse_failure(
+				GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				),
+				GFVariantData.get_option_string(options, "source")
+			)
+		var parsed_row: PackedStringArray = _xlsx_cells_to_row(cells, trim_cells)
+		for cell: String in parsed_row:
+			var cell_input_bytes: int = _get_xlsx_text_input_bytes(cell, budget)
+			if cell_input_bytes < 0:
+				return _make_xlsx_parse_failure(
+					GFVariantData.get_option_string(
+						budget.get_report(),
+						"error"
+					),
+					GFVariantData.get_option_string(options, "source")
+				)
+			retained_input_bytes += cell_input_bytes
+		parsed_rows.append(parsed_row)
 		var _row_number_appended: bool = row_numbers.append(row_number)
 
+	# 填洞只增加空串，覆盖与裁剪只移除字节；完整物理输入不得小于保留文本。
+	if retained_input_bytes > resolved_input_bytes:
+		return _make_xlsx_parse_failure(
+			"XLSX retained cell text exceeds resolved input bytes.",
+			GFVariantData.get_option_string(options, "source")
+		)
+	if not budget.consume_input_bytes(
+		resolved_input_bytes - retained_input_bytes,
+		"layout.xlsx_removed_cell_input"
+	):
+		return _make_xlsx_parse_failure(
+			GFVariantData.get_option_string(
+				budget.get_report(),
+				"error"
+			),
+			GFVariantData.get_option_string(options, "source")
+		)
 	var row_options: Dictionary = options.duplicate(true)
 	row_options["row_numbers"] = row_numbers
 	row_options["require_header"] = true
@@ -760,6 +1361,81 @@ func _xlsx_rows_to_parse_result(rows: Array[Dictionary], options: Dictionary) ->
 	return GFConfigTableImporter.parse_rows_table(parsed_rows, row_options)
 
 
+## 合并坐标只接受明确有限的 A1:B2 形式；不把整行整列或公式当作矩形。
+## [br]
+## @api private
+func _parse_xlsx_merge_range(text: String) -> Dictionary:
+	var parts: PackedStringArray = text.split(":", true)
+	if parts.size() != 2:
+		return {}
+	var first: Vector2i = _parse_xlsx_coordinate(parts[0])
+	var last: Vector2i = _parse_xlsx_coordinate(parts[1])
+	if (
+		first.x <= 0
+		or last.x < first.x
+		or first.y <= 0
+		or last.y < first.y
+	):
+		return {}
+	return {
+		"first_row": first.x,
+		"last_row": last.x,
+		"first_column": first.y,
+		"last_column": last.y,
+	}
+
+
+## 在算术前按 Excel 的物理行列上限检查字符，避免超长地址溢出后别名到已有单元格。
+## [br]
+## @api private
+func _parse_xlsx_coordinate(text: String) -> Vector2i:
+	if text.length() < 2 or text.length() > 10:
+		return Vector2i.ZERO
+	var column: int = 0
+	var index: int = 0
+	while index < text.length():
+		var code: int = text.unicode_at(index)
+		if code < 65 or code > 90:
+			break
+		column = column * 26 + code - 64
+		if column > 16384:
+			return Vector2i.ZERO
+		index += 1
+	if column <= 0 or index == text.length():
+		return Vector2i.ZERO
+	var row_text: String = text.substr(index)
+	if row_text.begins_with("0") or not row_text.is_valid_int():
+		return Vector2i.ZERO
+	var row: int = row_text.to_int()
+	if row <= 0 or row > 1048576:
+		return Vector2i.ZERO
+	return Vector2i(row, column)
+
+
+## 按 Unicode 码点累计 UTF-8 字节，避免创建完整编码副本；每 1024 个字符消耗一个工作单位，失败返回负数。
+## [br]
+## @api private
+func _get_xlsx_text_input_bytes(text: String, budget: GFConfigWorkBudget) -> int:
+	var byte_count: int = 0
+	for index: int in range(text.length()):
+		if index % 1024 == 0 and not budget.consume_work(1, "layout.xlsx_cell_text_scan"):
+			return -1
+		var code: int = text.unicode_at(index)
+		if code <= 0x7f:
+			byte_count += 1
+		elif code <= 0x7ff:
+			byte_count += 2
+		elif code <= 0xffff:
+			byte_count += 3
+		else:
+			byte_count += 4
+	return byte_count
+
+
+## 将按零起始列索引存储的单元格字典展开为行；缺失列为空串，并可裁剪边缘空白。
+## [br]
+## @api private
+## [br]
 func _xlsx_cells_to_row(cells: Dictionary, trim_cells: bool) -> PackedStringArray:
 	var max_column_index: int = -1
 	for key: Variant in cells.keys():
@@ -769,11 +1445,21 @@ func _xlsx_cells_to_row(cells: Dictionary, trim_cells: bool) -> PackedStringArra
 
 	var result: PackedStringArray = PackedStringArray()
 	for column_index: int in range(max_column_index + 1):
-		var text: String = GFVariantData.to_text(GFVariantData.get_option_value(cells, column_index, ""))
+		var text: String = GFVariantData.to_text(
+			GFVariantData.get_option_value(
+				cells,
+				column_index,
+				""
+			)
+		)
 		var _cell_appended: bool = result.append(text.strip_edges() if trim_cells else text)
 	return result
 
 
+## 将 XLSX 单元格原始值解析为文本；共享字符串索引无效或越界时返回失败结果。
+## [br]
+## @api private
+## [br]
 func _resolve_xlsx_cell_value(
 	raw_value: String,
 	cell_type: String,
@@ -812,6 +1498,10 @@ func _resolve_xlsx_cell_value(
 	}
 
 
+## 从单元格引用开头的字母列名计算零起始列索引；没有字母时返回 -1。
+## [br]
+## @api private
+## [br]
 func _xlsx_column_index_from_cell_ref(cell_ref: String) -> int:
 	var result: int = 0
 	var has_letters: bool = false
@@ -825,12 +1515,23 @@ func _xlsx_column_index_from_cell_ref(cell_ref: String) -> int:
 	return result - 1 if has_letters else -1
 
 
+## 解析正整数文本；有效整数至少返回 1，无效文本返回调用方给定的回退值。
+## [br]
+## @api private
+## [br]
 func _parse_positive_int(text: String, fallback_value: int) -> int:
 	if text.is_valid_int():
-		return maxi(text.to_int(), 1)
+		return maxi(
+			text.to_int(),
+			1
+		)
 	return fallback_value
 
 
+## 从有界 ZIP 会话读取指定条目，并以统一字典返回存在状态、字节或错误文本。
+## [br]
+## @api private
+## [br]
 func _zip_read_bytes(
 	archive_session: Dictionary,
 	files: PackedStringArray,
@@ -854,40 +1555,53 @@ func _zip_read_bytes(
 			"success": false,
 			"exists": true,
 			"bytes": PackedByteArray(),
-			"error": "XLSX entry read failed: %s (%s)" % [
-				path,
-				GFVariantData.get_option_string(read_result, "error"),
-			],
+			"error": (
+				"XLSX entry read failed: %s (%s)"
+				% [path, GFVariantData.get_option_string(read_result, "error"),]
+			),
 		}
 	return {
 		"success": true,
 		"exists": true,
-		"bytes": _get_packed_byte_array_value(
-			GFVariantData.get_option_value(read_result, "bytes")
-		),
+		"bytes": _get_packed_byte_array_value(GFVariantData.get_option_value(read_result, "bytes")),
 		"error": "",
 	}
 
 
+## 检查非空归档路径是否列在 ZIP 文件清单中。
+## [br]
+## @api private
+## [br]
 func _zip_has_file(files: PackedStringArray, path: String) -> bool:
 	if path.is_empty():
 		return false
 	return files.has(path)
 
 
+## 将归档会话关闭操作转交给有界 ZIP 支持脚本。
+## [br]
+## @api private
+## [br]
 func _close_zip_session(archive_session: Dictionary) -> Error:
-	return _GF_BOUNDED_ZIP_SUPPORT.close_archive(
-		archive_session
-	)
+	return _GF_BOUNDED_ZIP_SUPPORT.close_archive(archive_session)
 
 
+## 统一关系目标的路径分隔符；根路径相对归档根解析，其余相对工作簿目录解析，随后折叠点段。
+## [br]
+## @api private
 func _normalize_xlsx_relationship_target(base_path: String, target: String) -> String:
 	var normalized_target: String = target.replace("\\", "/")
 	if normalized_target.begins_with("/"):
 		return _normalize_zip_path(normalized_target.trim_prefix("/"))
-	return _normalize_zip_path("%s/%s" % [base_path.get_base_dir(), normalized_target])
+	return _normalize_zip_path(
+		"%s/%s"
+		% [base_path.get_base_dir(), normalized_target]
+	)
 
 
+## 折叠空段、当前目录和父目录段；父目录越过归档根时返回空串，仅做文本归一而不确认条目存在。
+## [br]
+## @api private
 func _normalize_zip_path(path: String) -> String:
 	var stack: PackedStringArray = PackedStringArray()
 	var parts: PackedStringArray = path.split("/", false)
@@ -903,6 +1617,10 @@ func _normalize_zip_path(path: String) -> String:
 	return "/".join(stack)
 
 
+## 按名称读取 XML 当前元素的属性；未找到时返回空串。
+## [br]
+## @api private
+## [br]
 func _get_xml_attribute(parser: XMLParser, attribute_name: String) -> String:
 	for attribute_index: int in range(parser.get_attribute_count()):
 		if parser.get_attribute_name(attribute_index) == attribute_name:
@@ -910,6 +1628,10 @@ func _get_xml_attribute(parser: XMLParser, attribute_name: String) -> String:
 	return ""
 
 
+## 按给定顺序查找 XML 当前元素的属性，并返回首个非空值。
+## [br]
+## @api private
+## [br]
 func _get_xml_attribute_any(parser: XMLParser, attribute_names: PackedStringArray) -> String:
 	for attribute_name: String in attribute_names:
 		var value: String = _get_xml_attribute(parser, attribute_name)
@@ -918,24 +1640,38 @@ func _get_xml_attribute_any(parser: XMLParser, attribute_names: PackedStringArra
 	return ""
 
 
+## 检查精确根名、标签配对和根外文本，并要求去空白后的文档以根闭合文本结束；不接受带前缀的替代根名或闭合根后的注释。
+## [br]
+## @api private
 func _get_xlsx_xml_structure_error(
 	bytes: PackedByteArray,
 	expected_root: String,
-	entry_path: String
+	entry_path: String,
+	budget: GFConfigWorkBudget
 ) -> String:
+	if not budget.admit_value(bytes, "layout.xlsx_xml"):
+		return GFVariantData.get_option_string(
+			budget.get_report(),
+			"error"
+		)
 	var parser: XMLParser = XMLParser.new()
 	var open_error: Error = parser.open_buffer(bytes)
 	if open_error != OK:
-		return "XLSX %s parse failed: %s." % [
-			entry_path,
-			error_string(open_error),
-		]
+		return (
+			"XLSX %s parse failed: %s."
+			% [entry_path, error_string(open_error),]
+		)
 	var element_stack: PackedStringArray = PackedStringArray()
 	var root_seen: bool = false
 	var root_closed: bool = false
 	var root_was_empty: bool = false
 	var read_error: Error = OK
 	while true:
+		if not budget.consume_work(1, "layout.xlsx_xml_structure"):
+			return GFVariantData.get_option_string(
+				budget.get_report(),
+				"error"
+			)
 		read_error = parser.read()
 		if read_error != OK:
 			break
@@ -946,42 +1682,51 @@ func _get_xlsx_xml_structure_error(
 				if root_seen:
 					return "XLSX %s parse failed: multiple root elements." % entry_path
 				if node_name != expected_root:
-					return "XLSX %s parse failed: expected root %s, got %s." % [
-						entry_path,
-						expected_root,
-						node_name,
-					]
+					return (
+						"XLSX %s parse failed: expected root %s, got %s."
+						% [
+							entry_path,
+							expected_root,
+							node_name,
+						]
+					)
 				root_seen = true
 				root_was_empty = parser.is_empty()
+			if not budget.check_depth(
+				element_stack.size(),
+				"layout.xlsx_xml_depth"
+			):
+				return GFVariantData.get_option_string(
+					budget.get_report(),
+					"error"
+				)
 			if not parser.is_empty():
 				var _element_appended: bool = element_stack.append(node_name)
 			elif element_stack.is_empty():
 				root_closed = true
 		elif node_type == XMLParser.NODE_ELEMENT_END:
 			var end_name: String = parser.get_node_name()
-			if (
-				element_stack.is_empty()
-				or element_stack[element_stack.size() - 1] != end_name
-			):
-				return "XLSX %s parse failed: mismatched closing element %s." % [
-					entry_path,
-					end_name,
-				]
+			if (element_stack.is_empty() or element_stack[element_stack.size() - 1] != end_name):
+				return (
+					"XLSX %s parse failed: mismatched closing element %s."
+					% [entry_path, end_name,]
+				)
 			element_stack.remove_at(element_stack.size() - 1)
 			if element_stack.is_empty():
 				root_closed = true
-		elif (
-			node_type == XMLParser.NODE_TEXT
-			or node_type == XMLParser.NODE_CDATA
-		):
+		elif (node_type == XMLParser.NODE_TEXT or node_type == XMLParser.NODE_CDATA):
 			if element_stack.is_empty() and not parser.get_node_data().strip_edges().is_empty():
 				return "XLSX %s parse failed: text outside root element." % entry_path
 	if read_error != ERR_FILE_EOF:
-		return "XLSX %s parse failed: %s." % [
-			entry_path,
-			error_string(read_error),
-		]
-	if not root_seen or not root_closed or not element_stack.is_empty():
+		return (
+			"XLSX %s parse failed: %s."
+			% [entry_path, error_string(read_error),]
+		)
+	if (
+		not root_seen
+		or not root_closed
+		or not element_stack.is_empty()
+	):
 		return "XLSX %s parse failed: incomplete XML document." % entry_path
 	var xml_text: String = bytes.get_string_from_utf8().strip_edges()
 	if root_was_empty:
@@ -992,6 +1737,10 @@ func _get_xlsx_xml_structure_error(
 	return ""
 
 
+## 构造 XLSX 解析失败结果，并保留来源以及可选的行列位置。
+## [br]
+## @api private
+## [br]
 func _make_xlsx_parse_failure(
 	message: String,
 	source: String,
@@ -1009,29 +1758,44 @@ func _make_xlsx_parse_failure(
 	}
 
 
-func _get_xlsx_limit(options: Dictionary, key: String, default_value: int) -> int:
+## 读取 XLSX 整数限制选项；缺少键时用默认值，存在时将值钳制到非负范围。
+## [br]
+## @api private
+## [br]
+func _get_xlsx_limit(
+	options: Dictionary,
+	key: String,
+	default_value: int
+) -> int:
 	if not options.has(key):
 		return default_value
-	return maxi(GFVariantData.get_option_int(options, key, default_value), 0)
+	return maxi(
+		GFVariantData.get_option_int(
+			options,
+			key,
+			default_value
+		),
+		0
+	)
 
 
+## 仅当限制为正数且当前值大于限制时判定超限；零表示不在此处限制。
+## [br]
+## @api private
+## [br]
 func _is_xlsx_limit_exceeded(value: int, limit: int) -> bool:
 	return limit > 0 and value > limit
 
 
+## 先把来源身份变化映射为收据失效，再按固定预算错误优先级生成 XLSX 提示；其他预检错误取首项，缺失诊断时给出通用失败说明。
+## [br]
+## @api private
 func _xlsx_archive_session_error(archive_session: Dictionary) -> String:
-	var direct_codes: PackedStringArray = _get_packed_string_array_value(
-		GFVariantData.get_option_value(archive_session, "issue_codes")
-	)
+	var direct_codes: PackedStringArray = _get_packed_string_array_value(GFVariantData.get_option_value(archive_session, "issue_codes"))
 	if direct_codes.has("archive_identity_mismatch"):
 		return "XLSX source changed after Reader produced its compilation receipt."
-	var inspection: Dictionary = GFVariantData.get_option_dictionary(
-		archive_session,
-		"inspection"
-	)
-	var codes: PackedStringArray = _get_packed_string_array_value(
-		GFVariantData.get_option_value(inspection, "issue_codes")
-	)
+	var inspection: Dictionary = GFVariantData.get_option_dictionary(archive_session, "inspection")
+	var codes: PackedStringArray = _get_packed_string_array_value(GFVariantData.get_option_value(inspection, "issue_codes"))
 	if codes.has("archive_size_limit"):
 		return "XLSX file exceeds max_xlsx_file_bytes."
 	if codes.has("entry_count_limit"):
@@ -1046,14 +1810,16 @@ func _xlsx_archive_session_error(archive_session: Dictionary) -> String:
 		return "XLSX archive entry exceeds max_xlsx_path_length."
 	if codes.has("path_depth_limit"):
 		return "XLSX archive entry exceeds max_xlsx_path_depth."
-	var issues: PackedStringArray = _get_packed_string_array_value(
-		GFVariantData.get_option_value(inspection, "issues")
-	)
+	var issues: PackedStringArray = _get_packed_string_array_value(GFVariantData.get_option_value(inspection, "issues"))
 	if not issues.is_empty():
 		return "XLSX archive preflight failed: %s" % issues[0]
 	return "XLSX archive preflight failed."
 
 
+## 仅在 Variant 是 PackedByteArray 时取回数组，否则返回空数组。
+## [br]
+## @api private
+## [br]
 func _get_packed_byte_array_value(value: Variant) -> PackedByteArray:
 	if value is PackedByteArray:
 		var array_value: PackedByteArray = value
@@ -1061,6 +1827,10 @@ func _get_packed_byte_array_value(value: Variant) -> PackedByteArray:
 	return PackedByteArray()
 
 
+## 仅在 Variant 是 PackedStringArray 时取回数组，否则返回空数组。
+## [br]
+## @api private
+## [br]
 func _get_packed_string_array_value(value: Variant) -> PackedStringArray:
 	if value is PackedStringArray:
 		var array_value: PackedStringArray = value
@@ -1068,6 +1838,10 @@ func _get_packed_string_array_value(value: Variant) -> PackedStringArray:
 	return PackedStringArray()
 
 
+## 从 Variant 数组中筛出 Dictionary 项；非数组输入返回空结果。
+## [br]
+## @api private
+## [br]
 func _get_dictionary_array_value(value: Variant) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if not value is Array:
@@ -1080,6 +1854,10 @@ func _get_dictionary_array_value(value: Variant) -> Array[Dictionary]:
 	return result
 
 
+## 构造 Layout 阶段失败结果，并深复制可选上下文。
+## [br]
+## @api private
+## [br]
 func _make_layout_failure(
 	error_kind: String,
 	message: String,

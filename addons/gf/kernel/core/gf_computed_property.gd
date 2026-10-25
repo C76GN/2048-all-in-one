@@ -13,12 +13,22 @@ extends GFBindableProperty
 
 # --- 常量 ---
 
-const _READ_ONLY_ERROR: String = "[GFComputedProperty] 当前属性由 compute 回调派生，请修改来源属性。"
+## 外部尝试修改只读派生值时输出的错误文本。
+## [br]
+## @api private
+const _READ_ONLY_ERROR: String = ("[GFComputedProperty][computed_property.read_only] This property is derived from the compute callback; modify its source properties.")
+
+## 用于复制 get_value() 返回的集合值。
+## [br]
+## @api private
 const _COMPUTED_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
 
 
 # --- 私有变量 ---
 
+## 监听来源并运行计算回调的当前 effect。
+## [br]
+## @api private
 var _effect: GFReactiveEffect = null
 
 
@@ -28,6 +38,8 @@ var _effect: GFReactiveEffect = null
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param sources: 要监听的 GFBindableProperty 列表。
 ## [br]
 ## @param compute: 用于计算当前值的回调。
@@ -36,10 +48,7 @@ var _effect: GFReactiveEffect = null
 ## [br]
 ## @param owner: 可选 Node 生命周期宿主。
 ## [br]
-## @schema default_value {
-##   "type": "Variant",
-##   "description": "初始默认值。"
-## }
+## @schema default_value: {"type": "Variant", "description": "初始默认值。"}
 func _init(
 	sources: Array[GFBindableProperty] = [],
 	compute: Callable = Callable(),
@@ -48,7 +57,11 @@ func _init(
 ) -> void:
 	super._init(default_value)
 	if not sources.is_empty() or compute.is_valid():
-		bind_sources(sources, compute, owner)
+		bind_sources(
+			sources,
+			compute,
+			owner
+		)
 
 
 # --- 公共方法 ---
@@ -64,7 +77,10 @@ func _init(
 ## [br]
 ## @schema return: Variant current computed value; Array and Dictionary values are returned as deep copies.
 func get_value() -> Variant:
-	return _COMPUTED_VARIANT_ACCESS_SCRIPT.duplicate_collection(super.get_value(), true)
+	return _COMPUTED_VARIANT_ACCESS_SCRIPT.duplicate_collection(
+		super.get_value(),
+		true
+	)
 
 
 ## 绑定来源属性与计算回调。重复调用会替换旧绑定。
@@ -119,12 +135,11 @@ func dispose() -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _new_value: 调用方尝试写入的新值。
 ## [br]
-## @schema _new_value {
-##   "type": "Variant",
-##   "description": "调用方尝试写入的新值。"
-## }
+## @schema _new_value: {"type": "Variant", "description": "调用方尝试写入的新值。"}
 func set_value(_new_value: Variant) -> void:
 	push_error(_READ_ONLY_ERROR)
 
@@ -145,14 +160,13 @@ func mutate(_mutator: Callable) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _item: 调用方尝试追加的元素。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _item {
-##   "type": "Variant",
-##   "description": "调用方尝试追加的元素。"
-## }
+## @schema _item: {"type": "Variant", "description": "调用方尝试追加的元素。"}
 func append_to_array(_item: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -162,14 +176,13 @@ func append_to_array(_item: Variant) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _items: 调用方尝试追加的元素列表。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _items {
-##   "type": "Array",
-##   "description": "调用方尝试追加的元素列表。"
-## }
+## @schema _items: {"type": "Array", "description": "调用方尝试追加的元素列表。"}
 func append_array(_items: Array) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -179,14 +192,13 @@ func append_array(_items: Array) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _item: 调用方尝试删除的元素。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _item {
-##   "type": "Variant",
-##   "description": "调用方尝试删除的元素。"
-## }
+## @schema _item: {"type": "Variant", "description": "调用方尝试删除的元素。"}
 func erase_from_array(_item: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -196,21 +208,17 @@ func erase_from_array(_item: Variant) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _key: 调用方尝试设置的键。
 ## [br]
 ## @param _new_value: 调用方尝试设置的新值。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _key {
-##   "type": "Variant",
-##   "description": "调用方尝试设置的键。"
-## }
+## @schema _key: {"type": "Variant", "description": "调用方尝试设置的键。"}
 ## [br]
-## @schema _new_value {
-##   "type": "Variant",
-##   "description": "调用方尝试设置的新值。"
-## }
+## @schema _new_value: {"type": "Variant", "description": "调用方尝试设置的新值。"}
 func set_dictionary_value(_key: Variant, _new_value: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -220,14 +228,13 @@ func set_dictionary_value(_key: Variant, _new_value: Variant) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _key: 调用方尝试删除的键。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _key {
-##   "type": "Variant",
-##   "description": "调用方尝试删除的键。"
-## }
+## @schema _key: {"type": "Variant", "description": "调用方尝试删除的键。"}
 func erase_dictionary_key(_key: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -254,5 +261,8 @@ func is_computing() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 由计算 effect 写入派生值，复用父类的值比较与变更信号逻辑。
+## [br]
+## @api private
 func _set_value_from_compute(new_value: Variant) -> void:
 	super.set_value(new_value)

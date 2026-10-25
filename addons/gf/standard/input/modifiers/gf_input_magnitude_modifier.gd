@@ -46,6 +46,8 @@ extends GFInputModifier
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param value: 要写入或修改的值。
 ## [br]
 ## @param _event: 原始输入事件，默认实现不直接使用。
@@ -53,7 +55,11 @@ extends GFInputModifier
 ## @param _action: 当前输入动作配置，默认实现不直接使用。
 ## [br]
 ## @return 幅值投影后的二维输入值。
-func modify(value: Vector2, _event: InputEvent = null, _action: GFInputAction = null) -> Vector2:
+func modify(
+	value: Vector2,
+	_event: InputEvent = null,
+	_action: GFInputAction = null
+) -> Vector2:
 	var magnitude: float = _get_magnitude_2d(value)
 	return Vector2(
 		magnitude if output_x else (_preserve_component(value.x)),
@@ -65,6 +71,8 @@ func modify(value: Vector2, _event: InputEvent = null, _action: GFInputAction = 
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param value: 要写入或修改的值。
 ## [br]
 ## @param _event: 原始输入事件，默认实现不直接使用。
@@ -72,7 +80,11 @@ func modify(value: Vector2, _event: InputEvent = null, _action: GFInputAction = 
 ## @param _action: 当前输入动作配置，默认实现不直接使用。
 ## [br]
 ## @return 幅值投影后的三维输入值。
-func modify_3d(value: Vector3, _event: InputEvent = null, _action: GFInputAction = null) -> Vector3:
+func modify_3d(
+	value: Vector3,
+	_event: InputEvent = null,
+	_action: GFInputAction = null
+) -> Vector3:
 	var magnitude: float = _get_magnitude_3d(value)
 	return Vector3(
 		magnitude if output_x else (_preserve_component(value.x)),
@@ -83,13 +95,27 @@ func modify_3d(value: Vector3, _event: InputEvent = null, _action: GFInputAction
 
 # --- 私有/辅助方法 ---
 
+## 计算二维向量长度；绝对值模式直接返回长度，否则按最大绝对分量的符号保留方向。
+## [br]
+## @api private
+## [br]
 func _get_magnitude_2d(value: Vector2) -> float:
 	var magnitude: float = value.length()
 	if absolute_value:
 		return magnitude
-	return magnitude * _get_dominant_sign(Vector3(value.x, value.y, 0.0))
+	return magnitude * _get_dominant_sign(
+		Vector3(
+			value.x,
+			value.y,
+			0.0
+		)
+	)
 
 
+## 计算三维向量长度；绝对值模式直接返回长度，否则按主导分量符号保留方向。
+## [br]
+## @api private
+## [br]
 func _get_magnitude_3d(value: Vector3) -> float:
 	var magnitude: float = value.length()
 	if absolute_value:
@@ -97,6 +123,10 @@ func _get_magnitude_3d(value: Vector3) -> float:
 	return magnitude * _get_dominant_sign(value)
 
 
+## 选择绝对值最大的 x/y/z 分量并返回其符号；最大分量为零时返回正号。
+## [br]
+## @api private
+## [br]
 func _get_dominant_sign(value: Vector3) -> float:
 	var axis_value: float = value.x
 	if absf(value.y) > absf(axis_value):
@@ -106,5 +136,9 @@ func _get_dominant_sign(value: Vector3) -> float:
 	return -1.0 if axis_value < 0.0 else 1.0
 
 
+## 按 preserve_unselected_components 配置保留未输出分量，否则返回零。
+## [br]
+## @api private
+## [br]
 func _preserve_component(value: float) -> float:
 	return value if preserve_unselected_components else 0.0

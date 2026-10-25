@@ -32,6 +32,7 @@ enum Method {
 	HEAD,
 }
 
+
 ## 响应体解析模式。
 ## [br]
 ## @api public
@@ -103,8 +104,22 @@ var metadata: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 按 Header 名称保存的请求头值；同名 set_header 会覆盖旧值。
+## [br]
+## @api private
+## [br]
 var _headers: Dictionary = {}
+
+## 按添加顺序保存 query 参数，允许重复名称。
+## [br]
+## @api private
+## [br]
 var _query_parameters: Array[Dictionary] = []
+
+## 已编码为文本的请求体，供请求快照及执行路径复用。
+## [br]
+## @api private
+## [br]
 var _body_text: String = ""
 
 
@@ -214,10 +229,7 @@ func remove_header(key: String) -> GFHttpRequestBuilder:
 func add_query_parameter(key: String, value: Variant) -> GFHttpRequestBuilder:
 	if key.strip_edges().is_empty():
 		return self
-	_query_parameters.append({
-		"key": key,
-		"value": value,
-	})
+	_query_parameters.append({ "key": key, "value": value, })
 	return self
 
 
@@ -247,9 +259,12 @@ func set_text_body(text: String, content_type: String = "text/plain; charset=utf
 ## [br]
 ## @schema value: Variant，兼容 JSON.stringify 的请求体载荷。
 func set_json_body(value: Variant) -> GFHttpRequestBuilder:
-	_body_text = GFVariantJsonCodec.stringify_json_compatible(value, "", false, {
-		"unsupported": "string",
-	})
+	_body_text = GFVariantJsonCodec.stringify_json_compatible(
+		value,
+		"",
+		false,
+		{ "unsupported": "string", }
+	)
 	var _set_header_result_210: Variant = set_header("Content-Type", "application/json")
 	return self
 
@@ -265,13 +280,33 @@ func build_url() -> String:
 
 	var pairs: PackedStringArray = PackedStringArray()
 	for parameter: Dictionary in _query_parameters:
-		var _pair_appended: bool = pairs.append("%s=%s" % [
-			GFVariantData.get_option_string(parameter, "key", "").uri_encode(),
-			str(GFVariantData.get_option_value(parameter, "value", "")).uri_encode(),
-		])
+		var _pair_appended: bool = pairs.append(
+			"%s=%s"
+			% [
+				GFVariantData.get_option_string(
+					parameter,
+					"key",
+					""
+				).uri_encode(),
+				str(
+					GFVariantData.get_option_value(
+						parameter,
+						"value",
+						""
+					)
+				).uri_encode(),
+			]
+		)
 
 	var separator: String = "&" if url.contains("?") else "?"
-	return "%s%s%s" % [url, separator, "&".join(pairs)]
+	return (
+		"%s%s%s"
+		% [
+			url,
+			separator,
+			"&".join(pairs),
+		]
+	)
 
 
 ## 构建 Godot HTTPRequest 可用的请求头数组。
@@ -282,7 +317,10 @@ func build_url() -> String:
 func build_headers() -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for key: String in _headers.keys():
-		var _header_appended: bool = result.append("%s: %s" % [key, GFVariantData.to_text(_headers[key])])
+		var _header_appended: bool = result.append(
+			"%s: %s"
+			% [key, GFVariantData.to_text(_headers[key])]
+		)
 	return result
 
 
@@ -358,23 +396,38 @@ func execute(parent: Node = null) -> GFHttpResponse:
 			request_node.cancel_request()
 			request_node.queue_free()
 
-	var _completion_connect_error: Error = request_node.request_completed.connect(
-		func(
-			result_code: int,
-			status_code: int,
-			response_headers: PackedStringArray,
-			body: PackedByteArray
-		) -> void:
-			_complete_response(response, request_node, result_code, status_code, response_headers, body),
-		CONNECT_ONE_SHOT as Object.ConnectFlags
-	) as Error
+	var _completion_connect_error: Error = (
+		request_node.request_completed.connect(
+			func(
+				result_code: int,
+				status_code: int,
+				response_headers: PackedStringArray,
+				body: PackedByteArray
+			) -> void:
+				_complete_response(
+					response,
+					request_node,
+					result_code,
+					status_code,
+					response_headers,
+					body
+				),
+			CONNECT_ONE_SHOT as Object.ConnectFlags
+		) as Error
+	)
 
-	var error: Error = request_node.request(build_url(), build_headers(), _to_http_client_method(method), _body_text)
+	var error: Error = request_node.request(
+		build_url(),
+		build_headers(),
+		_to_http_client_method(method),
+		_body_text
+	)
 	if error != OK:
 		request_node.queue_free()
-		response.complete_failure(error_string(error), {
-			"result_code": error,
-		})
+		response.complete_failure(
+			error_string(error),
+			{ "result_code": error, }
+		)
 	return response
 
 
@@ -427,6 +480,10 @@ func parse_body(body: PackedByteArray) -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 释放一次性 HTTPRequest，并将传输、HTTP 状态或解析结果写入响应终态。
+## [br]
+## @api private
+## [br]
 func _complete_response(
 	response: GFHttpResponse,
 	request_node: HTTPRequest,
@@ -450,7 +507,11 @@ func _complete_response(
 		"status_code": status_code,
 		"headers": response_headers,
 		"body": body,
-		"text": GFVariantData.get_option_string(parsed, "text", ""),
+		"text": GFVariantData.get_option_string(
+			parsed,
+			"text",
+			""
+		),
 		"data": GFVariantData.get_option_value(parsed, "data"),
 		"metadata": response.metadata,
 	}
@@ -461,14 +522,32 @@ func _complete_response(
 		response.complete_failure("request_failed", fields)
 		return
 	if status_code < 200 or status_code >= 300:
-		response.complete_failure("http_status_%d" % status_code, fields)
+		response.complete_failure(
+			"http_status_%d" % status_code,
+			fields
+		)
 		return
-	if not GFVariantData.get_option_bool(parsed, "ok", false):
-		response.complete_failure(GFVariantData.get_option_string(parsed, "error", "parse_failed"), fields)
+	if not GFVariantData.get_option_bool(
+		parsed,
+		"ok",
+		false
+	):
+		response.complete_failure(
+			GFVariantData.get_option_string(
+				parsed,
+				"error",
+				"parse_failed"
+			),
+			fields
+		)
 		return
 	response.complete_success(fields)
 
 
+## 返回当前 SceneTree.root；主循环不是 SceneTree 或不可用时返回 null。
+## [br]
+## @api private
+## [br]
 func _resolve_default_parent() -> Node:
 	var main_loop: MainLoop = Engine.get_main_loop()
 	if not (main_loop is SceneTree):
@@ -479,6 +558,10 @@ func _resolve_default_parent() -> Node:
 	return tree.root
 
 
+## 将 Method 枚举映射为 HTTPClient 常量，未知值回退到 GET。
+## [br]
+## @api private
+## [br]
 func _to_http_client_method(next_method: Method) -> int:
 	match next_method:
 		Method.GET:

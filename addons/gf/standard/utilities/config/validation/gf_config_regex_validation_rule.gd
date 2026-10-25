@@ -1,3 +1,5 @@
+@tool
+
 ## GFConfigRegexValidationRule: 字符串正则校验规则。
 ##
 ## 用于检查字符串字段是否匹配给定表达式，可选择部分匹配或完整匹配。
@@ -31,9 +33,28 @@ extends GFConfigValidationRule
 
 # --- 私有变量 ---
 
+## 记录已编译正则对应的 pattern 文本。
+## [br]
+## @api private
+## [br]
 var _compiled_pattern: String = ""
+
+## 缓存最近一次编译得到的 RegEx。
+## [br]
+## @api private
+## [br]
 var _compiled_regex: RegEx = null
+
+## 缓存最近一次正则编译错误码。
+## [br]
+## @api private
+## [br]
 var _compile_error: Error = OK
+
+## 标记是否已有可复用的 pattern 编译结果。
+## [br]
+## @api private
+## [br]
 var _has_compiled_pattern: bool = false
 
 
@@ -69,6 +90,8 @@ func _get_default_rule_id() -> StringName:
 ## [br]
 ## @api protected
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param value: 待校验值。
 ## [br]
 ## @param context: 校验上下文。
@@ -80,33 +103,92 @@ func _get_default_rule_id() -> StringName:
 ## @schema context: Dictionary，可包含 table_name、row_key、field、source、line 和 column 字段。
 ## [br]
 ## @schema report: GFConfigValidationReport 兼容 Dictionary，会被当前规则修改。
-func _validate_value(value: Variant, context: Dictionary, report: Dictionary) -> void:
+func _validate_value(
+	value: Variant,
+	context: Dictionary,
+	report: Dictionary
+) -> void:
 	if typeof(value) != TYPE_STRING and typeof(value) != TYPE_STRING_NAME:
-		_add_issue(report, _make_issue_context(context, value, "String or StringName"), "regex_invalid_type", "正则校验只支持 String 或 StringName。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				"String or StringName"
+			),
+			"regex_invalid_type",
+			"正则校验只支持 String 或 StringName。"
+		)
 		return
 
 	var text: String = GFVariantData.to_text(value)
 	if text.is_empty() and allow_empty:
 		return
 	if pattern.is_empty():
-		_add_issue(report, _make_issue_context(context, value, "non_empty_pattern"), "regex_empty_pattern", "正则表达式为空。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				"non_empty_pattern"
+			),
+			"regex_empty_pattern",
+			"正则表达式为空。"
+		)
 		return
 
 	var regex: RegEx = _get_compiled_regex()
 	if regex == null:
-		_add_issue(report, _make_issue_context(context, value, pattern), "regex_compile_failed", "正则表达式无法编译：%s。" % error_string(_compile_error))
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				pattern
+			),
+			"regex_compile_failed",
+			"正则表达式无法编译：%s。" % error_string(_compile_error)
+		)
 		return
 
 	var matched: RegExMatch = regex.search(text)
 	if matched == null:
-		_add_issue(report, _make_issue_context(context, value, pattern), "regex_mismatch", "字符串不符合正则表达式。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				pattern
+			),
+			"regex_mismatch",
+			"字符串不符合正则表达式。"
+		)
 		return
-	if require_full_match and (matched.get_start() != 0 or matched.get_end() != text.length()):
-		_add_issue(report, _make_issue_context(context, value, pattern), "regex_mismatch", "字符串不完整匹配正则表达式。")
+	if (
+		require_full_match
+		and (
+			matched.get_start() != 0
+			or matched.get_end() != text.length()
+		)
+	):
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				pattern
+			),
+			"regex_mismatch",
+			"字符串不完整匹配正则表达式。"
+		)
 
 
 # --- 私有/辅助方法 ---
 
+## 按当前 pattern 复用或重新编译 RegEx。
+## [br]
+## @api private
+## [br]
 func _get_compiled_regex() -> RegEx:
 	if _has_compiled_pattern and _compiled_pattern == pattern:
 		return _compiled_regex
@@ -120,7 +202,15 @@ func _get_compiled_regex() -> RegEx:
 	return _compiled_regex
 
 
-func _make_issue_context(context: Dictionary, value: Variant, expected_value: Variant) -> Dictionary:
+## 复制诊断上下文并附加实际值和期望 pattern。
+## [br]
+## @api private
+## [br]
+func _make_issue_context(
+	context: Dictionary,
+	value: Variant,
+	expected_value: Variant
+) -> Dictionary:
 	var issue_context: Dictionary = context.duplicate(true)
 	issue_context["value"] = GFVariantData.duplicate_variant(value)
 	issue_context["actual_value"] = GFVariantData.duplicate_variant(value)

@@ -45,12 +45,46 @@ const CONFLICT_KEEP_HIGH_PRIORITY: StringName = &"keep_high_priority"
 
 # --- 私有变量 ---
 
+## 当前应用于目录合并的资产 ID 冲突政策。
+## [br]
+## @api private
+## [br]
 var _conflict_policy: StringName = CONFLICT_REJECT
+
+## 按挂载保存的内部记录列表。
+## [br]
+## @api private
+## [br]
 var _mount_records: Array[Dictionary] = []
+
+## 最近一次成功提交的合并目录。
+## [br]
+## @api private
+## [br]
 var _catalog: GFAssetCatalog = GFAssetCatalog.new()
+
+## 最近一次成功提交所使用的目录 revision。
+## [br]
+## @api private
+## [br]
 var _revision: int = 0
+
+## 下一个新挂载使用的内部 token。
+## [br]
+## @api private
+## [br]
 var _next_token: int = 1
+
+## 最近一次成功或失败操作产生的运行时报告。
+## [br]
+## @api private
+## [br]
 var _last_report: Dictionary = {}
+
+## 标记 Runtime 是否已经释放。
+## [br]
+## @api private
+## [br]
 var _disposed: bool = false
 
 
@@ -79,7 +113,11 @@ func dispose() -> void:
 	_complete_all_mounts(GFAssetCatalogMount.STATUS_DISPOSED, _revision)
 	_mount_records.clear()
 	_catalog = GFAssetCatalog.new()
-	_last_report = _make_runtime_report(true, &"disposed", [])
+	_last_report = _make_runtime_report(
+		true,
+		&"disposed",
+		[]
+	)
 
 
 # --- 公共方法 ---
@@ -136,7 +174,11 @@ func mount_catalog(
 			&"runtime_disposed",
 			"asset catalog runtime is disposed"
 		)
-	if owner_id == &"" or mount_id == &"" or catalog == null:
+	if (
+		owner_id == &""
+		or mount_id == &""
+		or catalog == null
+	):
 		return _make_failed_mount(
 			GFAssetCatalogMount.STATUS_INVALID_REQUEST,
 			owner_id,
@@ -160,50 +202,68 @@ func mount_catalog(
 	var token: int = _next_token
 	var catalog_snapshot: GFAssetCatalog = _duplicate_catalog(catalog)
 	var candidate_records: Array[Dictionary] = _copy_mount_records(_mount_records)
-	candidate_records.append({
-		"token": token,
-		"owner_id": owner_id,
-		"mount_id": mount_id,
-		"source_id": effective_source_id,
-		"priority": priority,
-		"catalog": catalog_snapshot,
-		"handle": null,
-	})
+	candidate_records.append(
+		{
+			"token": token,
+			"owner_id": owner_id,
+			"mount_id": mount_id,
+			"source_id": effective_source_id,
+			"priority": priority,
+			"catalog": catalog_snapshot,
+			"handle": null,
+		}
+	)
 	var composition: Dictionary = _compose_mount_records(candidate_records)
-	if not GFVariantData.get_option_bool(composition, "ok", false):
+	if not GFVariantData.get_option_bool(
+		composition,
+		"ok",
+		false
+	):
 		var failure_status: StringName = (
 			GFAssetCatalogMount.STATUS_CONFLICT
-			if GFVariantData.get_option_bool(composition, "has_conflicts", false)
+			if GFVariantData.get_option_bool(
+				composition,
+				"has_conflicts",
+				false
+			)
 			else GFAssetCatalogMount.STATUS_BUILD_FAILED
 		)
 		var failure_report: Dictionary = GFVariantData.get_option_dictionary(composition, "report")
 		_last_report = failure_report.duplicate(true)
-		return GFAssetCatalogMount.new().configure_failure(
-			failure_status,
-			owner_id,
-			mount_id,
-			effective_source_id,
-			priority,
-			failure_report
+		return (
+			GFAssetCatalogMount.new().configure_failure(
+				failure_status,
+				owner_id,
+				mount_id,
+				effective_source_id,
+				priority,
+				failure_report
+			)
 		)
 
 	_next_token += 1
 	var committed_catalog: GFAssetCatalog = _get_composed_catalog(composition)
 	_revision += 1
 	var report: Dictionary = GFVariantData.get_option_dictionary(composition, "report")
-	var mount: GFAssetCatalogMount = GFAssetCatalogMount.new().configure_active(
-		self,
-		token,
-		owner_id,
-		mount_id,
-		effective_source_id,
-		priority,
-		_revision,
-		catalog_snapshot,
-		report
+	var mount: GFAssetCatalogMount = (
+		GFAssetCatalogMount.new().configure_active(
+			self,
+			token,
+			owner_id,
+			mount_id,
+			effective_source_id,
+			priority,
+			_revision,
+			catalog_snapshot,
+			report
+		)
 	)
 	candidate_records[candidate_records.size() - 1]["handle"] = mount
-	_commit_composition(candidate_records, committed_catalog, report)
+	_commit_composition(
+		candidate_records,
+		committed_catalog,
+		report
+	)
 	return mount
 
 
@@ -302,7 +362,12 @@ func mount_provider(
 ## [br]
 ## @return 完整候选成功提交返回 true；失败时保留原 Mount、目录和 revision。
 func replace_mount_catalog(mount: GFAssetCatalogMount, catalog: GFAssetCatalog) -> bool:
-	if _disposed or mount == null or not mount.is_active() or catalog == null:
+	if (
+		_disposed
+		or mount == null
+		or not mount.is_active()
+		or catalog == null
+	):
 		return false
 	var record_index: int = _find_mount_record_index_by_handle(mount)
 	if record_index < 0:
@@ -312,12 +377,24 @@ func replace_mount_catalog(mount: GFAssetCatalogMount, catalog: GFAssetCatalog) 
 	candidate_records[record_index]["catalog"] = catalog_snapshot
 	var composition: Dictionary = _compose_mount_records(candidate_records)
 	var report: Dictionary = GFVariantData.get_option_dictionary(composition, "report")
-	if not GFVariantData.get_option_bool(composition, "ok", false):
+	if not GFVariantData.get_option_bool(
+		composition,
+		"ok",
+		false
+	):
 		_last_report = report.duplicate(true)
 		return false
 	_revision += 1
-	mount.refresh_catalog(catalog_snapshot, _revision, report)
-	_commit_composition(candidate_records, _get_composed_catalog(composition), report)
+	mount.refresh_catalog(
+		catalog_snapshot,
+		_revision,
+		report
+	)
+	_commit_composition(
+		candidate_records,
+		_get_composed_catalog(composition),
+		report
+	)
 	return true
 
 
@@ -343,7 +420,11 @@ func unmount_owner(owner_id: StringName) -> int:
 	if removed_records.is_empty():
 		return 0
 	var composition: Dictionary = _compose_mount_records(candidate_records)
-	if not GFVariantData.get_option_bool(composition, "ok", false):
+	if not GFVariantData.get_option_bool(
+		composition,
+		"ok",
+		false
+	):
 		return 0
 	_revision += 1
 	for removed_record: Dictionary in removed_records:
@@ -456,7 +537,11 @@ func release_mount(token: int) -> bool:
 	var candidate_records: Array[Dictionary] = _copy_mount_records(_mount_records)
 	candidate_records.remove_at(record_index)
 	var composition: Dictionary = _compose_mount_records(candidate_records)
-	if not GFVariantData.get_option_bool(composition, "ok", false):
+	if not GFVariantData.get_option_bool(
+		composition,
+		"ok",
+		false
+	):
 		return false
 	_revision += 1
 	var mount: GFAssetCatalogMount = _get_mount_handle(removed_record)
@@ -472,6 +557,10 @@ func release_mount(token: int) -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 按挂载顺序合并目录条目并生成冲突与有效性报告。
+## [br]
+## @api private
+## [br]
 func _compose_mount_records(records: Array[Dictionary]) -> Dictionary:
 	var ordered_records: Array[Dictionary] = _copy_mount_records(records)
 	ordered_records.sort_custom(_compare_mount_records)
@@ -481,41 +570,57 @@ func _compose_mount_records(records: Array[Dictionary]) -> Dictionary:
 	for mount_record: Dictionary in ordered_records:
 		var source_catalog: GFAssetCatalog = _get_mount_catalog(mount_record)
 		if source_catalog == null:
-			issues.append({
-				"severity": "error",
-				"kind": "missing_mount_catalog",
-				"owner_id": String(GFVariantData.get_option_string_name(mount_record, "owner_id")),
-				"mount_id": String(GFVariantData.get_option_string_name(mount_record, "mount_id")),
-			})
+			issues.append(
+				{
+					"severity": "error",
+					"kind": "missing_mount_catalog",
+					"owner_id": String(GFVariantData.get_option_string_name(mount_record, "owner_id")),
+					"mount_id": String(GFVariantData.get_option_string_name(mount_record, "mount_id")),
+				}
+			)
 			continue
 		for asset_id_text: String in source_catalog.get_all_ids():
 			var asset_id: StringName = StringName(asset_id_text)
 			if result_catalog.has_entry(asset_id):
 				has_conflicts = true
-				issues.append({
-					"severity": "error" if _conflict_policy == CONFLICT_REJECT else "warning",
-					"kind": "duplicate_asset_id",
-					"asset_id": asset_id_text,
-					"owner_id": String(GFVariantData.get_option_string_name(mount_record, "owner_id")),
-					"mount_id": String(GFVariantData.get_option_string_name(mount_record, "mount_id")),
-				})
+				issues.append(
+					{
+						"severity": "error" if _conflict_policy == CONFLICT_REJECT else "warning",
+						"kind": "duplicate_asset_id",
+						"asset_id": asset_id_text,
+						"owner_id": String(GFVariantData.get_option_string_name(mount_record, "owner_id")),
+						"mount_id": String(GFVariantData.get_option_string_name(mount_record, "mount_id")),
+					}
+				)
 				continue
 			var entry: GFAssetCatalogEntry = source_catalog.get_entry(asset_id)
 			if entry == null or not result_catalog.set_entry(entry):
-				issues.append({
-					"severity": "error",
-					"kind": "invalid_asset_entry",
-					"asset_id": asset_id_text,
-				})
+				issues.append(
+					{
+						"severity": "error",
+						"kind": "invalid_asset_entry",
+						"asset_id": asset_id_text,
+					}
+				)
 	var ok: bool = _issues_have_no_errors(issues)
 	return {
 		"ok": ok,
 		"has_conflicts": has_conflicts,
 		"catalog": result_catalog,
-		"report": _make_runtime_report(ok, &"composed", issues, records.size(), result_catalog.get_all_ids().size()),
+		"report": _make_runtime_report(
+			ok,
+			&"composed",
+			issues,
+			records.size(),
+			result_catalog.get_all_ids().size()
+		),
 	}
 
 
+## 保存合并结果与挂载记录，更新报告统计并发出变更信号。
+## [br]
+## @api private
+## [br]
 func _commit_composition(
 	records: Array[Dictionary],
 	committed_catalog: GFAssetCatalog,
@@ -527,9 +632,16 @@ func _commit_composition(
 	_last_report["revision"] = _revision
 	_last_report["mount_count"] = _mount_records.size()
 	_last_report["asset_count"] = _catalog.get_all_ids().size()
-	catalog_changed.emit(_duplicate_catalog(_catalog), _revision)
+	catalog_changed.emit(
+		_duplicate_catalog(_catalog),
+		_revision
+	)
 
 
+## 生成失败报告、更新最近报告并返回非活动句柄。
+## [br]
+## @api private
+## [br]
 func _make_failed_mount(
 	status: StringName,
 	owner_id: StringName,
@@ -547,18 +659,28 @@ func _make_failed_mount(
 		"mount_id": String(mount_id),
 		"source_id": String(source_id),
 	}
-	var report: Dictionary = _make_runtime_report(false, status, [issue])
-	_last_report = report.duplicate(true)
-	return GFAssetCatalogMount.new().configure_failure(
+	var report: Dictionary = _make_runtime_report(
+		false,
 		status,
-		owner_id,
-		mount_id,
-		source_id,
-		priority,
-		report
+		[issue]
+	)
+	_last_report = report.duplicate(true)
+	return (
+		GFAssetCatalogMount.new().configure_failure(
+			status,
+			owner_id,
+			mount_id,
+			source_id,
+			priority,
+			report
+		)
 	)
 
 
+## 组合 Runtime 状态、数量统计和问题列表形成报告字典。
+## [br]
+## @api private
+## [br]
 func _make_runtime_report(
 	ok: bool,
 	status: StringName,
@@ -590,24 +712,36 @@ func _make_runtime_report(
 	}
 
 
+## 查找 owner 与 mount ID 同时匹配的记录下标。
+## [br]
+## @api private
+## [br]
 func _find_mount_record_index(owner_id: StringName, mount_id: StringName) -> int:
 	for index: int in range(_mount_records.size()):
 		var mount_record: Dictionary = _mount_records[index]
-		if (
-			GFVariantData.get_option_string_name(mount_record, "owner_id") == owner_id
-			and GFVariantData.get_option_string_name(mount_record, "mount_id") == mount_id
-		):
+		if (GFVariantData.get_option_string_name(mount_record, "owner_id") == owner_id and GFVariantData.get_option_string_name(mount_record, "mount_id") == mount_id):
 			return index
 	return -1
 
 
+## 按内部 token 查找挂载记录下标。
+## [br]
+## @api private
+## [br]
 func _find_mount_record_index_by_token(token: int) -> int:
 	for index: int in range(_mount_records.size()):
-		if GFVariantData.get_option_int(_mount_records[index], "token") == token:
+		if GFVariantData.get_option_int(
+			_mount_records[index],
+			"token"
+		) == token:
 			return index
 	return -1
 
 
+## 按 Mount 句柄对象查找其记录下标。
+## [br]
+## @api private
+## [br]
 func _find_mount_record_index_by_handle(mount: GFAssetCatalogMount) -> int:
 	for index: int in range(_mount_records.size()):
 		if _get_mount_handle(_mount_records[index]) == mount:
@@ -615,6 +749,10 @@ func _find_mount_record_index_by_handle(mount: GFAssetCatalogMount) -> int:
 	return -1
 
 
+## 逐项复制挂载记录字典并返回新数组。
+## [br]
+## @api private
+## [br]
 func _copy_mount_records(records: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for mount_record: Dictionary in records:
@@ -622,6 +760,10 @@ func _copy_mount_records(records: Array[Dictionary]) -> Array[Dictionary]:
 	return result
 
 
+## 按运行时记录字段重建单条挂载记录字典。
+## [br]
+## @api private
+## [br]
 func _copy_mount_record(mount_record: Dictionary) -> Dictionary:
 	return {
 		"token": GFVariantData.get_option_int(mount_record, "token"),
@@ -634,6 +776,10 @@ func _copy_mount_record(mount_record: Dictionary) -> Dictionary:
 	}
 
 
+## 从挂载记录安全读取目录对象，不匹配时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_mount_catalog(mount_record: Dictionary) -> GFAssetCatalog:
 	var catalog_value: Variant = mount_record.get("catalog")
 	if catalog_value is GFAssetCatalog:
@@ -642,6 +788,10 @@ func _get_mount_catalog(mount_record: Dictionary) -> GFAssetCatalog:
 	return null
 
 
+## 从挂载记录安全读取句柄对象，不匹配时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_mount_handle(mount_record: Dictionary) -> GFAssetCatalogMount:
 	var handle_value: Variant = mount_record.get("handle")
 	if handle_value is GFAssetCatalogMount:
@@ -650,6 +800,10 @@ func _get_mount_handle(mount_record: Dictionary) -> GFAssetCatalogMount:
 	return null
 
 
+## 用指定终态和 revision 完成全部可读取的 Mount 句柄。
+## [br]
+## @api private
+## [br]
 func _complete_all_mounts(status: StringName, revision: int) -> void:
 	for mount_record: Dictionary in _mount_records:
 		var mount: GFAssetCatalogMount = _get_mount_handle(mount_record)
@@ -657,6 +811,10 @@ func _complete_all_mounts(status: StringName, revision: int) -> void:
 			mount.complete(status, revision)
 
 
+## 从合并结果取出目录对象；缺失或类型不符时返回空目录。
+## [br]
+## @api private
+## [br]
 func _get_composed_catalog(composition: Dictionary) -> GFAssetCatalog:
 	var catalog_value: Variant = composition.get("catalog")
 	if catalog_value is GFAssetCatalog:
@@ -665,10 +823,18 @@ func _get_composed_catalog(composition: Dictionary) -> GFAssetCatalog:
 	return GFAssetCatalog.new()
 
 
+## 通过序列化往返复制目录；输入为空时创建空目录。
+## [br]
+## @api private
+## [br]
 static func _duplicate_catalog(catalog: GFAssetCatalog) -> GFAssetCatalog:
 	return GFAssetCatalog.from_dict(catalog.to_dict()) if catalog != null else GFAssetCatalog.new()
 
 
+## 按优先级降序、owner 与 mount ID 升序、token 升序比较挂载记录。
+## [br]
+## @api private
+## [br]
 static func _compare_mount_records(left: Dictionary, right: Dictionary) -> bool:
 	var left_priority: int = GFVariantData.get_option_int(left, "priority")
 	var right_priority: int = GFVariantData.get_option_int(right, "priority")
@@ -685,6 +851,10 @@ static func _compare_mount_records(left: Dictionary, right: Dictionary) -> bool:
 	return GFVariantData.get_option_int(left, "token") < GFVariantData.get_option_int(right, "token")
 
 
+## 检查问题列表中是否不存在 severity 为 error 的条目。
+## [br]
+## @api private
+## [br]
 static func _issues_have_no_errors(issues: Array[Dictionary]) -> bool:
 	for issue: Dictionary in issues:
 		if GFVariantData.get_option_string(issue, "severity") == "error":

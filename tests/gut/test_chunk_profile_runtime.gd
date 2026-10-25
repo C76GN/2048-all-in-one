@@ -4,6 +4,31 @@ extends GutTest
 
 # --- 测试用例 ---
 
+func test_provider_context_tokens_are_pure_data_scoped_and_revocable() -> void:
+	var provider: ChunkBlobSaveSectionProvider = ChunkBlobSaveSectionProvider.new()
+	var other_provider: ChunkBlobSaveSectionProvider = ChunkBlobSaveSectionProvider.new()
+	var lease: ChunkProfileSaveLease = ChunkProfileSaveLease.take_ownership("payload".to_utf8_buffer())
+	var token: StringName = provider.retain_save_lease(lease)
+	var context: Dictionary = {ChunkBlobSaveSectionProvider.SAVE_LEASE_CONTEXT_KEY: token}
+	assert_not_null(GFSaveProfileRequest.create({}, context, {}))
+	assert_null(other_provider.begin_save_snapshot(context), "token 不能授权另一 Profile 的 Provider。")
+	assert_true(lease.is_available(), "错配不能消费载荷。")
+	provider.release_save_lease(token)
+	assert_null(provider.begin_save_snapshot(context), "终态释放后旧 token 必须失效。")
+	assert_true(lease.is_available())
+	var sink: ChunkProfileLoadSink = ChunkProfileLoadSink.new()
+	var load_token: StringName = provider.retain_load_sink(sink)
+	var load_context: Dictionary = {ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: load_token}
+	assert_not_null(GFSaveProfileRequest.create({}, load_context, {}))
+	assert_null(other_provider.capture_section(load_context))
+	provider.release_load_sink(load_token)
+	assert_null(provider.capture_section(load_context))
+	assert_true(sink.can_accept())
+	var next_token: StringName = provider.retain_load_sink(sink)
+	assert_ne(load_token, next_token, "同一 sink 重新绑定也不得复活旧上下文。")
+	provider.clear_operation_contexts()
+
+
 func test_identity_is_deterministic_and_isolates_trusted_main_profiles() -> void:
 	var first: ChunkProfileIdentity = ChunkProfileRuntimeFactory.make_identity(
 		&"player_data.account_a",
@@ -175,7 +200,7 @@ func test_provider_claims_save_lease_once_and_loads_into_sink_once() -> void:
 	if save_lease == null:
 		return
 	var save_context: Dictionary = {
-		ChunkBlobSaveSectionProvider.SAVE_LEASE_CONTEXT_KEY: save_lease,
+		ChunkBlobSaveSectionProvider.SAVE_LEASE_CONTEXT_KEY: provider.retain_save_lease(save_lease),
 	}
 	var snapshot_operation: GFSaveSectionSnapshotOperation = (
 		provider.begin_save_snapshot(save_context)
@@ -191,7 +216,7 @@ func test_provider_claims_save_lease_once_and_loads_into_sink_once() -> void:
 
 	var sink: ChunkProfileLoadSink = ChunkProfileLoadSink.new()
 	var load_context: Dictionary = {
-		ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: sink,
+		ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: provider.retain_load_sink(sink),
 	}
 	var rollback_snapshot: GFSaveSection = provider.capture_section(load_context)
 	assert_not_null(rollback_snapshot)
@@ -211,7 +236,7 @@ func test_provider_rollback_discards_unclaimed_load_candidate() -> void:
 	)
 	var sink: ChunkProfileLoadSink = ChunkProfileLoadSink.new()
 	var context: Dictionary = {
-		ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: sink,
+		ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: provider.retain_load_sink(sink),
 	}
 	var previous: GFSaveSection = provider.capture_section(context)
 	assert_not_null(previous)
@@ -230,19 +255,25 @@ func test_provider_rollback_discards_unclaimed_load_candidate() -> void:
 func test_gf_executor_only_delegates_to_injected_profile_utility() -> void:
 	var utility: RecordingSaveProfileUtility = RecordingSaveProfileUtility.new()
 	var executor: GfChunkProfileExecutor = GfChunkProfileExecutor.new(utility)
-	var request: GFSaveProfileRequest = GFSaveProfileRequest.take_ownership(
+	var provider: ChunkBlobSaveSectionProvider = ChunkBlobSaveSectionProvider.new()
+	assert_true(executor.register_provider(&"chunk.profile", provider))
+	var lease: ChunkProfileSaveLease = ChunkProfileSaveLease.take_ownership("payload".to_utf8_buffer())
+	var request: GFSaveProfileRequest = GFSaveProfileRequest.create(
 		{},
-		{},
+		{ChunkBlobSaveSectionProvider.SAVE_LEASE_CONTEXT_KEY: lease.get_context_token()},
 		{}
 	)
 	var operation: GFSaveProfileOperation = executor.save_profile(
 		&"chunk.profile",
-		request
+		request,
+		lease
 	)
 	assert_null(operation)
 	assert_true(utility.call_count == 1)
 	assert_true(utility.last_profile_id == &"chunk.profile")
 	assert_true(utility.last_request == request)
+	assert_null(provider.begin_save_snapshot({ChunkBlobSaveSectionProvider.SAVE_LEASE_CONTEXT_KEY: lease.get_context_token()}))
+	executor.unregister_provider(&"chunk.profile")
 
 
 # --- 内部类 ---

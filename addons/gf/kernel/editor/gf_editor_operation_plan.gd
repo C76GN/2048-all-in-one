@@ -53,7 +53,14 @@ const STATUS_SKIPPED: StringName = &"skipped"
 ## @since 7.0.0
 const STATUS_FAILED: StringName = &"failed"
 
+## 从不可信 Variant 选项中读取类型化值并合并字典的工具脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
+
+## 汇总生成产物报告的脚本。
+## [br]
+## @api private
 const _GF_GENERATED_ARTIFACT_REPORT_SCRIPT = preload("res://addons/gf/kernel/editor/gf_generated_artifact_report.gd")
 
 
@@ -92,7 +99,14 @@ var metadata: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 按添加顺序保存操作步骤记录。
+## [br]
+## @api private
 var _steps: Array[Dictionary] = []
+
+## 深复制后添加的生成产物报告记录。
+## [br]
+## @api private
 var _artifact_reports: Array[Dictionary] = []
 
 
@@ -145,14 +159,30 @@ func configure(
 ## @return 步骤记录副本。
 ## [br]
 ## @schema return: Dictionary，包含 step_id、label、status、target、kind、error_code、error 和 metadata。
-func add_step(step_id: StringName, step_label: String = "", options: Dictionary = {}) -> Dictionary:
+func add_step(
+	step_id: StringName,
+	step_label: String = "",
+	options: Dictionary = {}
+) -> Dictionary:
 	var step: Dictionary = {
 		"step_id": step_id,
 		"label": step_label,
-		"status": _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(options, "status", STATUS_PLANNED),
+		"status": _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			options,
+			"status",
+			STATUS_PLANNED
+		),
 		"target": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "target"),
-		"kind": _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(options, "kind", &""),
-		"error_code": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "error_code", OK),
+		"kind": _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			options,
+			"kind",
+			&""
+		),
+		"error_code": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			options,
+			"error_code",
+			OK
+		),
 		"error": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "error"),
 		"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata").duplicate(true),
 	}
@@ -194,7 +224,12 @@ func mark_step(
 		step["error_code"] = error_code
 		step["error"] = error
 		var step_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(step, "metadata")
-		var _merged_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.merge_dictionary(step_metadata, extra_metadata, true, true)
+		var _merged_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.merge_dictionary(
+			step_metadata,
+			extra_metadata,
+			true,
+			true
+		)
 		step["metadata"] = step_metadata
 		_steps[index] = step
 		return true
@@ -268,9 +303,17 @@ func summarize(options: Dictionary = {}) -> Dictionary:
 	var failed_count: int = 0
 	var skipped_count: int = 0
 	for step: Dictionary in _steps:
-		var status: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(step, "status", STATUS_PLANNED)
+		var status: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			step,
+			"status",
+			STATUS_PLANNED
+		)
 		var status_key: String = String(status)
-		status_counts[status_key] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(status_counts, status_key, 0) + 1
+		status_counts[status_key] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			status_counts,
+			status_key,
+			0
+		) + 1
 		if status == STATUS_FAILED:
 			failed_count += 1
 		elif status == STATUS_SKIPPED:
@@ -279,13 +322,28 @@ func summarize(options: Dictionary = {}) -> Dictionary:
 	var artifact_summary: Dictionary = _GF_GENERATED_ARTIFACT_REPORT_SCRIPT.summarize_reports(
 		_artifact_reports,
 		label,
-		{ "include_reports": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "include_artifacts", false) }
+		{
+			"include_reports": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				options,
+				"include_artifacts",
+				false
+			),
+		}
 	)
 	var extra_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata")
 	var summary_metadata: Dictionary = metadata.duplicate(true)
-	var _merged_summary_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.merge_dictionary(summary_metadata, extra_metadata, true, true)
+	var _merged_summary_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.merge_dictionary(
+		summary_metadata,
+		extra_metadata,
+		true,
+		true
+	)
 	var result: Dictionary = {
-		"success": failed_count == 0 and _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(artifact_summary, "success", true),
+		"success": failed_count == 0 and _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			artifact_summary,
+			"success",
+			true
+		),
 		"operation_id": operation_id,
 		"label": label,
 		"dry_run": dry_run,
@@ -296,13 +354,20 @@ func summarize(options: Dictionary = {}) -> Dictionary:
 		"artifact_summary": artifact_summary,
 		"metadata": summary_metadata,
 	}
-	if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "include_steps", false):
+	if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"include_steps",
+		false
+	):
 		result["steps"] = get_steps()
 	return result
 
 
 # --- 私有/辅助方法 ---
 
+## 深复制字典数组，避免调用方通过返回值修改计划中保存的记录。
+## [br]
+## @api private
 func _duplicate_dictionary_array(values: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for value: Dictionary in values:
@@ -310,6 +375,9 @@ func _duplicate_dictionary_array(values: Array[Dictionary]) -> Array[Dictionary]
 	return result
 
 
+## 将键转为文本并排序，再按该顺序构建新字典；每个值也会递归复制。
+## [br]
+## @api private
 func _sort_dictionary_by_key(data: Dictionary) -> Dictionary:
 	var keys: PackedStringArray = PackedStringArray()
 	for raw_key: Variant in data.keys():
@@ -317,5 +385,8 @@ func _sort_dictionary_by_key(data: Dictionary) -> Dictionary:
 	keys.sort()
 	var result: Dictionary = {}
 	for key: String in keys:
-		result[key] = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(data.get(key), true)
+		result[key] = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
+			data.get(key),
+			true
+		)
 	return result

@@ -171,7 +171,7 @@ func test_finalize_rejects_manifest_created_after_begin_without_overwriting_it()
 		session.finalize(OK, "capture completed") == 74,
 		"终态 manifest 必须以 begin 后不存在为提交基线。"
 	)
-	assert_push_error("目标文件已偏离调用方读取基线")
+	assert_push_error("generated_artifact_report.read_baseline_changed")
 	assert_true(
 		FileAccess.get_file_as_string(
 			_OUTPUT_DIRECTORY.path_join("capture_manifest.json")

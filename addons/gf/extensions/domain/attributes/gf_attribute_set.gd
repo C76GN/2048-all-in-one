@@ -25,12 +25,18 @@ signal attribute_defined(attribute_id: StringName)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param attribute_id: 发生变化的属性 ID。
 ## [br]
 ## @param current_value: 新当前值。
 ## [br]
 ## @param previous_value: 旧当前值。
-signal attribute_changed(attribute_id: StringName, current_value: float, previous_value: float)
+signal attribute_changed(
+	attribute_id: StringName,
+	current_value: float,
+	previous_value: float
+)
 
 
 # --- 常量 ---
@@ -65,7 +71,14 @@ const DEFAULT_MAX_VALUE: float = 1.0e20
 
 # --- 私有变量 ---
 
+## 在快照恢复期间暂停派生属性重算。
+## [br]
+## @api private
 var _suspend_derived_recalculation: bool = false
+
+## 标记派生规则回调正在计算，阻止其重入修改属性集合。
+## [br]
+## @api private
 var _is_evaluating_derived_rule: bool = false
 
 
@@ -113,8 +126,16 @@ func define_attribute(
 		var parsed_current: float = GFVariantData.to_float(current_value, NAN)
 		resolved_current = safe_base if not _is_finite_number(parsed_current) else parsed_current
 	attributes[attribute_id] = {
-		"base": clampf(safe_base, safe_min, safe_max),
-		"current": clampf(resolved_current, safe_min, safe_max),
+		"base": clampf(
+			safe_base,
+			safe_min,
+			safe_max
+		),
+		"current": clampf(
+			resolved_current,
+			safe_min,
+			safe_max
+		),
 		"min": safe_min,
 		"max": safe_max,
 		"metadata": metadata.duplicate(true),
@@ -173,15 +194,31 @@ func set_value(attribute_id: StringName, value: float) -> bool:
 		return false
 
 	var record: Dictionary = _get_attribute_record(attribute_id)
-	var previous_value: float = GFVariantData.get_option_float(record, "current", 0.0)
+	var previous_value: float = GFVariantData.get_option_float(
+		record,
+		"current",
+		0.0
+	)
 	var next_value: float = clampf(
 		value,
-		GFVariantData.get_option_float(record, "min", DEFAULT_MIN_VALUE),
-		GFVariantData.get_option_float(record, "max", DEFAULT_MAX_VALUE)
+		GFVariantData.get_option_float(
+			record,
+			"min",
+			DEFAULT_MIN_VALUE
+		),
+		GFVariantData.get_option_float(
+			record,
+			"max",
+			DEFAULT_MAX_VALUE
+		)
 	)
 	record["current"] = next_value
 	if not is_equal_approx(previous_value, next_value):
-		attribute_changed.emit(attribute_id, next_value, previous_value)
+		attribute_changed.emit(
+			attribute_id,
+			next_value,
+			previous_value
+		)
 		_recalculate_derived_dependents(attribute_id)
 	return true
 
@@ -196,12 +233,17 @@ func set_value(attribute_id: StringName, value: float) -> bool:
 ## [br]
 ## @return: 成功返回 true。
 func adjust_value(attribute_id: StringName, delta: float) -> bool:
-	return set_value(attribute_id, get_value(attribute_id) + delta)
+	return set_value(
+		attribute_id,
+		get_value(attribute_id) + delta
+	)
 
 
 ## 设置基础值。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param attribute_id: 属性标识。
 ## [br]
@@ -210,7 +252,11 @@ func adjust_value(attribute_id: StringName, delta: float) -> bool:
 ## @param sync_current: 是否同步当前值。
 ## [br]
 ## @return: 成功返回 true。
-func set_base_value(attribute_id: StringName, value: float, sync_current: bool = false) -> bool:
+func set_base_value(
+	attribute_id: StringName,
+	value: float,
+	sync_current: bool = false
+) -> bool:
 	if _reject_derived_mutation("set_base_value"):
 		return false
 	if not attributes.has(attribute_id):
@@ -219,19 +265,45 @@ func set_base_value(attribute_id: StringName, value: float, sync_current: bool =
 		return false
 
 	var record: Dictionary = _get_attribute_record(attribute_id)
-	var previous_base: float = GFVariantData.get_option_float(record, "base", 0.0)
-	var previous_current: float = GFVariantData.get_option_float(record, "current", 0.0)
+	var previous_base: float = GFVariantData.get_option_float(
+		record,
+		"base",
+		0.0
+	)
+	var previous_current: float = GFVariantData.get_option_float(
+		record,
+		"current",
+		0.0
+	)
 	var next_base: float = clampf(
 		value,
-		GFVariantData.get_option_float(record, "min", DEFAULT_MIN_VALUE),
-		GFVariantData.get_option_float(record, "max", DEFAULT_MAX_VALUE)
+		GFVariantData.get_option_float(
+			record,
+			"min",
+			DEFAULT_MIN_VALUE
+		),
+		GFVariantData.get_option_float(
+			record,
+			"max",
+			DEFAULT_MAX_VALUE
+		)
 	)
 	record["base"] = next_base
 	if sync_current:
 		record["current"] = next_base
 		if not is_equal_approx(previous_current, next_base):
-			attribute_changed.emit(attribute_id, next_base, previous_current)
-	if not is_equal_approx(previous_base, next_base) or (sync_current and not is_equal_approx(previous_current, next_base)):
+			attribute_changed.emit(
+				attribute_id,
+				next_base,
+				previous_current
+			)
+	if (
+		not is_equal_approx(previous_base, next_base)
+		or (
+			sync_current
+			and not is_equal_approx(previous_current, next_base)
+		)
+	):
 		_recalculate_derived_dependents(attribute_id)
 	return true
 
@@ -240,6 +312,8 @@ func set_base_value(attribute_id: StringName, value: float, sync_current: bool =
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param attribute_id: 属性标识。
 ## [br]
 ## @param min_value: 最小值。
@@ -247,7 +321,11 @@ func set_base_value(attribute_id: StringName, value: float, sync_current: bool =
 ## @param max_value: 最大值。
 ## [br]
 ## @return: 成功返回 true。
-func set_limits(attribute_id: StringName, min_value: float, max_value: float) -> bool:
+func set_limits(
+	attribute_id: StringName,
+	min_value: float,
+	max_value: float
+) -> bool:
 	if _reject_derived_mutation("set_limits"):
 		return false
 	if not attributes.has(attribute_id):
@@ -256,20 +334,48 @@ func set_limits(attribute_id: StringName, min_value: float, max_value: float) ->
 		return false
 
 	var record: Dictionary = _get_attribute_record(attribute_id)
-	var previous_min: float = GFVariantData.get_option_float(record, "min", DEFAULT_MIN_VALUE)
-	var previous_max: float = GFVariantData.get_option_float(record, "max", DEFAULT_MAX_VALUE)
-	var previous_base: float = GFVariantData.get_option_float(record, "base", 0.0)
-	var previous_current: float = GFVariantData.get_option_float(record, "current", 0.0)
+	var previous_min: float = GFVariantData.get_option_float(
+		record,
+		"min",
+		DEFAULT_MIN_VALUE
+	)
+	var previous_max: float = GFVariantData.get_option_float(
+		record,
+		"max",
+		DEFAULT_MAX_VALUE
+	)
+	var previous_base: float = GFVariantData.get_option_float(
+		record,
+		"base",
+		0.0
+	)
+	var previous_current: float = GFVariantData.get_option_float(
+		record,
+		"current",
+		0.0
+	)
 	var next_min: float = minf(min_value, max_value)
 	var next_max: float = maxf(min_value, max_value)
-	var next_base: float = clampf(previous_base, next_min, next_max)
-	var next_current: float = clampf(previous_current, next_min, next_max)
+	var next_base: float = clampf(
+		previous_base,
+		next_min,
+		next_max
+	)
+	var next_current: float = clampf(
+		previous_current,
+		next_min,
+		next_max
+	)
 	record["min"] = next_min
 	record["max"] = next_max
 	record["base"] = next_base
 	record["current"] = next_current
 	if not is_equal_approx(previous_current, next_current):
-		attribute_changed.emit(attribute_id, next_current, previous_current)
+		attribute_changed.emit(
+			attribute_id,
+			next_current,
+			previous_current
+		)
 	if (
 		not is_equal_approx(previous_min, next_min)
 		or not is_equal_approx(previous_max, next_max)
@@ -293,7 +399,11 @@ func get_value(attribute_id: StringName, default_value: float = 0.0) -> float:
 	if not attributes.has(attribute_id):
 		return default_value
 	var record: Dictionary = _get_attribute_record(attribute_id)
-	return GFVariantData.get_option_float(record, "current", default_value)
+	return GFVariantData.get_option_float(
+		record,
+		"current",
+		default_value
+	)
 
 
 ## 获取基础值。
@@ -309,7 +419,11 @@ func get_base_value(attribute_id: StringName, default_value: float = 0.0) -> flo
 	if not attributes.has(attribute_id):
 		return default_value
 	var record: Dictionary = _get_attribute_record(attribute_id)
-	return GFVariantData.get_option_float(record, "base", default_value)
+	return GFVariantData.get_option_float(
+		record,
+		"base",
+		default_value
+	)
 
 
 ## 通过 TraitSet 计算属性值。
@@ -395,7 +509,11 @@ func remove_derived_rule(attribute_id: StringName) -> bool:
 	if _reject_derived_mutation("remove_derived_rule"):
 		return false
 	var removed: bool = false
-	for index: int in range(derived_rules.size() - 1, -1, -1):
+	for index: int in range(
+		derived_rules.size() - 1,
+		-1,
+		-1
+	):
 		var rule: GFDerivedAttributeRule = derived_rules[index]
 		if rule != null and rule.attribute_id == attribute_id:
 			derived_rules.remove_at(index)
@@ -432,11 +550,19 @@ func recalculate_derived(attribute_id: StringName = &"") -> void:
 	if attribute_id != &"":
 		var rule: GFDerivedAttributeRule = get_derived_rule(attribute_id)
 		if rule != null:
-			var _target_rule_applied: bool = _apply_derived_rule(rule, {}, cycle_targets)
+			var _target_rule_applied: bool = _apply_derived_rule(
+				rule,
+				{},
+				cycle_targets
+			)
 		return
 
 	for rule: GFDerivedAttributeRule in derived_rules:
-		var _rule_applied: bool = _apply_derived_rule(rule, {}, cycle_targets)
+		var _rule_applied: bool = _apply_derived_rule(
+			rule,
+			{},
+			cycle_targets
+		)
 
 
 ## 导出快照。
@@ -451,7 +577,13 @@ func recalculate_derived(attribute_id: StringName = &"") -> void:
 func get_snapshot() -> Dictionary:
 	var snapshot: Dictionary = {}
 	for attribute_id_variant: Variant in attributes.keys():
-		var record: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(attributes, attribute_id_variant, {}))
+		var record: Dictionary = GFVariantData.as_dictionary(
+			GFVariantData.get_option_value(
+				attributes,
+				attribute_id_variant,
+				{}
+			)
+		)
 		if record.is_empty():
 			continue
 		snapshot[GFVariantData.to_text(attribute_id_variant)] = record.duplicate(true)
@@ -472,16 +604,42 @@ func restore_snapshot(snapshot: Dictionary) -> void:
 	attributes.clear()
 	for attribute_id_variant: Variant in snapshot.keys():
 		var attribute_id: StringName = GFVariantData.to_string_name(attribute_id_variant)
-		var record: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(snapshot, attribute_id_variant, {}))
+		var record: Dictionary = GFVariantData.as_dictionary(
+			GFVariantData.get_option_value(
+				snapshot,
+				attribute_id_variant,
+				{}
+			)
+		)
 		if attribute_id == &"" or record.is_empty():
 			continue
 		var metadata: Dictionary = GFVariantData.get_option_dictionary(record, "metadata")
 		define_attribute(
 			attribute_id,
-			GFVariantData.get_option_float(record, "base", 0.0),
-			GFVariantData.get_option_float(record, "current", GFVariantData.get_option_float(record, "base", 0.0)),
-			GFVariantData.get_option_float(record, "min", DEFAULT_MIN_VALUE),
-			GFVariantData.get_option_float(record, "max", DEFAULT_MAX_VALUE),
+			GFVariantData.get_option_float(
+				record,
+				"base",
+				0.0
+			),
+			GFVariantData.get_option_float(
+				record,
+				"current",
+				GFVariantData.get_option_float(
+					record,
+					"base",
+					0.0
+				)
+			),
+			GFVariantData.get_option_float(
+				record,
+				"min",
+				DEFAULT_MIN_VALUE
+			),
+			GFVariantData.get_option_float(
+				record,
+				"max",
+				DEFAULT_MAX_VALUE
+			),
 			metadata
 		)
 	_suspend_derived_recalculation = false
@@ -514,18 +672,36 @@ func from_dict(data: Dictionary) -> void:
 
 # --- 私有/辅助方法 ---
 
+## 从属性表中读取记录并规范为 Dictionary。
+## [br]
+## @api private
 func _get_attribute_record(attribute_id: StringName) -> Dictionary:
-	return GFVariantData.as_dictionary(GFVariantData.get_option_value(attributes, attribute_id, {}))
+	return GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			attributes,
+			attribute_id,
+			{}
+		)
+	)
 
 
+## 判断数值既不是 NAN 也不是无穷大。
+## [br]
+## @api private
 func _is_finite_number(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)
 
 
+## 对有限数值原样返回，否则使用回退值。
+## [br]
+## @api private
 func _finite_or_default(value: float, default_value: float) -> float:
 	return value if _is_finite_number(value) else default_value
 
 
+## 重算直接依赖来源属性的规则，并沿已变化目标继续传播。
+## [br]
+## @api private
 func _recalculate_derived_dependents(source_attribute_id: StringName, visited: Dictionary = {}) -> void:
 	if _suspend_derived_recalculation:
 		return
@@ -533,9 +709,16 @@ func _recalculate_derived_dependents(source_attribute_id: StringName, visited: D
 	var cycle_targets: Dictionary = _get_derived_cycle_targets()
 	for rule: GFDerivedAttributeRule in derived_rules:
 		if rule != null and rule.depends_on(source_attribute_id):
-			var _dependent_rule_applied: bool = _apply_derived_rule(rule, visited, cycle_targets)
+			var _dependent_rule_applied: bool = _apply_derived_rule(
+				rule,
+				visited,
+				cycle_targets
+			)
 
 
+## 检查规则目标与递归路径后计算、写入目标值并传播变化。
+## [br]
+## @api private
 func _apply_derived_rule(
 	rule: GFDerivedAttributeRule,
 	visited: Dictionary,
@@ -544,10 +727,14 @@ func _apply_derived_rule(
 	if rule == null or rule.attribute_id == &"":
 		return false
 	if cycle_targets.has(rule.attribute_id):
-		push_warning("[GFAttributeSet] 检测到派生属性循环，已跳过：" + String(rule.attribute_id))
+		push_warning("[GFAttributeSet][attribute_set.cyclic_derived_attribute] Skipped a derived attribute cycle: %s." % String(rule.attribute_id))
 		return false
-	if GFVariantData.get_option_bool(visited, rule.attribute_id, false):
-		push_warning("[GFAttributeSet] 检测到派生属性循环，已跳过：" + String(rule.attribute_id))
+	if GFVariantData.get_option_bool(
+		visited,
+		rule.attribute_id,
+		false
+	):
+		push_warning("[GFAttributeSet][attribute_set.cyclic_derived_attribute] Skipped a derived attribute cycle: %s." % String(rule.attribute_id))
 		return false
 
 	visited[rule.attribute_id] = true
@@ -562,23 +749,42 @@ func _apply_derived_rule(
 	return did_change
 
 
+## 派生规则正在执行时拒绝同一属性集合上的公开变更。
+## [br]
+## @api private
 func _reject_derived_mutation(method_name: String) -> bool:
 	if not _is_evaluating_derived_rule:
 		return false
-	push_warning("[GFAttributeSet] %s 失败：派生规则计算期间不允许修改同一个属性集合。" % method_name)
+	push_warning("[GFAttributeSet][attribute_set.mutation_during_evaluation] %s failed: the same attribute set cannot be modified while a derived rule is being evaluated." % method_name)
 	return true
 
 
+## 构建派生规则图并收集所有循环中的目标属性 ID。
+## [br]
+## @api private
 func _get_derived_cycle_targets() -> Dictionary:
 	var rule_map: Dictionary = _get_derived_rule_map()
 	var states: Dictionary = {}
 	var cycle_targets: Dictionary = {}
 	for target_id: StringName in _get_sorted_string_name_keys(rule_map):
-		if GFVariantData.get_option_int(states, target_id, 0) == 0:
-			_visit_derived_rule_for_cycles(target_id, rule_map, states, [], cycle_targets)
+		if GFVariantData.get_option_int(
+			states,
+			target_id,
+			0
+		) == 0:
+			_visit_derived_rule_for_cycles(
+				target_id,
+				rule_map,
+				states,
+				[],
+				cycle_targets
+			)
 	return cycle_targets
 
 
+## 建立非空目标 ID 到有效派生规则的查找表。
+## [br]
+## @api private
 func _get_derived_rule_map() -> Dictionary:
 	var result: Dictionary = {}
 	for rule: GFDerivedAttributeRule in derived_rules:
@@ -587,6 +793,9 @@ func _get_derived_rule_map() -> Dictionary:
 	return result
 
 
+## 使用 DFS 状态访问依赖规则，并标记回边形成的循环目标。
+## [br]
+## @api private
 func _visit_derived_rule_for_cycles(
 	attribute_id: StringName,
 	rule_map: Dictionary,
@@ -601,16 +810,33 @@ func _visit_derived_rule_for_cycles(
 		for source_id: StringName in rule.get_source_attribute_ids():
 			if not rule_map.has(source_id):
 				continue
-			var source_state: int = GFVariantData.get_option_int(states, source_id, 0)
+			var source_state: int = GFVariantData.get_option_int(
+				states,
+				source_id,
+				0
+			)
 			if source_state == 1:
-				_mark_derived_cycle_targets(source_id, stack, cycle_targets)
+				_mark_derived_cycle_targets(
+					source_id,
+					stack,
+					cycle_targets
+				)
 				continue
 			if source_state == 0:
-				_visit_derived_rule_for_cycles(source_id, rule_map, states, stack, cycle_targets)
+				_visit_derived_rule_for_cycles(
+					source_id,
+					rule_map,
+					states,
+					stack,
+					cycle_targets
+				)
 	stack.pop_back()
 	states[attribute_id] = 2
 
 
+## 将 DFS 栈中从重复目标开始到栈尾的属性标记为循环成员。
+## [br]
+## @api private
 func _mark_derived_cycle_targets(
 	first_repeated_attribute_id: StringName,
 	stack: Array[StringName],
@@ -624,6 +850,9 @@ func _mark_derived_cycle_targets(
 			cycle_targets[attribute_id] = true
 
 
+## 从规则映射中读取并类型检查指定目标的规则。
+## [br]
+## @api private
 func _get_derived_rule_from_map(rule_map: Dictionary, attribute_id: StringName) -> GFDerivedAttributeRule:
 	var value: Variant = GFVariantData.get_option_value(rule_map, attribute_id)
 	if value is GFDerivedAttributeRule:
@@ -632,6 +861,9 @@ func _get_derived_rule_from_map(rule_map: Dictionary, attribute_id: StringName) 
 	return null
 
 
+## 将字典键转成 StringName，并按文本顺序生成排序数组。
+## [br]
+## @api private
 func _get_sorted_string_name_keys(dictionary: Dictionary) -> Array[StringName]:
 	var values: PackedStringArray = PackedStringArray()
 	for key: Variant in dictionary.keys():
@@ -643,28 +875,53 @@ func _get_sorted_string_name_keys(dictionary: Dictionary) -> Array[StringName]:
 	return result
 
 
+## 验证派生值后创建或更新目标属性，并按配置同步基础值。
+## [br]
+## @api private
 func _write_derived_value(rule: GFDerivedAttributeRule, value: float) -> bool:
 	if not _is_finite_number(value):
 		return false
 
 	if not attributes.has(rule.attribute_id):
-		define_attribute(rule.attribute_id, value, value, rule.min_value, rule.max_value)
+		define_attribute(
+			rule.attribute_id,
+			value,
+			value,
+			rule.min_value,
+			rule.max_value
+		)
 		return true
 
 	var record: Dictionary = _get_attribute_record(rule.attribute_id)
 	if record.is_empty():
 		return false
 
-	var previous_value: float = GFVariantData.get_option_float(record, "current", 0.0)
+	var previous_value: float = GFVariantData.get_option_float(
+		record,
+		"current",
+		0.0
+	)
 	var next_value: float = clampf(
 		value,
-		GFVariantData.get_option_float(record, "min", DEFAULT_MIN_VALUE),
-		GFVariantData.get_option_float(record, "max", DEFAULT_MAX_VALUE)
+		GFVariantData.get_option_float(
+			record,
+			"min",
+			DEFAULT_MIN_VALUE
+		),
+		GFVariantData.get_option_float(
+			record,
+			"max",
+			DEFAULT_MAX_VALUE
+		)
 	)
 	if rule.sync_base_value:
 		record["base"] = next_value
 	record["current"] = next_value
 	if not is_equal_approx(previous_value, next_value):
-		attribute_changed.emit(rule.attribute_id, next_value, previous_value)
+		attribute_changed.emit(
+			rule.attribute_id,
+			next_value,
+			previous_value
+		)
 		return true
 	return false

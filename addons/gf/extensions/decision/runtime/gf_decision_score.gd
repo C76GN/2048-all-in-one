@@ -13,6 +13,9 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 为最终分数和考虑项明细提供统一数值归一化。
+## [br]
+## @api private
 const _GF_DECISION_NUMERIC_POLICY = preload("res://addons/gf/extensions/decision/runtime/gf_decision_numeric_policy.gd")
 
 
@@ -124,29 +127,34 @@ func get_debug_snapshot() -> Dictionary:
 ## [br]
 ## @schema return: JSON-safe Dictionary based on to_dictionary().
 func to_report_dictionary(options: Dictionary = {}) -> Dictionary:
-	return GFReportValueCodec.to_report_dictionary(to_dictionary(), options)
+	return GFReportValueCodec.to_report_dictionary(
+		to_dictionary(),
+		options
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 仅输出四个评分字段，并分别归一化分数、权重和加权分数。
+## [br]
+## @api private
 func _normalize_consideration_scores(details: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for detail: Dictionary in details:
-		result.append({
-			"consideration_id": GFVariantData.get_option_string_name(detail, "consideration_id"),
-			"score": _GF_DECISION_NUMERIC_POLICY.normalize_score(
-				GFVariantData.get_option_float(detail, "score")
-			),
-			"weight": _GF_DECISION_NUMERIC_POLICY.normalize_weight(
-				GFVariantData.get_option_float(detail, "weight")
-			),
-			"weighted_score": _GF_DECISION_NUMERIC_POLICY.normalize_score(
-				GFVariantData.get_option_float(detail, "weighted_score")
-			),
-		})
+		result.append(
+			{
+				"consideration_id": GFVariantData.get_option_string_name(detail, "consideration_id"),
+				"score": _GF_DECISION_NUMERIC_POLICY.normalize_score(GFVariantData.get_option_float(detail, "score")),
+				"weight": _GF_DECISION_NUMERIC_POLICY.normalize_weight(GFVariantData.get_option_float(detail, "weight")),
+				"weighted_score": _GF_DECISION_NUMERIC_POLICY.normalize_score(GFVariantData.get_option_float(detail, "weighted_score")),
+			}
+		)
 	return result
 
 
+## 复制字典后确认其类型；结果不是 Dictionary 时返回空字典。
+## [br]
+## @api private
 func _copy_dictionary(source: Dictionary) -> Dictionary:
 	var copied: Variant = GFVariantData.duplicate_variant(source)
 	if copied is Dictionary:

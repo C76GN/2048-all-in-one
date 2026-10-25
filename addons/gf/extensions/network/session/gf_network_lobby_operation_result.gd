@@ -105,6 +105,10 @@ var metadata: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 记录从 Backend 返回的 Lobby payload 是否通过类型结构检查。
+## [br]
+## @api private
+## [br]
 var _payload_valid: bool = true
 
 
@@ -123,20 +127,18 @@ var _payload_valid: bool = true
 ## @schema options: Dictionary successful lobby result fields.
 ## [br]
 ## @return 当前结果。
-func configure_success(
-	request: GFNetworkLobbyOperationRequest,
-	options: Dictionary = {}
-) -> GFNetworkLobbyOperationResult:
+func configure_success(request: GFNetworkLobbyOperationRequest, options: Dictionary = {}) -> GFNetworkLobbyOperationResult:
 	_apply_request(request)
 	_payload_valid = true
 	ok = true
-	status = GFVariantData.get_option_string_name(options, "status", &"ok")
+	status = GFVariantData.get_option_string_name(
+		options,
+		"status",
+		&"ok"
+	)
 	lobby = _get_lobby(options, "lobby")
 	lobbies = _get_lobbies(options)
-	var option_lobby_id: String = GFVariantData.get_option_string(
-		options,
-		"lobby_id"
-	).strip_edges()
+	var option_lobby_id: String = (GFVariantData.get_option_string(options, "lobby_id").strip_edges())
 	if not option_lobby_id.is_empty():
 		lobby_id = option_lobby_id
 	elif lobby != null:
@@ -144,11 +146,19 @@ func configure_success(
 	error = &""
 	message = ""
 	started_at_msec = maxi(
-		GFVariantData.get_option_int(options, "started_at_msec", -1),
+		GFVariantData.get_option_int(
+			options,
+			"started_at_msec",
+			-1
+		),
 		-1
 	)
 	completed_at_msec = maxi(
-		GFVariantData.get_option_int(options, "completed_at_msec", -1),
+		GFVariantData.get_option_int(
+			options,
+			"completed_at_msec",
+			-1
+		),
 		-1
 	)
 	metadata = GFVariantData.get_option_dictionary(options, "metadata")
@@ -181,17 +191,29 @@ func configure_failure(
 	_apply_request(request)
 	_payload_valid = true
 	ok = false
-	status = GFVariantData.get_option_string_name(options, "status", p_error)
+	status = GFVariantData.get_option_string_name(
+		options,
+		"status",
+		p_error
+	)
 	lobby = null
 	lobbies.clear()
 	error = p_error if p_error != &"" else &"failed"
 	message = p_message.strip_edges()
 	started_at_msec = maxi(
-		GFVariantData.get_option_int(options, "started_at_msec", -1),
+		GFVariantData.get_option_int(
+			options,
+			"started_at_msec",
+			-1
+		),
 		-1
 	)
 	completed_at_msec = maxi(
-		GFVariantData.get_option_int(options, "completed_at_msec", -1),
+		GFVariantData.get_option_int(
+			options,
+			"completed_at_msec",
+			-1
+		),
 		-1
 	)
 	metadata = GFVariantData.get_option_dictionary(options, "metadata")
@@ -208,7 +230,10 @@ func configure_failure(
 func get_duration_msec() -> int:
 	if started_at_msec < 0 or completed_at_msec < 0:
 		return 0
-	return maxi(completed_at_msec - started_at_msec, 0)
+	return maxi(
+		completed_at_msec - started_at_msec,
+		0
+	)
 
 
 ## 校验终态结构是否满足操作契约。
@@ -339,11 +364,19 @@ func apply_dict(data: Dictionary) -> void:
 	error = GFVariantData.get_option_string_name(data, "error")
 	message = GFVariantData.get_option_string(data, "message").strip_edges()
 	started_at_msec = maxi(
-		GFVariantData.get_option_int(data, "started_at_msec", -1),
+		GFVariantData.get_option_int(
+			data,
+			"started_at_msec",
+			-1
+		),
 		-1
 	)
 	completed_at_msec = maxi(
-		GFVariantData.get_option_int(data, "completed_at_msec", -1),
+		GFVariantData.get_option_int(
+			data,
+			"completed_at_msec",
+			-1
+		),
 		-1
 	)
 	metadata = GFVariantData.get_option_dictionary(data, "metadata")
@@ -381,12 +414,20 @@ static func from_dict(data: Dictionary) -> GFNetworkLobbyOperationResult:
 
 # --- 私有/辅助方法 ---
 
+## 从请求复制 request_id、operation 和 lobby_id。
+## [br]
+## @api private
+## [br]
 func _apply_request(request: GFNetworkLobbyOperationRequest) -> void:
 	request_id = request.request_id if request != null else &""
 	operation = request.operation if request != null else &""
 	lobby_id = request.lobby_id if request != null else ""
 
 
+## 读取指定结果字段中的 Lobby 并返回其副本。
+## [br]
+## @api private
+## [br]
 func _get_lobby(options: Dictionary, key: String) -> GFNetworkLobbyDescriptor:
 	var value: Variant = GFVariantData.get_option_value(options, key)
 	if value is GFNetworkLobbyDescriptor:
@@ -395,6 +436,10 @@ func _get_lobby(options: Dictionary, key: String) -> GFNetworkLobbyDescriptor:
 	return null
 
 
+## 读取 lobbies 数组并复制有效 Lobby；结构或元素类型不符时标记 payload 无效。
+## [br]
+## @api private
+## [br]
 func _get_lobbies(options: Dictionary) -> Array[GFNetworkLobbyDescriptor]:
 	var result: Array[GFNetworkLobbyDescriptor] = []
 	if not options.has("lobbies"):
@@ -413,6 +458,10 @@ func _get_lobbies(options: Dictionary) -> Array[GFNetworkLobbyDescriptor]:
 	return result
 
 
+## 将结果字典中的 lobbies 项解析为 Lobby；结构错误时标记 payload 无效。
+## [br]
+## @api private
+## [br]
 func _get_lobbies_from_dict(data: Dictionary) -> Array[GFNetworkLobbyDescriptor]:
 	var result: Array[GFNetworkLobbyDescriptor] = []
 	if not data.has("lobbies"):

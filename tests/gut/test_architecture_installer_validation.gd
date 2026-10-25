@@ -939,7 +939,7 @@ func test_rejected_required_model_binding_fails_candidate_and_stops_later_bindin
 	installer.install(architecture, scope)
 
 	await installer._bind_models(architecture.create_binder(), scope)
-	assert_push_warning("类型已注册", "测试应触发真实的重复 Model 拒绝。")
+	assert_push_warning("architecture.module_already_registered", "测试应触发真实的重复 Model 拒绝。")
 	assert_push_error("必需 model 绑定失败", "项目应报告首个失败的绑定种类。")
 
 	assert_true(scope.is_cancel_requested(), "绑定失败必须取消 Installer scope。")
@@ -979,7 +979,7 @@ func test_rejected_required_utility_binding_fails_candidate_and_stops_later_bind
 	installer.install(architecture, scope)
 
 	await installer._bind_runtime_foundation_utilities(architecture.create_binder(), scope)
-	assert_push_warning("类型已注册", "测试应触发真实的重复 Utility 拒绝。")
+	assert_push_warning("architecture.module_already_registered", "测试应触发真实的重复 Utility 拒绝。")
 	assert_push_error("必需 utility 绑定失败", "项目应报告首个失败的绑定种类。")
 
 	assert_true(scope.is_cancel_requested(), "绑定失败必须取消 Installer scope。")
@@ -1017,7 +1017,7 @@ func test_rejected_required_system_binding_fails_candidate_and_stops_later_bindi
 	installer.install(architecture, scope)
 
 	await installer._bind_state_and_navigation_systems(architecture.create_binder(), scope)
-	assert_push_warning("类型已注册", "测试应触发真实的重复 System 拒绝。")
+	assert_push_warning("architecture.module_already_registered", "测试应触发真实的重复 System 拒绝。")
 	assert_push_error("必需 system 绑定失败", "项目应报告首个失败的绑定种类。")
 
 	assert_true(scope.is_cancel_requested(), "绑定失败必须取消 Installer scope。")
@@ -1073,7 +1073,7 @@ func test_rejected_alias_binding_fails_candidate_and_stops_later_bindings() -> v
 			&"utility",
 			GFSupportReportUtility
 		)
-	assert_push_error("target 必须继承或等于 alias", "测试应触发真实的 GF alias 拒绝。")
+	assert_push_error("architecture.alias_target_type_invalid", "测试应触发真实的 GF alias 拒绝。")
 	assert_push_error("必需 utility alias 绑定失败", "项目应区分 alias 绑定失败种类。")
 
 	assert_false(alias_succeeded, "真实 alias 拒绝必须转换为项目绑定失败。")
@@ -1533,8 +1533,8 @@ func test_required_gf_modules_have_no_manual_runtime_fallbacks() -> void:
 		"最多 128 个 Tile 的对象池预热不得在棋盘初始化帧同步完成。"
 	)
 	assert_true(
-		board_source.contains("_pool.prewarm_async_budget("),
-		"棋盘应使用 GFObjectPoolUtility 的逐帧预算预热。"
+		board_source.contains("await _pool.prewarm("),
+		"棋盘应等待 GFObjectPoolUtility 的分批预热。"
 	)
 	assert_false(board_source.contains("undo_action.execute()"), "视觉 Action 只能由 GFActionQueueSystem 执行。")
 	assert_true(router_source.contains("_has_required_dependencies"), "场景路由应显式校验 GF 必需依赖。")

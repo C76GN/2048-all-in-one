@@ -1,14 +1,16 @@
-## Reusable GUT conformance harness for ProjectStorageBackend.
-##
-## The concrete test file supplies only a ProjectStorageProviderFactory. A real
-## Adapter must run these same cases against its real Provider boundary and
-## explicit fault driver.
+## ProjectStorageBackend 的复用 GUT 一致性验收基类，具体测试只替换 ProjectStorageProviderFactory。
+## 真实适配器必须在实际 Provider 边界与显式故障驱动上执行相同用例，内存夹具通过不能替代该验收。
+## [br]
+## @api framework_internal
 class_name ProjectStorageBackendConformance
 extends GutTest
 
 
 # --- 常量 ---
 
+## 一致性检查要求 backend 返回的精确能力键集合，初始化前后均须满足。
+## [br]
+## @api private
 const _BACKEND_CAPABILITY_KEYS: PackedStringArray = [
 	"protocol_version",
 	"read",
@@ -24,14 +26,32 @@ const _BACKEND_CAPABILITY_KEYS: PackedStringArray = [
 
 # --- 私有变量 ---
 
+## 本次测试创建的项目 provider 工厂，负责提供 provider、故障驱动及配置。
+## [br]
+## @api private
 var _factory: ProjectStorageProviderFactory = null
+
+## 当前测试由工厂创建的 provider，交给 backend 初始化，清理时解除引用。
+## [br]
+## @api private
 var _provider: ProjectStorageProvider = null
+
+## 仅用于测试的故障注入入口，必须与当前 provider 实例绑定。
+## [br]
+## @api private
 var _fault_driver: ProjectStorageProviderFaultDriver = null
+
+## 当前测试专用的存储适配器，teardown 负责调用 shutdown 后释放引用。
+## [br]
+## @api private
 var _backend: ProjectStorageBackend = null
 
 
-# --- 公共方法 ---
+# --- 框架内部方法 ---
 
+## 每个测试创建独立工厂、Provider、故障驱动和后端；缺少任何真实测试边界都记录断言失败。
+## [br]
+## @api framework_internal
 func setup_conformance() -> void:
 	_factory = _create_provider_factory()
 	assert_true(
@@ -55,6 +75,9 @@ func setup_conformance() -> void:
 	_backend = ProjectStorageBackend.new()
 
 
+## 先关闭后端，再解除本次夹具的引用；具体测试的 after_each 必须调用以释放 Provider 资源。
+## [br]
+## @api framework_internal
 func teardown_conformance() -> void:
 	if _backend != null:
 		_backend.shutdown()
@@ -64,8 +87,14 @@ func teardown_conformance() -> void:
 	_factory = null
 
 
+## 验证缺失 Provider、错误版本、非原子能力和初始化后能力漂移均被拒绝，不能发布可用后端。
+## [br]
+## @api framework_internal
 func run_rejects_invalid_providers_and_capability_drift() -> void:
-	assert_true(_backend != null, "The Backend fixture must exist.")
+	assert_true(
+		_backend != null,
+		"The Backend fixture must exist."
+	)
 	if _backend == null:
 		return
 	assert_true(
@@ -73,37 +102,25 @@ func run_rejects_invalid_providers_and_capability_drift() -> void:
 		"Initialization without a Provider must fail closed."
 	)
 	assert_true(
-		_backend.initialize({"provider": ProjectStorageProvider.new()})
-		== ERR_INVALID_DATA,
+		_backend.initialize({ "provider": ProjectStorageProvider.new() }) == ERR_INVALID_DATA,
 		"A Provider without the required contract must be rejected."
 	)
 
-	var mismatched_backend: ProjectStorageBackend = (
-		ProjectStorageBackend.new()
-	)
+	var mismatched_backend: ProjectStorageBackend = ProjectStorageBackend.new()
 	assert_true(
-		mismatched_backend.initialize({
-			"provider": MismatchedProtocolProvider.new(),
-		}) == ERR_INVALID_DATA,
+		(mismatched_backend.initialize({ "provider": MismatchedProtocolProvider.new(), })) == ERR_INVALID_DATA,
 		"A mismatched Provider protocol must be rejected."
 	)
 	mismatched_backend.shutdown()
 
-	var non_atomic_backend: ProjectStorageBackend = (
-		ProjectStorageBackend.new()
-	)
+	var non_atomic_backend: ProjectStorageBackend = ProjectStorageBackend.new()
 	assert_true(
-		non_atomic_backend.initialize({
-			"provider": NonAtomicProvider.new(),
-		}) == ERR_INVALID_DATA,
+		(non_atomic_backend.initialize({ "provider": NonAtomicProvider.new(), })) == ERR_INVALID_DATA,
 		"A non-atomic Provider must be rejected."
 	)
 	non_atomic_backend.shutdown()
 
-	_require_fault(
-		ProjectStorageProviderFaultDriver
-		.FAULT_POST_INITIALIZE_CAPABILITY_DRIFT
-	)
+	_require_fault(ProjectStorageProviderFaultDriver.FAULT_POST_INITIALIZE_CAPABILITY_DRIFT)
 	assert_true(
 		_initialize_backend() == ERR_INVALID_DATA,
 		"Post-initialize capability drift must be rejected."
@@ -111,8 +128,14 @@ func run_rejects_invalid_providers_and_capability_drift() -> void:
 	assert_false(_backend.has_data("slot.json"))
 
 
+## 断言初始化前后能力字段精确闭合，条件写验收要求真实支持；同步和取消能力保持关闭。
+## [br]
+## @api framework_internal
 func run_reports_closed_capabilities_before_and_after_initialize() -> void:
-	assert_true(_backend != null, "The Backend fixture must exist.")
+	assert_true(
+		_backend != null,
+		"The Backend fixture must exist."
+	)
 	if _backend == null:
 		return
 	var before_capabilities: Dictionary = _backend.get_capabilities()
@@ -129,8 +152,7 @@ func run_reports_closed_capabilities_before_and_after_initialize() -> void:
 	var capabilities: Dictionary = _backend.get_capabilities()
 	_assert_exact_keys(capabilities, _BACKEND_CAPABILITY_KEYS)
 	assert_true(
-		capabilities["protocol_version"]
-		== ProjectStorageBackend.PROTOCOL_VERSION,
+		capabilities["protocol_version"] == ProjectStorageBackend.PROTOCOL_VERSION,
 		"The Backend protocol version must remain stable."
 	)
 	for capability_id: String in [
@@ -149,40 +171,47 @@ func run_reports_closed_capabilities_before_and_after_initialize() -> void:
 	assert_false(_get_bool(capabilities, "cancellation"))
 
 
+## 经同一 Provider 验证写读、稳定排序、修订及删除，并检查缺失记录仅返回适配器固定诊断。
+## [br]
+## @api framework_internal
 func run_round_trip_delete_and_deterministic_list() -> void:
 	assert_true(
 		_initialize_backend() == OK,
 		"The conforming Provider must initialize."
 	)
 	assert_true(
-		_backend.save_data(
-			"profiles/second.json",
-			{"score": 2},
-			{"write_options": {"request_id": "write-2"}}
-		) == OK,
+		(
+			_backend.save_data(
+				"profiles/second.json",
+				{ "score": 2 },
+				{
+					"write_options": { "request_id": "write-2" },
+				}
+			)
+		)
+		== OK,
 		"The first round-trip fixture must be saved."
 	)
 	assert_true(
-		_backend.save_data("profiles/first.json", {"score": 1}) == OK,
+		_backend.save_data(
+			"profiles/first.json",
+			{ "score": 1 }
+		) == OK,
 		"The second round-trip fixture must be saved."
 	)
 	assert_true(_backend.has_data("profiles/first.json"))
 	assert_false(_backend.has_data("profiles/missing.json"))
 
-	var load_result: Dictionary = _backend.load_data(
-		"profiles/first.json"
-	)
+	var load_result: Dictionary = _backend.load_data("profiles/first.json")
 	assert_true(_get_bool(load_result, "ok"))
 	assert_true(
-		load_result["data"] == {"score": 1},
+		load_result["data"] == { "score": 1 },
 		"The loaded payload must match the committed fixture."
 	)
 	var metadata: Dictionary = load_result["metadata"]
 	var revision_value: Variant = metadata.get("revision")
 	assert_true(revision_value is String)
-	var revision: String = (
-		revision_value if revision_value is String else ""
-	)
+	var revision: String = revision_value if revision_value is String else ""
 	assert_false(revision.is_empty())
 
 	var entries: Array[Dictionary] = _backend.list_data()
@@ -209,9 +238,7 @@ func run_round_trip_delete_and_deterministic_list() -> void:
 		"The stored fixture must be deletable."
 	)
 	assert_false(_backend.has_data("profiles/first.json"))
-	var missing_result: Dictionary = _backend.load_data(
-		"profiles/first.json"
-	)
+	var missing_result: Dictionary = _backend.load_data("profiles/first.json")
 	assert_false(_get_bool(missing_result, "ok"))
 	assert_true(
 		missing_result["error_code"] == int(ERR_FILE_NOT_FOUND),
@@ -223,12 +250,12 @@ func run_round_trip_delete_and_deterministic_list() -> void:
 	)
 
 
+## 验证不安全键、非法条件写、对象和循环值图在 Provider 写入前被拒绝，并检查初始化配置预算。
+## [br]
+## @api framework_internal
 func run_rejects_unsafe_keys_options_config_and_value_graphs() -> void:
 	assert_true(
-		_initialize_backend({
-			"max_graph_nodes": 16,
-			"max_graph_depth": 4,
-		}) == OK,
+		_initialize_backend({ "max_graph_nodes": 16, "max_graph_depth": 4, }) == OK,
 		"The bounded validation fixture must initialize."
 	)
 	for unsafe_key: String in [
@@ -245,76 +272,103 @@ func run_rejects_unsafe_keys_options_config_and_value_graphs() -> void:
 		"lPt².data",
 	]:
 		assert_true(
-			_backend.save_data(unsafe_key, {"value": 1})
-			== ERR_INVALID_PARAMETER,
+			_backend.save_data(
+				unsafe_key,
+				{ "value": 1 }
+			) == ERR_INVALID_PARAMETER,
 			"An unsafe logical key must be rejected."
 		)
 
 	assert_true(
-		_backend.save_data(
-			"valid.json",
-			{"value": 1},
-			{"write_options": {"unknown": true}}
-		) == ERR_INVALID_PARAMETER,
+		(
+			_backend.save_data(
+				"valid.json",
+				{ "value": 1 },
+				{
+					"write_options": { "unknown": true },
+				}
+			)
+		)
+		== ERR_INVALID_PARAMETER,
 		"Unknown write options must be rejected."
 	)
 	assert_true(
-		_backend.save_data(
-			"valid.json",
-			{"value": 1},
-			{"write_options": {"expected_revision": 1}}
-		) == ERR_INVALID_PARAMETER,
+		(
+			_backend.save_data(
+				"valid.json",
+				{ "value": 1 },
+				{
+					"write_options": { "expected_revision": 1 },
+				}
+			)
+		)
+		== ERR_INVALID_PARAMETER,
 		"A non-String revision token must be rejected."
 	)
 	assert_true(
-		_backend.save_data(
-			"valid.json",
-			{"value": 1},
-			{
-				"write_options": {
-					"expected_revision": "rev-a",
-					"create_if_absent": true,
-				},
-			}
-		) == ERR_INVALID_PARAMETER,
+		(
+			_backend.save_data(
+				"valid.json",
+				{ "value": 1 },
+				{
+					"write_options": { "expected_revision": "rev-a", "create_if_absent": true, },
+				}
+			)
+		)
+		== ERR_INVALID_PARAMETER,
 		"Mutually exclusive conditional-write options must be rejected."
 	)
 	assert_true(
-		_backend.save_data(
-			"valid.json",
-			{"value": 1},
-			{"revision": "project-owned"}
-		) == ERR_INVALID_PARAMETER,
+		(
+			_backend.save_data(
+				"valid.json",
+				{ "value": 1 },
+				{ "revision": "project-owned" }
+			)
+		)
+		== ERR_INVALID_PARAMETER,
 		"Provider-owned revision metadata must be rejected on write."
 	)
 
 	assert_true(
-		_backend.save_data(
-			"object.json",
-			{"value": RefCounted.new()}
-		) == ERR_INVALID_DATA,
+		(
+			_backend.save_data(
+				"object.json",
+				{ "value": RefCounted.new() }
+			)
+		)
+		== ERR_INVALID_DATA,
 		"Object values must be rejected before the Provider boundary."
 	)
 	assert_true(
-		_backend.save_data(
-			"callable.json",
-			{"value": Callable(self, "_unused_callback")}
-		) == ERR_INVALID_DATA,
+		(
+			_backend.save_data(
+				"callable.json",
+				{ "value": Callable(self, "_unused_callback") }
+			)
+		)
+		== ERR_INVALID_DATA,
 		"Callable values must be rejected before the Provider boundary."
 	)
 	assert_true(
-		_backend.save_data("rid.json", {"value": RID()})
-		== ERR_INVALID_DATA,
+		_backend.save_data(
+			"rid.json",
+			{ "value": RID() }
+		) == ERR_INVALID_DATA,
 		"RID values must be rejected before the Provider boundary."
 	)
 	assert_true(
-		_backend.save_data("nan.json", {"value": NAN})
-		== ERR_INVALID_DATA,
+		_backend.save_data(
+			"nan.json",
+			{ "value": NAN }
+		) == ERR_INVALID_DATA,
 		"Non-finite numeric values must be rejected."
 	)
 	assert_true(
-		_backend.save_data("infinity.json", {"value": INF})
-		== ERR_INVALID_DATA,
+		_backend.save_data(
+			"infinity.json",
+			{ "value": INF }
+		) == ERR_INVALID_DATA,
 		"Infinite numeric values must be rejected."
 	)
 
@@ -322,15 +376,20 @@ func run_rejects_unsafe_keys_options_config_and_value_graphs() -> void:
 	for _index: int in range(8):
 		deep_value = [deep_value]
 	assert_true(
-		_backend.save_data("deep.json", {"value": deep_value})
-		== ERR_OUT_OF_MEMORY,
+		_backend.save_data(
+			"deep.json",
+			{ "value": deep_value }
+		) == ERR_OUT_OF_MEMORY,
 		"An excessive public write depth must fail before deep copy."
 	)
 	assert_true(
-		_backend.save_data(
-			"nodes.json",
-			{"values": range(32)}
-		) == ERR_OUT_OF_MEMORY,
+		(
+			_backend.save_data(
+				"nodes.json",
+				{ "values": range(32) }
+			)
+		)
+		== ERR_OUT_OF_MEMORY,
 		"An excessive public write graph must fail before deep copy."
 	)
 
@@ -340,95 +399,97 @@ func run_rejects_unsafe_keys_options_config_and_value_graphs() -> void:
 		_backend.save_data("cycle.json", cyclic) == ERR_INVALID_DATA,
 		"A cyclic public write graph must fail before deep copy."
 	)
-	var write_attempts_value: Variant = _fault_driver.get_observation(
-		ProjectStorageProviderFaultDriver.OBSERVATION_WRITE_ATTEMPTS
-	)
+	var write_attempts_value: Variant = _fault_driver.get_observation(ProjectStorageProviderFaultDriver.OBSERVATION_WRITE_ATTEMPTS)
 	assert_true(
 		write_attempts_value is int and write_attempts_value == 0,
 		"Rejected public writes must not reach the Provider."
 	)
 
-	var invalid_config_backend: ProjectStorageBackend = (
-		ProjectStorageBackend.new()
-	)
-	var config_provider: ProjectStorageProvider = (
-		_factory.create_provider()
-	)
+	var invalid_config_backend: ProjectStorageBackend = ProjectStorageBackend.new()
+	var config_provider: ProjectStorageProvider = _factory.create_provider()
 	assert_true(
-		invalid_config_backend.initialize({
-			"provider": config_provider,
-			"provider_options": {
-				"object": RefCounted.new(),
-			},
-		}) == ERR_INVALID_DATA,
+		(
+			invalid_config_backend.initialize(
+				{
+					"provider": config_provider,
+					"provider_options": { "object": RefCounted.new(), },
+				}
+			)
+		)
+		== ERR_INVALID_DATA,
 		"Invalid Provider options must be rejected."
 	)
 	assert_true(
-		invalid_config_backend.initialize({
-			"provider": config_provider,
-			"max_payload_bytes": (
-				ProjectStorageBackend.ABSOLUTE_MAX_PAYLOAD_BYTES + 1
-			),
-		}) == ERR_INVALID_PARAMETER,
+		(invalid_config_backend.initialize({ "provider": config_provider, "max_payload_bytes": ProjectStorageBackend.ABSOLUTE_MAX_PAYLOAD_BYTES + 1, })) == ERR_INVALID_PARAMETER,
 		"An excessive payload budget must be rejected."
 	)
 	assert_true(
-		invalid_config_backend.initialize({
-			"provider": config_provider,
-			"max_payload_bytes": 64.0,
-		}) == ERR_INVALID_PARAMETER,
+		(invalid_config_backend.initialize({ "provider": config_provider, "max_payload_bytes": 64.0, })) == ERR_INVALID_PARAMETER,
 		"A non-integer payload budget must be rejected."
 	)
 	invalid_config_backend.shutdown()
 
 
+## 用较小预算证明超限写入不触达 Provider，且读取和列表硬预算通过故障驱动观测确实传入。
+## [br]
+## @api framework_internal
 func run_enforces_write_read_and_list_budgets() -> void:
 	assert_true(
-		_initialize_backend({
-			"max_payload_bytes": 256,
-			"max_list_items": 1,
-			"max_list_bytes": 512,
-			"max_graph_nodes": 128,
-			"max_string_bytes": 128,
-		}) == OK,
+		_initialize_backend(
+			{
+				"max_payload_bytes": 256,
+				"max_list_items": 1,
+				"max_list_bytes": 512,
+				"max_graph_nodes": 128,
+				"max_string_bytes": 128,
+			}
+		)
+		== OK,
 		"The budget fixture must initialize."
 	)
 	assert_true(
-		_backend.save_data(
-			"oversized.json",
-			{"value": "x".repeat(128)}
-		) == ERR_OUT_OF_MEMORY,
+		(
+			_backend.save_data(
+				"oversized.json",
+				{ "value": "x".repeat(128) }
+			)
+		)
+		== ERR_OUT_OF_MEMORY,
 		"An oversized public payload must fail before Provider write."
 	)
 	assert_true(
-		_backend.save_data(
-			"oversized-string.json",
-			{"value": "x".repeat(129)}
-		) == ERR_OUT_OF_MEMORY,
+		(
+			_backend.save_data(
+				"oversized-string.json",
+				{ "value": "x".repeat(129) }
+			)
+		)
+		== ERR_OUT_OF_MEMORY,
 		"An oversized public String must fail before Provider write."
 	)
-	var initial_write_attempts: Variant = _fault_driver.get_observation(
-		ProjectStorageProviderFaultDriver
-		.OBSERVATION_WRITE_ATTEMPTS
-	)
+	var initial_write_attempts: Variant = _fault_driver.get_observation(ProjectStorageProviderFaultDriver.OBSERVATION_WRITE_ATTEMPTS)
 	assert_true(
 		initial_write_attempts is int and initial_write_attempts == 0,
 		"Rejected public writes must not reach the Provider."
 	)
 
 	assert_true(
-		_backend.save_data("first.json", {"value": 1}) == OK,
+		_backend.save_data(
+			"first.json",
+			{ "value": 1 }
+		) == OK,
 		"The first bounded fixture must be saved."
 	)
 	assert_true(
-		_backend.save_data("second.json", {"value": 2}) == OK,
+		_backend.save_data(
+			"second.json",
+			{ "value": 2 }
+		) == OK,
 		"The second bounded fixture must be saved."
 	)
 	var first_result: Dictionary = _backend.load_data("first.json")
 	assert_true(_get_bool(first_result, "ok"))
-	var read_limits_value: Variant = _fault_driver.get_observation(
-		ProjectStorageProviderFaultDriver.OBSERVATION_LAST_READ_LIMITS
-	)
+	var read_limits_value: Variant = _fault_driver.get_observation(ProjectStorageProviderFaultDriver.OBSERVATION_LAST_READ_LIMITS)
 	assert_true(read_limits_value is Dictionary)
 	if read_limits_value is Dictionary:
 		var read_limits: Dictionary = read_limits_value
@@ -442,9 +503,7 @@ func run_enforces_write_read_and_list_budgets() -> void:
 		)
 
 	assert_true(_backend.list_data().is_empty())
-	var list_limits_value: Variant = _fault_driver.get_observation(
-		ProjectStorageProviderFaultDriver.OBSERVATION_LAST_LIST_LIMITS
-	)
+	var list_limits_value: Variant = _fault_driver.get_observation(ProjectStorageProviderFaultDriver.OBSERVATION_LAST_LIST_LIMITS)
 	assert_true(list_limits_value is Dictionary)
 	if list_limits_value is Dictionary:
 		var list_limits: Dictionary = list_limits_value
@@ -458,136 +517,158 @@ func run_enforces_write_read_and_list_budgets() -> void:
 		)
 
 
+## 在创建冲突、旧修订和提交点故障后重读权威记录，证明数据与修订均未变化；成功条件写才轮换修订。
+## [br]
+## @api framework_internal
 func run_atomic_faults_and_opaque_revision_conditions_preserve_state() -> void:
 	assert_true(
 		_initialize_backend() == OK,
 		"The atomic-write fixture must initialize."
 	)
 	assert_true(
-		_backend.save_data("slot.json", {"score": 10}) == OK,
+		_backend.save_data(
+			"slot.json",
+			{ "score": 10 }
+		) == OK,
 		"The initial atomic-write fixture must be saved."
 	)
 	var first_revision: String = _read_revision("slot.json")
 	assert_false(first_revision.is_empty())
 
 	assert_true(
-		_backend.save_data(
-			"slot.json",
-			{"score": 20},
-			{"write_options": {"create_if_absent": true}}
-		) == ERR_ALREADY_EXISTS,
+		(
+			_backend.save_data(
+				"slot.json",
+				{ "score": 20 },
+				{
+					"write_options": { "create_if_absent": true },
+				}
+			)
+		)
+		== ERR_ALREADY_EXISTS,
 		"Create-if-absent must reject an existing record."
 	)
-	_assert_record("slot.json", 10, first_revision)
+	_assert_record(
+		"slot.json",
+		10,
+		first_revision
+	)
 
 	assert_true(
-		_backend.save_data(
-			"slot.json",
-			{"score": 30},
-			{"write_options": {"expected_revision": "stale-token"}}
-		) == ERR_ALREADY_IN_USE,
+		(
+			_backend.save_data(
+				"slot.json",
+				{ "score": 30 },
+				{
+					"write_options": { "expected_revision": "stale-token" },
+				}
+			)
+		)
+		== ERR_ALREADY_IN_USE,
 		"A stale opaque revision must reject the write."
 	)
-	_assert_record("slot.json", 10, first_revision)
+	_assert_record(
+		"slot.json",
+		10,
+		first_revision
+	)
 
 	_require_fault(ProjectStorageProviderFaultDriver.FAULT_ATOMIC_COMMIT)
 	assert_true(
-		_backend.save_data(
-			"slot.json",
-			{"score": 40},
-			{
-				"write_options": {
-					"expected_revision": first_revision,
-				},
-			}
-		) == ERR_CANT_CREATE,
+		(
+			_backend.save_data(
+				"slot.json",
+				{ "score": 40 },
+				{
+					"write_options": { "expected_revision": first_revision, },
+				}
+			)
+		)
+		== ERR_CANT_CREATE,
 		"An injected atomic commit fault must reject the write."
 	)
-	_assert_record("slot.json", 10, first_revision)
+	_assert_record(
+		"slot.json",
+		10,
+		first_revision
+	)
 
 	assert_true(
-		_backend.save_data(
-			"slot.json",
-			{"score": 50},
-			{
-				"write_options": {
-					"expected_revision": first_revision,
-				},
-			}
-		) == OK,
+		(
+			_backend.save_data(
+				"slot.json",
+				{ "score": 50 },
+				{
+					"write_options": { "expected_revision": first_revision, },
+				}
+			)
+		)
+		== OK,
 		"A valid conditional write must commit."
 	)
 	var second_revision: String = _read_revision("slot.json")
 	assert_true(
-		not second_revision.is_empty()
-		and second_revision != first_revision,
+		not second_revision.is_empty() and second_revision != first_revision,
 		"A successful conditional write must rotate the opaque revision."
 	)
-	_assert_record("slot.json", 50, second_revision)
+	_assert_record(
+		"slot.json",
+		50,
+		second_revision
+	)
 
 	assert_true(
-		_backend.save_data(
-			"new.json",
-			{"score": 1},
-			{"write_options": {"create_if_absent": true}}
-		) == OK,
+		(
+			_backend.save_data(
+				"new.json",
+				{ "score": 1 },
+				{
+					"write_options": { "create_if_absent": true },
+				}
+			)
+		)
+		== OK,
 		"Create-if-absent must commit a new record."
 	)
 
 
+## 注入未知码、失败配 OK 及额外字段响应，要求稳定错误和空数据，且脱敏哨兵不得穿过适配器边界。
+## [br]
+## @api framework_internal
 func run_normalizes_unknown_errors_and_redacts_malformed_results() -> void:
 	assert_true(
 		_initialize_backend() == OK,
 		"The error-normalization fixture must initialize."
 	)
-	_require_fault(
-		ProjectStorageProviderFaultDriver.FAULT_UNKNOWN_READ_ERROR
-	)
-	var unknown_error_result: Dictionary = _backend.load_data(
-		"unknown.json"
-	)
+	_require_fault(ProjectStorageProviderFaultDriver.FAULT_UNKNOWN_READ_ERROR)
+	var unknown_error_result: Dictionary = _backend.load_data("unknown.json")
 	assert_false(_get_bool(unknown_error_result, "ok"))
 	assert_true(
-		unknown_error_result["error_code"] is int
-		and unknown_error_result["error_code"] == int(ERR_CANT_OPEN),
+		unknown_error_result["error_code"] is int and unknown_error_result["error_code"] == int(ERR_CANT_OPEN),
 		"An unknown Provider error must use the stable read fallback."
 	)
 	assert_true(
-		unknown_error_result["error"] is String
-		and unknown_error_result["error"]
-		== "Storage provider read failed.",
+		unknown_error_result["error"] is String and unknown_error_result["error"] == "Storage provider read failed.",
 		"An unknown Provider error must expose only stable Adapter text."
 	)
 
-	_require_fault(
-		ProjectStorageProviderFaultDriver.FAULT_FAILED_READ_WITH_OK
-	)
-	var failed_with_ok_result: Dictionary = _backend.load_data(
-		"failed-with-ok.json"
-	)
+	_require_fault(ProjectStorageProviderFaultDriver.FAULT_FAILED_READ_WITH_OK)
+	var failed_with_ok_result: Dictionary = _backend.load_data("failed-with-ok.json")
 	assert_false(_get_bool(failed_with_ok_result, "ok"))
 	assert_true(
-		failed_with_ok_result["error_code"] is int
-		and failed_with_ok_result["error_code"] == int(ERR_INVALID_DATA),
+		failed_with_ok_result["error_code"] is int and failed_with_ok_result["error_code"] == int(ERR_INVALID_DATA),
 		"A failed Provider read with OK must be rejected as malformed."
 	)
 	assert_true(
-		failed_with_ok_result["error"] is String
-		and failed_with_ok_result["error"]
-		== "Storage provider returned an invalid result.",
+		failed_with_ok_result["error"] is String and failed_with_ok_result["error"] == "Storage provider returned an invalid result.",
 		"A failed Provider read with OK must expose only stable Adapter text."
 	)
 
-	_require_fault(
-		ProjectStorageProviderFaultDriver.FAULT_MALFORMED_READ_RESULT
-	)
-	var malformed_result: Dictionary = _backend.load_data(
-		"malformed.json"
-	)
+	_require_fault(ProjectStorageProviderFaultDriver.FAULT_MALFORMED_READ_RESULT)
+	var malformed_result: Dictionary = _backend.load_data("malformed.json")
 	assert_false(_get_bool(malformed_result, "ok"))
 	assert_true(
-		malformed_result["error_code"] is int
-		and malformed_result["error_code"] == int(ERR_INVALID_DATA),
+		malformed_result["error_code"] is int and malformed_result["error_code"] == int(ERR_INVALID_DATA),
 		"A malformed Provider result must expose the stable invalid-data code."
 	)
 	var stable_error_value: Variant = malformed_result.get("error")
@@ -595,22 +676,23 @@ func run_normalizes_unknown_errors_and_redacts_malformed_results() -> void:
 		stable_error_value is String,
 		"A malformed Provider result must expose stable Adapter text."
 	)
-	var stable_error: String = (
-		stable_error_value if stable_error_value is String else ""
-	)
+	var stable_error: String = stable_error_value if stable_error_value is String else ""
 	assert_false(
 		stable_error.contains("REDACTION_CANARY_DO_NOT_EMIT"),
 		"Provider redaction canaries must not cross the Adapter boundary."
 	)
 
 
+## 修改写入原对象及读取结果后重读记录，证明容器隔离；重复关闭只触达 Provider 一次并阻止后续写入。
+## [br]
+## @api framework_internal
 func run_defensive_copies_and_idempotent_shutdown() -> void:
 	assert_true(
 		_initialize_backend() == OK,
 		"The defensive-copy fixture must initialize."
 	)
 	var source_data: Dictionary = {
-		"nested": {"value": 1},
+		"nested": { "value": 1 },
 	}
 	assert_true(
 		_backend.save_data("copy.json", source_data) == OK,
@@ -623,8 +705,7 @@ func run_defensive_copies_and_idempotent_shutdown() -> void:
 	var first_data: Dictionary = first_load["data"]
 	var first_nested: Dictionary = first_data["nested"]
 	assert_true(
-		first_nested.get("value") is int
-		and first_nested["value"] == 1,
+		first_nested.get("value") is int and first_nested["value"] == 1,
 		"A loaded defensive copy must preserve the committed fixture."
 	)
 	first_nested["value"] = 50
@@ -637,10 +718,7 @@ func run_defensive_copies_and_idempotent_shutdown() -> void:
 
 	_backend.shutdown()
 	_backend.shutdown()
-	var shutdown_count_value: Variant = _fault_driver.get_observation(
-		ProjectStorageProviderFaultDriver
-		.OBSERVATION_SHUTDOWN_COUNT
-	)
+	var shutdown_count_value: Variant = _fault_driver.get_observation(ProjectStorageProviderFaultDriver.OBSERVATION_SHUTDOWN_COUNT)
 	assert_true(
 		shutdown_count_value is int and shutdown_count_value == 1,
 		"Repeated shutdown must reach the Provider exactly once."
@@ -652,19 +730,59 @@ func run_defensive_copies_and_idempotent_shutdown() -> void:
 	assert_false(_backend.has_data("copy.json"))
 
 
-# --- 可重写钩子 / 虚方法 ---
+# --- 框架内部方法（测试协作） ---
 
+## 为一致性基类及具体测试子类读取布尔断言字段，缺失或类型错误按 false 处理。
+## [br]
+## @api framework_internal
+## [br]
+## @param values: 待断言的响应或验证结果。
+## [br]
+## @schema values: Dictionary，按 field_name 查询字段；该字段允许缺失，只有精确 bool 才被读取。
+## [br]
+## @param field_name: 要检查的响应字段名。
+## [br]
+## @return: 字段的布尔值，缺失或类型不符返回 false。
+func _get_bool(values: Dictionary, field_name: String) -> bool:
+	var value: Variant = values.get(field_name)
+	if not value is bool:
+		return false
+	var boolean_value: bool = value
+	return boolean_value
+
+
+## 由项目具体测试覆盖以提供真实 Provider 和故障驱动；默认 null 让未接入测试在准备阶段失败。
+## [br]
+## @api framework_internal
+## [br]
+## @return 本次测试使用的项目工厂；未实现时为 null。
 func _create_provider_factory() -> ProjectStorageProviderFactory:
 	return null
 
 
 # --- 私有/辅助方法 ---
 
+## 要求测试夹具齐备，合并工厂默认配置和本次覆盖选项后调用 backend 初始化。
+## [br]
+## @api private
 func _initialize_backend(options: Dictionary = {}) -> Error:
-	assert_true(_backend != null, "The Backend fixture must exist.")
-	assert_true(_provider != null, "The Provider fixture must exist.")
-	assert_true(_factory != null, "The Provider factory fixture must exist.")
-	if _backend == null or _provider == null or _factory == null:
+	assert_true(
+		_backend != null,
+		"The Backend fixture must exist."
+	)
+	assert_true(
+		_provider != null,
+		"The Provider fixture must exist."
+	)
+	assert_true(
+		_factory != null,
+		"The Provider factory fixture must exist."
+	)
+	if (
+		_backend == null
+		or _provider == null
+		or _factory == null
+	):
 		return ERR_UNAVAILABLE
 	var config: Dictionary = {
 		"provider": _provider,
@@ -675,6 +793,9 @@ func _initialize_backend(options: Dictionary = {}) -> Error:
 	return _backend.initialize(config)
 
 
+## 断言故障驱动存在并支持指定故障，再显式布置该故障，防止测试静默跳过故障场景。
+## [br]
+## @api private
 func _require_fault(fault_id: StringName) -> void:
 	assert_true(
 		_fault_driver != null,
@@ -692,6 +813,9 @@ func _require_fault(fault_id: StringName) -> void:
 	)
 
 
+## 读取记录并断言成功及 revision 为文本，结构不符时返回空串供测试继续报告。
+## [br]
+## @api private
 func _read_revision(file_name: String) -> String:
 	var result: Dictionary = _backend.load_data(file_name)
 	assert_true(
@@ -714,6 +838,9 @@ func _read_revision(file_name: String) -> String:
 	return revision_value if revision_value is String else ""
 
 
+## 重新读取记录，验证顶层或嵌套权威值及不透明修订完全未变，用于证明失败写未污染已提交状态。
+## [br]
+## @api private
 func _assert_record(
 	file_name: String,
 	expected_value: int,
@@ -735,8 +862,7 @@ func _assert_record(
 	var data: Dictionary = data_value
 	if nested_key.is_empty():
 		assert_true(
-			data.get("score") is int
-			and data["score"] == expected_value,
+			data.get("score") is int and data["score"] == expected_value,
 			"The committed payload must preserve the authoritative value."
 		)
 	else:
@@ -748,8 +874,7 @@ func _assert_record(
 		if nested_value is Dictionary:
 			var nested: Dictionary = nested_value
 			assert_true(
-				nested.get("value") is int
-				and nested["value"] == expected_value,
+				nested.get("value") is int and nested["value"] == expected_value,
 				"The nested payload must preserve the authoritative value."
 			)
 	var metadata_value: Variant = result.get("metadata")
@@ -761,16 +886,15 @@ func _assert_record(
 		return
 	var metadata: Dictionary = metadata_value
 	assert_true(
-		metadata.get("revision") is String
-		and metadata["revision"] == expected_revision,
+		metadata.get("revision") is String and metadata["revision"] == expected_revision,
 		"The committed record must preserve its opaque revision."
 	)
 
 
-func _assert_exact_keys(
-	values: Dictionary,
-	expected_keys: PackedStringArray
-) -> void:
+## 以字段数量和每个必需键存在性断言闭合响应结构。
+## [br]
+## @api private
+func _assert_exact_keys(values: Dictionary, expected_keys: PackedStringArray) -> void:
 	assert_true(
 		values.size() == expected_keys.size(),
 		"The closed schema must contain the expected bounded key count."
@@ -782,26 +906,47 @@ func _assert_exact_keys(
 		)
 
 
-func _get_bool(values: Dictionary, field_name: String) -> bool:
-	var value: Variant = values.get(field_name)
-	if not value is bool:
-		return false
-	var boolean_value: bool = value
-	return boolean_value
-
-
+## 提供不执行任何操作的 Callable 样本，用于验证纯数据边界拒绝回调值。
+## [br]
+## @api private
 func _unused_callback() -> void:
 	pass
 
 
 # --- 内部类 ---
 
+## 故意声明错误协议版本的候选，只用于验证初始化准入拒绝路径。
+## [br]
+## @api framework_internal
 class MismatchedProtocolProvider extends ProjectStorageProvider:
+
+
+	# --- 框架内部方法 ---
+
+	## 返回与当前适配器不兼容的版本，确保拒绝发生在接管 Provider 之前。
+	## [br]
+	## @api framework_internal
+	## [br]
+	## @return 故意不匹配的协议版本。
 	func get_protocol_version() -> String:
 		return "2.0.0"
 
 
+## 其他必要能力齐备但不支持原子写的候选，验证该能力不可被静默降级。
+## [br]
+## @api framework_internal
 class NonAtomicProvider extends ProjectStorageProvider:
+
+
+	# --- 框架内部方法 ---
+
+	## 给出结构合法但缺失原子提交保证的能力声明。
+	## [br]
+	## @api framework_internal
+	## [br]
+	## @return 用于拒绝路径的固定能力字典。
+	## [br]
+	## @schema return: Dictionary，read、write、delete、list、conditional_write 为 true，atomic_write、cancellation、sync 为 false。
 	func get_capabilities() -> Dictionary:
 		return {
 			"read": true,

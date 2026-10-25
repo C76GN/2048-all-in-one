@@ -30,9 +30,14 @@ const DEFAULT_MAX_SNAPSHOT_ENTRIES: int = 1024
 ## @since 8.0.0
 const DEFAULT_MAX_REFLECTION_PROPERTIES: int = 256
 
-const _REPORT_SCHEMA_PROJECTION = preload(
-	"res://addons/gf/kernel/core/gf_report_schema_projection.gd"
-)
+## 将上下文快照投影为 JSON-safe 报告值。
+## [br]
+## @api private
+const _REPORT_SCHEMA_PROJECTION = preload("res://addons/gf/kernel/core/gf_report_schema_projection.gd")
+
+## 捕获预算允许的条目数量上限。
+## [br]
+## @api private
 const _HARD_MAX_CAPTURE_ENTRIES: int = 65536
 
 
@@ -102,9 +107,24 @@ var capture_options: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 当前 subject 的 WeakRef 句柄，由 subject 赋值路径重设。
+## [br]
+## @api private
 var _subject_ref: WeakRef = null
+
+## 当前 target 的 WeakRef 句柄，由 target 赋值路径重设。
+## [br]
+## @api private
 var _target_ref: WeakRef = null
+
+## 按 subject/target 捕获槽保存最近一次捕获来源、数量、预算和截断状态。
+## [br]
+## @api private
 var _capture_diagnostics: Dictionary = {}
+
+## 按捕获槽记录已进入快照或已尝试懒读取的键，供预算及重复读取判断。
+## [br]
+## @api private
 var _capture_entries: Dictionary = {}
 
 
@@ -198,7 +218,11 @@ func set_metadata_value(key: StringName, value: Variant) -> void:
 ## [br]
 ## @schema return: 元数据中的项目值，或传入的 default_value。
 func get_metadata_value(key: StringName, default_value: Variant = null) -> Variant:
-	return GFVariantData.get_option_value(metadata, key, default_value)
+	return GFVariantData.get_option_value(
+		metadata,
+		key,
+		default_value
+	)
 
 
 ## 从主体快照视图读取决策值；每个缺失 key 最多触发一次受预算约束的 provider 懒读取，miss 也会负缓存并消费预算。
@@ -217,7 +241,13 @@ func get_metadata_value(key: StringName, default_value: Variant = null) -> Varia
 ## [br]
 ## @schema return: 从主体读取的项目值，或传入的 fallback。
 func get_subject_value(key: StringName, fallback: Variant = null) -> Variant:
-	return _read_object_snapshot_value(subject_values, get_subject_or_null(), key, fallback, &"subject")
+	return _read_object_snapshot_value(
+		subject_values,
+		get_subject_or_null(),
+		key,
+		fallback,
+		&"subject"
+	)
 
 
 ## 从目标快照视图读取决策值；每个缺失 key 最多触发一次受预算约束的 provider 懒读取，miss 也会负缓存并消费预算。
@@ -236,7 +266,13 @@ func get_subject_value(key: StringName, fallback: Variant = null) -> Variant:
 ## [br]
 ## @schema return: 从目标读取的项目值，或传入的 fallback。
 func get_target_value(key: StringName, fallback: Variant = null) -> Variant:
-	return _read_object_snapshot_value(target_values, get_target_or_null(), key, fallback, &"target")
+	return _read_object_snapshot_value(
+		target_values,
+		get_target_or_null(),
+		key,
+		fallback,
+		&"target"
+	)
 
 
 ## 获取当前主体对象；对象已释放时返回 null。
@@ -322,44 +358,64 @@ func get_debug_snapshot() -> Dictionary:
 		"metadata": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(metadata, report_options),
 		"subject_class": current_subject.get_class() if current_subject != null else "",
 		"target_class": current_target.get_class() if current_target != null else "",
-		"subject_values": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(
-			subject_values,
-			report_options
-		),
-		"target_values": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(
-			target_values,
-			report_options
-		),
-		"capture_diagnostics": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(
-			_capture_diagnostics,
-			report_options
-		),
+		"subject_values": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(subject_values, report_options),
+		"target_values": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(target_values, report_options),
+		"capture_diagnostics": _REPORT_SCHEMA_PROJECTION.to_report_dictionary(_capture_diagnostics, report_options),
 	}
 
 
 # --- 私有/辅助方法 ---
 
+## 黑板为空时创建默认实例，并返回当前黑板。
+## [br]
+## @api private
 func _ensure_blackboard() -> GFDecisionBlackboard:
 	if blackboard == null:
 		blackboard = GFDecisionBlackboard.new()
 	return blackboard
 
 
+## 重置 subject 捕获槽、更新 WeakRef，并在账本未被回调替换时保存新快照。
+## [br]
+## @api private
 func _set_subject(value: Object) -> void:
 	_reset_capture_slot(&"subject")
 	_subject_ref = weakref(value) if value != null else null
-	subject_values = _snapshot_decision_object(value, &"subject")
+	var entries: Dictionary = _get_capture_entries(&"subject")
+	var snapshot: Dictionary = _snapshot_decision_object(value, &"subject")
+	if not is_same(
+		entries,
+		_get_capture_entries(&"subject")
+	):
+		return
+	subject_values = snapshot
 	_seed_capture_entries(&"subject", subject_values)
 
 
+## 重置 target 捕获槽、更新 WeakRef，并在账本未被回调替换时保存新快照。
+## [br]
+## @api private
 func _set_target(value: Object) -> void:
 	_reset_capture_slot(&"target")
 	_target_ref = weakref(value) if value != null else null
-	target_values = _snapshot_decision_object(value, &"target")
+	var entries: Dictionary = _get_capture_entries(&"target")
+	var snapshot: Dictionary = _snapshot_decision_object(value, &"target")
+	if not is_same(
+		entries,
+		_get_capture_entries(&"target")
+	):
+		return
+	target_values = snapshot
 	_seed_capture_entries(&"target", target_values)
 
 
+## 优先调用 get_decision_snapshot，其次 get_decision_values，否则捕获反射属性。
+## [br]
+## 捕获过程中若 provider 改变该槽账本，则丢弃当次快照；结果还会应用逐键覆盖。
+## [br]
+## @api private
 func _snapshot_decision_object(object_ref: Object, capture_slot: StringName) -> Dictionary:
+	var entries: Dictionary = _get_capture_entries(capture_slot)
 	_capture_diagnostics[capture_slot] = {
 		"truncated": false,
 		"captured_count": 0,
@@ -368,8 +424,17 @@ func _snapshot_decision_object(object_ref: Object, capture_slot: StringName) -> 
 	if object_ref == null or not is_instance_valid(object_ref):
 		return {}
 
-	if _can_invoke_provider_method(object_ref, &"get_decision_snapshot", 0):
+	if _can_invoke_provider_method(
+		object_ref,
+		&"get_decision_snapshot",
+		0
+	):
 		var method_snapshot: Variant = object_ref.call("get_decision_snapshot")
+		if not is_same(
+			entries,
+			_get_capture_entries(capture_slot)
+		):
+			return {}
 		if method_snapshot is Dictionary:
 			var method_result: Dictionary = _copy_snapshot_dictionary(
 				GFVariantData.as_dictionary(method_snapshot),
@@ -378,8 +443,17 @@ func _snapshot_decision_object(object_ref: Object, capture_slot: StringName) -> 
 			)
 			_apply_decision_value_overrides(object_ref, method_result)
 			return method_result
-	if _can_invoke_provider_method(object_ref, &"get_decision_values", 0):
+	if _can_invoke_provider_method(
+		object_ref,
+		&"get_decision_values",
+		0
+	):
 		var method_values: Variant = object_ref.call("get_decision_values")
+		if not is_same(
+			entries,
+			_get_capture_entries(capture_slot)
+		):
+			return {}
 		if method_values is Dictionary:
 			var values_result: Dictionary = _copy_snapshot_dictionary(
 				GFVariantData.as_dictionary(method_values),
@@ -394,6 +468,11 @@ func _snapshot_decision_object(object_ref: Object, capture_slot: StringName) -> 
 	return snapshot
 
 
+## 仅保留可归一化为 StringName 的键，并按 max_snapshot_entries 限制复制数量。
+## [br]
+## 同时写入捕获来源、条目数、截断标志和预算诊断。
+## [br]
+## @api private
 func _copy_snapshot_dictionary(
 	source: Dictionary,
 	capture_slot: StringName,
@@ -410,11 +489,23 @@ func _copy_snapshot_dictionary(
 		if snapshot.size() >= limit:
 			continue
 		snapshot[normalized_key] = GFVariantData.duplicate_variant(source[key_variant])
-	_set_capture_diagnostics(capture_slot, capture_source, snapshot.size(), eligible_count > snapshot.size(), limit)
+	_set_capture_diagnostics(
+		capture_slot,
+		capture_source,
+		snapshot.size(),
+		eligible_count > snapshot.size(),
+		limit
+	)
 	return snapshot
 
 
+## 从对象属性表捕获 storage 或 script variable 属性，跳过 script 并受属性预算限制。
+## [br]
+## 读取属性期间槽账本被替换时返回空字典。
+## [br]
+## @api private
 func _snapshot_object_properties(object_ref: Object, capture_slot: StringName) -> Dictionary:
+	var entries: Dictionary = _get_capture_entries(capture_slot)
 	var snapshot: Dictionary = {}
 	var limit: int = _get_capture_limit("max_reflection_properties", DEFAULT_MAX_REFLECTION_PROPERTIES)
 	var eligible_count: int = 0
@@ -429,13 +520,31 @@ func _snapshot_object_properties(object_ref: Object, capture_slot: StringName) -
 		if snapshot.size() >= limit:
 			continue
 		var value: Variant = object_ref.get(property_name)
+		if not is_same(
+			entries,
+			_get_capture_entries(capture_slot)
+		):
+			return {}
 		snapshot[StringName(property_name)] = GFVariantData.duplicate_variant(value)
-	_set_capture_diagnostics(capture_slot, &"reflection", snapshot.size(), eligible_count > snapshot.size(), limit)
+	_set_capture_diagnostics(
+		capture_slot,
+		&"reflection",
+		snapshot.size(),
+		eligible_count > snapshot.size(),
+		limit
+	)
 	return snapshot
 
 
+## 对快照中已有的每个键调用 get_decision_value；非 sentinel 结果覆盖对应值。
+## [br]
+## @api private
 func _apply_decision_value_overrides(object_ref: Object, snapshot: Dictionary) -> void:
-	if not _can_invoke_provider_method(object_ref, &"get_decision_value", 2):
+	if not _can_invoke_provider_method(
+		object_ref,
+		&"get_decision_value",
+		2
+	):
 		return
 
 	var sentinel: RefCounted = RefCounted.new()
@@ -445,13 +554,24 @@ func _apply_decision_value_overrides(object_ref: Object, snapshot: Dictionary) -
 			continue
 
 		var key: StringName = normalized_key
-		var value: Variant = object_ref.call("get_decision_value", key, sentinel)
+		var value: Variant = object_ref.call(
+			"get_decision_value",
+			key,
+			sentinel
+		)
 		if value is RefCounted and is_same(value, sentinel):
 			continue
 		snapshot[key] = GFVariantData.duplicate_variant(value)
 
 
-func _read_snapshot_value(snapshot: Dictionary, key: StringName, fallback: Variant = null) -> Variant:
+## 先按 StringName 再按 String 键读取快照，并经 Variant 复制器返回值。
+## [br]
+## @api private
+func _read_snapshot_value(
+	snapshot: Dictionary,
+	key: StringName,
+	fallback: Variant = null
+) -> Variant:
 	if snapshot.has(key):
 		return GFVariantData.duplicate_variant(snapshot[key])
 	var string_key: String = String(key)
@@ -460,6 +580,10 @@ func _read_snapshot_value(snapshot: Dictionary, key: StringName, fallback: Varia
 	return fallback
 
 
+## 优先读取快照；缺失键只有未记入账本且未超预算时才调用 provider。
+## 调用前预留键，sentinel 结果保留为负缓存；回调替换账本时返回 fallback。
+## [br]
+## @api private
 func _read_object_snapshot_value(
 	snapshot: Dictionary,
 	object_ref: Object,
@@ -468,7 +592,11 @@ func _read_object_snapshot_value(
 	capture_slot: StringName
 ) -> Variant:
 	if _snapshot_has_key(snapshot, key):
-		return _read_snapshot_value(snapshot, key, fallback)
+		return _read_snapshot_value(
+			snapshot,
+			key,
+			fallback
+		)
 	var capture_entries: Dictionary = _get_capture_entries(capture_slot)
 	if _snapshot_has_key(capture_entries, key):
 		return fallback
@@ -492,7 +620,11 @@ func _read_object_snapshot_value(
 	# as the negative-cache entry and blocks same-key reentry.
 	capture_entries[key] = true
 	attempted_count += 1
-	if not _can_invoke_provider_method(object_ref, &"get_decision_value", 2):
+	if not _can_invoke_provider_method(
+		object_ref,
+		&"get_decision_value",
+		2
+	):
 		_set_capture_diagnostics(
 			capture_slot,
 			&"lazy_cache",
@@ -503,8 +635,15 @@ func _read_object_snapshot_value(
 		)
 		return fallback
 	var sentinel: RefCounted = RefCounted.new()
-	var value: Variant = object_ref.call("get_decision_value", key, sentinel)
-	if not is_same(_get_capture_entries(capture_slot), capture_entries):
+	var value: Variant = object_ref.call(
+		"get_decision_value",
+		key,
+		sentinel
+	)
+	if not is_same(
+		_get_capture_entries(capture_slot),
+		capture_entries
+	):
 		return fallback
 	if value is RefCounted and is_same(value, sentinel):
 		_set_capture_diagnostics(
@@ -528,12 +667,18 @@ func _read_object_snapshot_value(
 	return GFVariantData.duplicate_variant(value)
 
 
+## 按 StringName 或其 String 形式检查快照键是否存在。
+## [br]
+## @api private
 func _snapshot_has_key(snapshot: Dictionary, key: StringName) -> bool:
 	if snapshot.has(key):
 		return true
 	return snapshot.has(String(key))
 
 
+## 返回槽位的可变捕获账本；当前值不是 Dictionary 时新建并存入账本。
+## [br]
+## @api private
 func _get_capture_entries(capture_slot: StringName) -> Dictionary:
 	var value: Variant = _capture_entries.get(capture_slot)
 	if value is Dictionary:
@@ -544,6 +689,9 @@ func _get_capture_entries(capture_slot: StringName) -> Dictionary:
 	return created
 
 
+## 将已有快照中可转成 StringName 的键标记为已捕获。
+## [br]
+## @api private
 func _seed_capture_entries(capture_slot: StringName, snapshot: Dictionary) -> void:
 	var entries: Dictionary = _get_capture_entries(capture_slot)
 	for key_variant: Variant in snapshot.keys():
@@ -552,11 +700,17 @@ func _seed_capture_entries(capture_slot: StringName, snapshot: Dictionary) -> vo
 			entries[normalized_key] = true
 
 
+## 用新字典替换槽位账本，并删除该槽位之前的捕获诊断。
+## [br]
+## @api private
 func _reset_capture_slot(capture_slot: StringName) -> void:
 	_capture_entries[capture_slot] = {}
 	var _diagnostics_erased: bool = _capture_diagnostics.erase(capture_slot)
 
 
+## 保留 StringName，将 String 转成 StringName，其余键保持原 Variant。
+## [br]
+## @api private
 func _normalize_snapshot_key(key: Variant) -> Variant:
 	if key is StringName:
 		return key
@@ -566,20 +720,34 @@ func _normalize_snapshot_key(key: Variant) -> Variant:
 	return key
 
 
+## 读取指定预算并限制在 0 到 _HARD_MAX_CAPTURE_ENTRIES 之间。
+## [br]
+## @api private
 func _get_capture_limit(option_name: String, default_value: int) -> int:
 	return clampi(
-		GFVariantData.get_option_int(capture_options, option_name, default_value),
+		GFVariantData.get_option_int(
+			capture_options,
+			option_name,
+			default_value
+		),
 		0,
 		_HARD_MAX_CAPTURE_ENTRIES
 	)
 
 
+## 检查对象实例和方法存在性，并按必需参数、默认参数及 vararg 标记验证调用数。
+## [br]
+## @api private
 func _can_invoke_provider_method(
 	object_ref: Object,
 	method_name: StringName,
 	argument_count: int
 ) -> bool:
-	if object_ref == null or not is_instance_valid(object_ref) or not object_ref.has_method(method_name):
+	if (
+		object_ref == null
+		or not is_instance_valid(object_ref)
+		or not object_ref.has_method(method_name)
+	):
 		return false
 	for method_info: Dictionary in object_ref.get_method_list():
 		if GFVariantData.get_option_string_name(method_info, "name") != method_name:
@@ -589,15 +757,25 @@ func _can_invoke_provider_method(
 		if default_arguments.size() > arguments.size():
 			return false
 		var required_count: int = arguments.size() - default_arguments.size()
-		var method_flags: int = GFVariantData.get_option_int(method_info, "flags", 0)
+		var method_flags: int = GFVariantData.get_option_int(
+			method_info,
+			"flags",
+			0
+		)
 		var accepts_varargs: bool = (method_flags & METHOD_FLAG_VARARG) != 0
 		return (
 			required_count <= argument_count
-			and (argument_count <= arguments.size() or accepts_varargs)
+			and (
+				argument_count <= arguments.size()
+				or accepts_varargs
+			)
 		)
 	return false
 
 
+## 通过 Variant 复制器处理字典并检查返回类型；其他结果转为空字典。
+## [br]
+## @api private
 func _copy_dictionary(source: Dictionary) -> Dictionary:
 	var copied: Variant = GFVariantData.duplicate_variant(source)
 	if copied is Dictionary:
@@ -606,6 +784,9 @@ func _copy_dictionary(source: Dictionary) -> Dictionary:
 	return {}
 
 
+## 更新指定槽位的捕获计数、来源与预算，并保留先前已置位的 truncated。
+## [br]
+## @api private
 func _set_capture_diagnostics(
 	capture_slot: StringName,
 	capture_source: StringName,
@@ -617,7 +798,11 @@ func _set_capture_diagnostics(
 	var previous: Dictionary = GFVariantData.get_option_dictionary(_capture_diagnostics, capture_slot)
 	var resolved_attempted_count: int = captured_count if attempted_count < 0 else attempted_count
 	_capture_diagnostics[capture_slot] = {
-		"truncated": truncated or GFVariantData.get_option_bool(previous, "truncated", false),
+		"truncated": truncated or GFVariantData.get_option_bool(
+			previous,
+			"truncated",
+			false
+		),
 		"captured_count": captured_count,
 		"attempted_count": resolved_attempted_count,
 		"source": capture_source,

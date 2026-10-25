@@ -26,16 +26,59 @@ var max_callbacks_per_advance: int = 1024:
 
 # --- 私有变量 ---
 
+## 当前手动 tick；推进时会暂时更新为正在执行的任务 tick。
+## [br]
+## @api private
 var _current_tick: int = 0
+
+## 按目标 tick 和排序序号排列的待执行计时器条目。
+## [br]
+## @api private
 var _timers: Array[Dictionary] = []
+
+## 下一个正数计时器句柄；clear() 后从 1 重新开始。
+## [br]
+## @api private
 var _next_timer_id: int = 1
+
+## 普通计时器使用的递增同 tick 排序序号。
+## [br]
+## @api private
 var _next_order: int = 0
+
+## front 计时器使用的递减排序序号，使后加入的 front 项排在先加入项之前。
+## [br]
+## @api private
 var _next_front_order: int = 0
+
+## 自队列清空以来成功执行的回调数。
+## [br]
+## @api private
 var _executed_count: int = 0
+
+## 自队列清空以来通过句柄或 owner 取消的计时器数。
+## [br]
+## @api private
 var _cancelled_count: int = 0
+
+## 自队列清空以来因 owner 已释放而跳过的计时器数。
+## [br]
+## @api private
 var _skipped_owner_count: int = 0
+
+## 自队列清空以来无效或返回失败结果的回调数。
+## [br]
+## @api private
 var _failed_count: int = 0
+
+## 阻止回调在当前 advance 尚未结束时嵌套推进同一队列。
+## [br]
+## @api private
 var _advance_in_progress: bool = false
+
+## 在 clear() 时递增，用于检测回调是否清空了正在推进的队列。
+## [br]
+## @api private
 var _lifecycle_generation: int = 0
 
 
@@ -56,13 +99,22 @@ var _lifecycle_generation: int = 0
 ## @schema options: Dictionary，可包含 owner: Object、metadata: Dictionary、label: String、front: bool。
 ## [br]
 ## @return 计时器句柄；callback 无效时返回 0。
-func schedule_at(target_tick: int, callback: Callable, options: Dictionary = {}) -> int:
+func schedule_at(
+	target_tick: int,
+	callback: Callable,
+	options: Dictionary = {}
+) -> int:
 	if not callback.is_valid():
-		push_error("[GFManualTimerQueue] schedule_at 失败：callback 无效。")
+		push_error("[GFManualTimerQueue][manual_timer_queue.callback_invalid] Cannot schedule_at: callback is invalid.")
 		return 0
 
 	var owner: Object = _variant_to_object(GFVariantData.get_option_value(options, "owner"))
-	return _queue_timer(maxi(target_tick, _current_tick), callback, owner, options)
+	return _queue_timer(
+		maxi(target_tick, _current_tick),
+		callback,
+		owner,
+		options
+	)
 
 
 ## 在当前 tick 之后延迟若干 tick 调度回调。
@@ -80,8 +132,16 @@ func schedule_at(target_tick: int, callback: Callable, options: Dictionary = {})
 ## @schema options: Dictionary，可包含 owner: Object、metadata: Dictionary、label: String、front: bool。
 ## [br]
 ## @return 计时器句柄；callback 无效时返回 0。
-func schedule_after(delay_ticks: int, callback: Callable, options: Dictionary = {}) -> int:
-	return schedule_at(_current_tick + maxi(delay_ticks, 0), callback, options)
+func schedule_after(
+	delay_ticks: int,
+	callback: Callable,
+	options: Dictionary = {}
+) -> int:
+	return schedule_at(
+		_current_tick + maxi(delay_ticks, 0),
+		callback,
+		options
+	)
 
 
 ## 在绝对 tick 上调度 owner 绑定回调。owner 释放后回调会被跳过。
@@ -101,13 +161,22 @@ func schedule_after(delay_ticks: int, callback: Callable, options: Dictionary = 
 ## @schema options: Dictionary，可包含 metadata: Dictionary、label: String、front: bool。
 ## [br]
 ## @return 计时器句柄；参数无效时返回 0。
-func schedule_at_owned(owner: Object, target_tick: int, callback: Callable, options: Dictionary = {}) -> int:
+func schedule_at_owned(
+	owner: Object,
+	target_tick: int,
+	callback: Callable,
+	options: Dictionary = {}
+) -> int:
 	if owner == null:
-		push_error("[GFManualTimerQueue] schedule_at_owned 失败：owner 为空。")
+		push_error("[GFManualTimerQueue][manual_timer_queue.owner_null] Cannot schedule_at_owned: owner is null.")
 		return 0
 	var safe_options: Dictionary = options.duplicate(true)
 	safe_options["owner"] = owner
-	return schedule_at(target_tick, callback, safe_options)
+	return schedule_at(
+		target_tick,
+		callback,
+		safe_options
+	)
 
 
 ## 推进到指定绝对 tick，并执行所有到期回调。
@@ -140,11 +209,24 @@ func advance_to(target_tick: int, options: Dictionary = {}) -> Dictionary:
 			false
 		)
 	if target_tick < _current_tick:
-		return _make_advance_report(false, &"backward_tick", _current_tick, target_tick, 0, 0, 0, false)
+		return _make_advance_report(
+			false,
+			&"backward_tick",
+			_current_tick,
+			target_tick,
+			0,
+			0,
+			0,
+			false
+		)
 
 	var from_tick: int = _current_tick
 	var lifecycle_generation: int = _lifecycle_generation
-	var max_callbacks: int = GFVariantData.get_option_int(options, "max_callbacks", max_callbacks_per_advance)
+	var max_callbacks: int = GFVariantData.get_option_int(
+		options,
+		"max_callbacks",
+		max_callbacks_per_advance
+	)
 	var limit: int = maxi(max_callbacks, 1)
 	var executed_now: int = 0
 	var failed_now: int = 0
@@ -161,7 +243,11 @@ func advance_to(target_tick: int, options: Dictionary = {}) -> Dictionary:
 		if timer_data.is_empty():
 			break
 
-		_current_tick = GFVariantData.get_option_int(timer_data, "target_tick", _current_tick)
+		_current_tick = GFVariantData.get_option_int(
+			timer_data,
+			"target_tick",
+			_current_tick
+		)
 		if _timer_owner_is_released(timer_data):
 			skipped_owner_now += 1
 			_skipped_owner_count += 1
@@ -197,7 +283,16 @@ func advance_to(target_tick: int, options: Dictionary = {}) -> Dictionary:
 		_current_tick = target_tick
 
 	_advance_in_progress = false
-	return _make_advance_report(true, &"advanced", from_tick, target_tick, executed_now, failed_now, skipped_owner_now, truncated)
+	return _make_advance_report(
+		true,
+		&"advanced",
+		from_tick,
+		target_tick,
+		executed_now,
+		failed_now,
+		skipped_owner_now,
+		truncated
+	)
 
 
 ## 按相对 tick 推进队列。
@@ -217,8 +312,20 @@ func advance_to(target_tick: int, options: Dictionary = {}) -> Dictionary:
 ## @schema return: Dictionary，结构同 advance_to()。
 func advance_by(delta_ticks: int, options: Dictionary = {}) -> Dictionary:
 	if delta_ticks < 0:
-		return _make_advance_report(false, &"negative_delta", _current_tick, _current_tick + delta_ticks, 0, 0, 0, false)
-	return advance_to(_current_tick + delta_ticks, options)
+		return _make_advance_report(
+			false,
+			&"negative_delta",
+			_current_tick,
+			_current_tick + delta_ticks,
+			0,
+			0,
+			0,
+			false
+		)
+	return advance_to(
+		_current_tick + delta_ticks,
+		options
+	)
 
 
 ## 取消一个尚未执行的计时器。
@@ -255,7 +362,11 @@ func cancel_owner(owner: Object) -> int:
 		return 0
 	var owner_id: int = owner.get_instance_id()
 	var removed_count: int = 0
-	for index: int in range(_timers.size() - 1, -1, -1):
+	for index: int in range(
+		_timers.size() - 1,
+		-1,
+		-1
+	):
 		if _get_timer_owner_id(_timers[index]) == owner_id:
 			_timers.remove_at(index)
 			removed_count += 1
@@ -334,13 +445,27 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
-func _queue_timer(target_tick: int, callback: Callable, owner: Object, options: Dictionary) -> int:
+## 生成计时器条目、分配句柄与顺序号，并插入已排序队列。
+## [br]
+## @api private
+func _queue_timer(
+	target_tick: int,
+	callback: Callable,
+	owner: Object,
+	options: Dictionary
+) -> int:
 	var handle: int = _next_timer_id
 	_next_timer_id += 1
 	var timer_data: Dictionary = {
 		"id": handle,
 		"target_tick": target_tick,
-		"order": _make_order(GFVariantData.get_option_bool(options, "front", false)),
+		"order": _make_order(
+			GFVariantData.get_option_bool(
+				options,
+				"front",
+				false
+			)
+		),
 		"callback": callback,
 		"owner_ref": weakref(owner) if owner != null else null,
 		"owner_id": owner.get_instance_id() if owner != null else 0,
@@ -351,6 +476,9 @@ func _queue_timer(target_tick: int, callback: Callable, owner: Object, options: 
 	return handle
 
 
+## 为普通计时器分配递增序号，为 front 计时器分配递减序号。
+## [br]
+## @api private
 func _make_order(front: bool) -> int:
 	if front:
 		_next_front_order -= 1
@@ -360,12 +488,18 @@ func _make_order(front: bool) -> int:
 	return order
 
 
+## 检查按 tick 排序后的队首是否不晚于目标 tick。
+## [br]
+## @api private
 func _has_due_timer(target_tick: int) -> bool:
 	if _timers.is_empty():
 		return false
 	return _get_timer_target_tick(_timers[0]) <= target_tick
 
 
+## 仅在队首计时器已到期时将其从队列移除并返回。
+## [br]
+## @api private
 func _pop_next_due_timer(target_tick: int) -> Dictionary:
 	if _timers.is_empty():
 		return {}
@@ -374,18 +508,27 @@ func _pop_next_due_timer(target_tick: int) -> Dictionary:
 	return _timers.pop_front()
 
 
+## 用二分查找按 `_timer_is_before()` 的顺序插入新计时器。
+## [br]
+## @api private
 func _insert_timer_sorted(timer_data: Dictionary) -> void:
 	var low: int = 0
 	var high: int = _timers.size()
 	while low < high:
 		var middle: int = floori(float(low + high) / 2.0)
-		if _timer_is_before(timer_data, _timers[middle]):
+		if _timer_is_before(
+			timer_data,
+			_timers[middle]
+		):
 			high = middle
 		else:
 			low = middle + 1
 	var _insert_result: Variant = _timers.insert(low, timer_data)
 
 
+## 先按目标 tick 排序，再按序号确定同 tick 的先后顺序。
+## [br]
+## @api private
 func _timer_is_before(left: Dictionary, right: Dictionary) -> bool:
 	var left_tick: int = _get_timer_target_tick(left)
 	var right_tick: int = _get_timer_target_tick(right)
@@ -394,21 +537,34 @@ func _timer_is_before(left: Dictionary, right: Dictionary) -> bool:
 	return GFVariantData.get_option_int(left, "order") < GFVariantData.get_option_int(right, "order")
 
 
+## 判断条目记录的弱引用 owner 是否已失效；无 owner 的条目不会被跳过。
+## [br]
+## @api private
 func _timer_owner_is_released(timer_data: Dictionary) -> bool:
 	var owner_ref: WeakRef = _get_timer_owner_ref(timer_data)
 	return owner_ref != null and owner_ref.get_ref() == null
 
 
+## 将 false 或 `ok` 为 false 的 Dictionary 识别为回调失败，其余结果视为成功。
+## [br]
+## @api private
 func _callback_result_is_failure(result: Variant) -> bool:
 	if result is bool:
 		var bool_result: bool = result
 		return not bool_result
 	if result is Dictionary:
 		var dictionary_result: Dictionary = result
-		return not GFVariantData.get_option_bool(dictionary_result, "ok", true)
+		return not GFVariantData.get_option_bool(
+			dictionary_result,
+			"ok",
+			true
+		)
 	return false
 
 
+## 统一组装推进结果，并从当前队列读取 current_tick 与待执行数量。
+## [br]
+## @api private
 func _make_advance_report(
 	ok: bool,
 	status: StringName,
@@ -433,26 +589,45 @@ func _make_advance_report(
 	}
 
 
+## 从计时器条目读取句柄编号。
+## [br]
+## @api private
 func _get_timer_id(timer_data: Dictionary) -> int:
 	return GFVariantData.get_option_int(timer_data, "id")
 
 
+## 从计时器条目读取绝对目标 tick。
+## [br]
+## @api private
 func _get_timer_target_tick(timer_data: Dictionary) -> int:
 	return GFVariantData.get_option_int(timer_data, "target_tick")
 
 
+## 从计时器条目读取 owner 的实例编号。
+## [br]
+## @api private
 func _get_timer_owner_id(timer_data: Dictionary) -> int:
 	return GFVariantData.get_option_int(timer_data, "owner_id")
 
 
+## 读取回调字段并确认其为 Callable，否则返回无效 Callable。
+## [br]
+## @api private
 func _get_timer_callback(timer_data: Dictionary) -> Callable:
-	var value: Variant = GFVariantData.get_option_value(timer_data, "callback", Callable())
+	var value: Variant = GFVariantData.get_option_value(
+		timer_data,
+		"callback",
+		Callable()
+	)
 	if value is Callable:
 		var callback: Callable = value
 		return callback
 	return Callable()
 
 
+## 读取 owner 弱引用字段并确认其为 WeakRef，否则返回 null。
+## [br]
+## @api private
 func _get_timer_owner_ref(timer_data: Dictionary) -> WeakRef:
 	var value: Variant = GFVariantData.get_option_value(timer_data, "owner_ref")
 	if value is WeakRef:
@@ -461,6 +636,9 @@ func _get_timer_owner_ref(timer_data: Dictionary) -> WeakRef:
 	return null
 
 
+## 将对象 Variant 收窄为 Object；其他值返回 null。
+## [br]
+## @api private
 func _variant_to_object(value: Variant) -> Object:
 	if value is Object:
 		var object_value: Object = value

@@ -15,7 +15,14 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 创建供 current_value 暴露的只读 bindable property 视图。
+## [br]
+## @api private
 const _READ_ONLY_BINDABLE_PROPERTY_SCRIPT = preload("res://addons/gf/kernel/core/gf_read_only_bindable_property.gd")
+
+## 为基础值、修饰器聚合和公式中间结果提供有限浮点数检查。
+## [br]
+## @api private
 const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/gf_combat_finite_math.gd")
 
 
@@ -31,8 +38,19 @@ var current_value: GFBindableProperty:
 
 # --- 私有变量 ---
 
+## 缓存公开 current_value 使用的只读视图；仅在公式重算通过全部检查后更新。
+## [br]
+## @api private
 var _current_value_view: GFBindableProperty
+
+## 保存有限的基础值，参与每次属性公式重算。
+## [br]
+## @api private
 var _base_value: float = 0.0
+
+## 按添加顺序保存修饰器实例引用；重算会逐项验证并累计其数值。
+## [br]
+## @api private
 var _modifiers: Array[GFModifier] = []
 
 
@@ -105,10 +123,10 @@ func remove_modifiers_by_source(p_source_id: StringName) -> void:
 	for modifier: GFModifier in _modifiers:
 		if modifier.source_id == p_source_id:
 			to_remove.append(modifier)
-	
+
 	if to_remove.is_empty():
 		return
-		
+
 	for modifier: GFModifier in to_remove:
 		_modifiers.erase(modifier)
 	_recalculate()
@@ -125,13 +143,16 @@ func force_recalculate() -> void:
 # --- 私有/辅助方法 ---
 
 # 执行公式重算：(Base + BaseAdd) * (1.0 + PercentAdd) + FinalAdd
+## 汇总三类修饰值并计算属性公式；输入或中间结果无效时保留上一次已发布值。
+## [br]
+## @api private
 func _recalculate() -> void:
 	if not _GF_COMBAT_FINITE_MATH.is_finite_float(_base_value):
 		return
 	var base_add: float = 0.0
 	var percent_add: float = 0.0
 	var final_add: float = 0.0
-	
+
 	for mod: GFModifier in _modifiers:
 		if mod == null or not mod.is_numeric_state_valid():
 			return
@@ -155,16 +176,10 @@ func _recalculate() -> void:
 
 	var base_total: float = _base_value + base_add
 	var multiplier: float = 1.0 + percent_add
-	if (
-		not _GF_COMBAT_FINITE_MATH.is_finite_float(base_total)
-		or not _GF_COMBAT_FINITE_MATH.is_finite_float(multiplier)
-	):
+	if (not _GF_COMBAT_FINITE_MATH.is_finite_float(base_total) or not _GF_COMBAT_FINITE_MATH.is_finite_float(multiplier)):
 		return
 	var multiplied_value: float = base_total * multiplier
 	var final_value: float = multiplied_value + final_add
-	if (
-		not _GF_COMBAT_FINITE_MATH.is_finite_float(multiplied_value)
-		or not _GF_COMBAT_FINITE_MATH.is_finite_float(final_value)
-	):
+	if (not _GF_COMBAT_FINITE_MATH.is_finite_float(multiplied_value) or not _GF_COMBAT_FINITE_MATH.is_finite_float(final_value)):
 		return
 	_current_value_view.call("_set_value_from_owner", final_value)

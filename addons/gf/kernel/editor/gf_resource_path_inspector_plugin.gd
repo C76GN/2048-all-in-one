@@ -6,16 +6,29 @@ extends EditorInspectorPlugin
 
 # --- 常量 ---
 
+## 创建单路径 EditorProperty 并提供资源状态辅助方法的脚本。
+## [br]
+## @api private
 const _GF_RESOURCE_PATH_EDITOR_PROPERTY = preload("res://addons/gf/kernel/editor/gf_resource_path_editor_property.gd")
+
+## 创建资源路径数组 EditorProperty 的脚本。
+## [br]
+## @api private
 const _GF_RESOURCE_PATH_ARRAY_EDITOR_PROPERTY = preload("res://addons/gf/kernel/editor/gf_resource_path_array_editor_property.gd")
 
 
 # --- Godot 回调方法 ---
 
+## 允许检查任意非空对象，具体属性是否接管由解析回调决定。
+## [br]
+## @api private
 func _can_handle(object: Object) -> bool:
 	return object != null
 
 
+## 仅处理可在编辑器显示且能创建路径控件的属性，成功添加控件时返回 true。
+## [br]
+## @api private
 func _parse_property(
 	_object: Object,
 	type: Variant.Type,
@@ -28,7 +41,11 @@ func _parse_property(
 	if (usage_flags & PROPERTY_USAGE_EDITOR) == 0:
 		return false
 
-	var editor_property: EditorProperty = create_editor_property(type, hint_type, hint_string)
+	var editor_property: EditorProperty = create_editor_property(
+		type,
+		hint_type,
+		hint_string
+	)
 	if editor_property == null:
 		return false
 	add_property_editor(name, editor_property)
@@ -57,7 +74,11 @@ static func create_editor_property(
 	hint_type: int,
 	hint_string: String
 ) -> EditorProperty:
-	if _GF_RESOURCE_PATH_EDITOR_PROPERTY.should_handle_property(type, hint_type, hint_string):
+	if _GF_RESOURCE_PATH_EDITOR_PROPERTY.should_handle_property(
+		type,
+		hint_type,
+		hint_string
+	):
 		var editor_property: EditorProperty = _GF_RESOURCE_PATH_EDITOR_PROPERTY.new()
 		editor_property.call(
 			&"setup",
@@ -66,7 +87,11 @@ static func create_editor_property(
 		)
 		return editor_property
 
-	if _GF_RESOURCE_PATH_ARRAY_EDITOR_PROPERTY.should_handle_property(type, hint_type, hint_string):
+	if _GF_RESOURCE_PATH_ARRAY_EDITOR_PROPERTY.should_handle_property(
+		type,
+		hint_type,
+		hint_string
+	):
 		var array_editor_property: EditorProperty = _GF_RESOURCE_PATH_ARRAY_EDITOR_PROPERTY.new()
 		array_editor_property.call(
 			&"setup",

@@ -77,11 +77,17 @@ func describe_entry() -> Dictionary:
 ## [br]
 ## @schema return: JSON-safe Dictionary based on describe_entry().
 func to_report_dictionary(options: Dictionary = {}) -> Dictionary:
-	return GFReportValueCodec.to_report_dictionary(describe_entry(), options)
+	return GFReportValueCodec.to_report_dictionary(
+		describe_entry(),
+		options
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 按全局类名、资源路径或实例 ID 生成脚本键。
+## [br]
+## @api private
 func _get_script_key(script: Script) -> String:
 	if script == null:
 		return ""

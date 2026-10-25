@@ -30,6 +30,7 @@ enum IntegrityStatus {
 	INVALID,
 }
 
+
 ## 读取失败的稳定分类。
 ##
 ## 调用方必须依据该分类选择恢复策略，不得从 Error 码或错误文本推断数据语义。
@@ -54,6 +55,8 @@ enum FailureKind {
 	MIGRATION_FAILED,
 	## 请求在执行前被底层服务终止。
 	UNAVAILABLE,
+	## 文件、解码明文或 JSON 遍历超出读取预算；也包含无法排除解压上限的解压失败，不代表文件损坏。
+	LIMIT_EXCEEDED,
 }
 
 
@@ -143,15 +146,65 @@ var migrated: bool = false
 
 # --- 私有变量 ---
 
+## 标记结果是否绑定了不可序列化的 Storage 来源。
+## [br]
+## @api private
+## [br]
 var _origin_bound: bool = false
+
+## 签发结果的 Utility 实例 ID。
+## [br]
+## @api private
+## [br]
 var _origin_utility_id: int = 0
+
+## 来源绑定的 canonical logical identity。
+## [br]
+## @api private
+## [br]
 var _origin_logical_path: String = ""
+
+## 来源绑定的 Storage root/family 内部身份键。
+## [br]
+## @api private
+## [br]
 var _origin_file_key: String = ""
+
+## Utility 生命周期内不可序列化的结果来源 token。
+## [br]
+## @api private
+## [br]
 var _origin_token: String = ""
+
+## 读取终态绑定的 opaque family 观察快照。
+## [br]
+## @api private
+## [br]
 var _origin_observation_token: String = ""
+
+## 来源绑定时冻结的成功标记，用于检测授权字段被改写。
+## [br]
+## @api private
+## [br]
 var _origin_ok: bool = false
+
+## 来源绑定时冻结的 Error 码。
+## [br]
+## @api private
+## [br]
 var _origin_error_code: Error = FAILED
+
+## 来源绑定时冻结的失败分类。
+## [br]
+## @api private
+## [br]
 var _origin_failure_kind: FailureKind = FailureKind.NONE
+
+## 与实际物理读取配对的不可变 committed revision。
+## [br]
+## @api private
+## [br]
+var _captured_revision: GFStorageRevisionResult
 
 
 # --- 公共方法 ---
@@ -182,6 +235,7 @@ func configure_success(
 	p_document_schema_version: int = 0
 ) -> GFStorageReadResult:
 	_clear_origin_binding()
+	_captured_revision = null
 	ok = true
 	payload = p_payload.duplicate(true)
 	metadata = p_metadata.duplicate(true)
@@ -190,7 +244,14 @@ func configure_success(
 	error = ""
 	failure_kind = FailureKind.NONE
 	document_schema_version = maxi(p_document_schema_version, 0)
-	source_data_version = maxi(GFVariantData.get_option_int(metadata, "data_version", 1), 1)
+	source_data_version = maxi(
+		GFVariantData.get_option_int(
+			metadata,
+			"data_version",
+			1
+		),
+		1
+	)
 	data_version = source_data_version
 	migrated = false
 	return self
@@ -226,6 +287,7 @@ func configure_failure(
 	p_failure_kind: FailureKind = FailureKind.IO_FAILED
 ) -> GFStorageReadResult:
 	_clear_origin_binding()
+	_captured_revision = null
 	ok = false
 	payload.clear()
 	metadata = p_metadata.duplicate(true)
@@ -234,7 +296,14 @@ func configure_failure(
 	error = p_error.strip_edges()
 	failure_kind = p_failure_kind if p_failure_kind != FailureKind.NONE else FailureKind.IO_FAILED
 	document_schema_version = maxi(p_document_schema_version, 0)
-	source_data_version = maxi(GFVariantData.get_option_int(metadata, "data_version", 1), 1)
+	source_data_version = maxi(
+		GFVariantData.get_option_int(
+			metadata,
+			"data_version",
+			1
+		),
+		1
+	)
 	data_version = source_data_version
 	migrated = false
 	return self
@@ -251,6 +320,24 @@ func is_integrity_accepted() -> bool:
 	return integrity_status == IntegrityStatus.NOT_CHECKED or integrity_status == IntegrityStatus.VALID
 
 
+## 返回实际读取源的 committed revision；仅做等值比较，不代表载荷完整性或业务 schema 版本。
+##
+## schema 1、手工构造及 Dictionary 往返结果为 UNSUPPORTED。该快照表示读取来源，
+## 不随返回后对 payload 的修改而变化；调用方应在修改前建立摘要缓存。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 不可变的 revision 结果；失败读取不提供可缓存 token。
+func get_committed_revision() -> GFStorageRevisionResult:
+	if not ok:
+		return GFStorageRevisionStore.failure_for_framework(error_code)
+	if _captured_revision == null:
+		return GFStorageRevisionResult.failure(GFStorageRevisionResult.Status.UNSUPPORTED, ERR_UNAVAILABLE)
+	return _captured_revision
+
+
 ## 创建读取结果深拷贝。
 ## [br]
 ## @api public
@@ -262,7 +349,8 @@ func is_integrity_accepted() -> bool:
 ## [br]
 ## @return 新读取结果。
 func duplicate_result() -> GFStorageReadResult:
-	var copy: GFStorageReadResult = from_dict(to_dict())
+	var copy: GFStorageReadResult = from_dict(_make_field_dictionary())
+	copy._captured_revision = _captured_revision
 	if _origin_binding_is_current():
 		var _bound: bool = copy.bind_origin_for_framework(
 			_origin_utility_id,
@@ -286,19 +374,10 @@ func duplicate_result() -> GFStorageReadResult:
 ## [br]
 ## @schema return: Dictionary，包含 ok、payload、metadata、integrity_status、error_code、error、failure_kind、document_schema_version、source_data_version、data_version 和 migrated。
 func to_dict() -> Dictionary:
-	return {
-		"ok": ok,
-		"payload": payload.duplicate(true),
-		"metadata": metadata.duplicate(true),
-		"integrity_status": int(integrity_status),
-		"error_code": int(error_code),
-		"error": error,
-		"failure_kind": int(failure_kind),
-		"document_schema_version": document_schema_version,
-		"source_data_version": source_data_version,
-		"data_version": data_version,
-		"migrated": migrated,
-	}
+	var data: Dictionary = _make_field_dictionary()
+	data["payload"] = payload.duplicate(true)
+	data["metadata"] = metadata.duplicate(true)
+	return data
 
 
 ## 从字典应用读取结果字段，并清除任何不透明 Storage 来源绑定。
@@ -312,27 +391,53 @@ func to_dict() -> Dictionary:
 ## @schema data: Dictionary，GFStorageReadResult.to_dict() 输出。
 func apply_dict(data: Dictionary) -> void:
 	_clear_origin_binding()
+	_captured_revision = null
 	ok = GFVariantData.get_option_bool(data, "ok")
 	payload = GFVariantData.get_option_dictionary(data, "payload") if ok else {}
 	metadata = GFVariantData.get_option_dictionary(data, "metadata")
 	integrity_status = _to_integrity_status(GFVariantData.get_option_int(data, "integrity_status"))
-	error_code = GFVariantData.get_option_int(data, "error_code", ERR_INVALID_DATA) as Error
+	error_code = GFVariantData.get_option_int(
+		data,
+		"error_code",
+		ERR_INVALID_DATA
+	) as Error
 	error = GFVariantData.get_option_string(data, "error").strip_edges()
 	if ok:
 		failure_kind = FailureKind.NONE
 	else:
 		failure_kind = _to_failure_kind(
-			GFVariantData.get_option_int(data, "failure_kind", FailureKind.IO_FAILED)
+			GFVariantData.get_option_int(
+				data,
+				"failure_kind",
+				FailureKind.IO_FAILED
+			)
 		)
 		if failure_kind == FailureKind.NONE:
 			failure_kind = FailureKind.IO_FAILED
-	document_schema_version = maxi(GFVariantData.get_option_int(data, "document_schema_version"), 0)
-	source_data_version = maxi(GFVariantData.get_option_int(data, "source_data_version", 1), 1)
-	data_version = maxi(GFVariantData.get_option_int(data, "data_version", source_data_version), 1)
+	document_schema_version = maxi(
+		GFVariantData.get_option_int(data, "document_schema_version"),
+		0
+	)
+	source_data_version = maxi(
+		GFVariantData.get_option_int(
+			data,
+			"source_data_version",
+			1
+		),
+		1
+	)
+	data_version = maxi(
+		GFVariantData.get_option_int(
+			data,
+			"data_version",
+			source_data_version
+		),
+		1
+	)
 	migrated = GFVariantData.get_option_bool(data, "migrated")
 
 
-## 从字典创建不带 Storage 来源绑定的读取结果。
+## 从字典创建不带 Storage 来源绑定或 committed revision 的读取结果。
 ## [br]
 ## @api public
 ## [br]
@@ -350,6 +455,26 @@ static func from_dict(data: Dictionary) -> GFStorageReadResult:
 
 
 # --- 框架内部方法 ---
+
+## 捕获实际物理读取源的不可变 revision；不扩展公开 Dictionary schema。
+## [br]
+## @api framework_internal
+## [br]
+## @param revision: 同一次读取捕获的结果。
+func capture_revision_for_framework(revision: GFStorageRevisionResult) -> void:
+	_captured_revision = revision if ok else null
+
+
+## 返回实际捕获的 revision，不合成失败或不支持状态。
+## [br]
+## @api framework_internal
+## [br]
+## @since unreleased
+## [br]
+## @return 成功读取捕获的 revision；未捕获时为 null。
+func get_captured_revision_for_framework() -> GFStorageRevisionResult:
+	return _captured_revision
+
 
 ## 绑定本次读取的 Utility、root 与 logical identity；该来源不会进入公开字典 schema。
 ## [br]
@@ -466,6 +591,31 @@ func get_origin_observation_token_for_framework(
 
 # --- 私有/辅助方法 ---
 
+## 组装 to_dict/from_dict 使用的字段集合，不包含 opaque 来源和 captured revision。
+## [br]
+## @api private
+## [br]
+func _make_field_dictionary() -> Dictionary:
+	# 仅在当前调用内传递字段；from_dict 负责规范化与隔离，公开导出另行复制容器。
+	return {
+		"ok": ok,
+		"payload": payload,
+		"metadata": metadata,
+		"integrity_status": int(integrity_status),
+		"error_code": int(error_code),
+		"error": error,
+		"failure_kind": int(failure_kind),
+		"document_schema_version": document_schema_version,
+		"source_data_version": source_data_version,
+		"data_version": data_version,
+		"migrated": migrated,
+	}
+
+
+## 清除全部不可序列化来源身份及签发时冻结的授权字段。
+## [br]
+## @api private
+## [br]
 func _clear_origin_binding() -> void:
 	_origin_bound = false
 	_origin_utility_id = 0
@@ -478,6 +628,10 @@ func _clear_origin_binding() -> void:
 	_origin_failure_kind = FailureKind.NONE
 
 
+## 检查来源绑定存在且当前 ok、error_code 与 failure_kind 仍等于签发快照。
+## [br]
+## @api private
+## [br]
 func _origin_binding_is_current() -> bool:
 	return (
 		_origin_bound
@@ -487,6 +641,10 @@ func _origin_binding_is_current() -> bool:
 	)
 
 
+## 将整数映射为已知完整性状态，未知值回退到 NOT_CHECKED。
+## [br]
+## @api private
+## [br]
 static func _to_integrity_status(value: int) -> IntegrityStatus:
 	match value:
 		IntegrityStatus.VALID:
@@ -499,6 +657,10 @@ static func _to_integrity_status(value: int) -> IntegrityStatus:
 			return IntegrityStatus.NOT_CHECKED
 
 
+## 将整数映射为已知读取失败分类，未知值回退到 IO_FAILED。
+## [br]
+## @api private
+## [br]
 static func _to_failure_kind(value: int) -> FailureKind:
 	if FailureKind.values().has(value):
 		return value as FailureKind

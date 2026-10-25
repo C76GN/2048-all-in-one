@@ -60,7 +60,10 @@ func get_data_provider() -> Object:
 	if not _has_object_property(target, provider_property):
 		return null
 
-	var value: Variant = GFObjectPropertyTools.read_property(target, NodePath(String(provider_property)))
+	var value: Variant = GFObjectPropertyTools.read_property(
+		target,
+		NodePath(String(provider_property))
+	)
 	return _variant_to_valid_object(value)
 
 
@@ -93,7 +96,10 @@ func describe_data_provider() -> Dictionary:
 			reason = "missing_property"
 		else:
 			provider_location = "target_property"
-			var value: Variant = GFObjectPropertyTools.read_property(target, NodePath(String(provider_property)))
+			var value: Variant = GFObjectPropertyTools.read_property(
+				target,
+				NodePath(String(provider_property))
+			)
 			if typeof(value) == TYPE_NIL:
 				reason = "null_property"
 			elif typeof(value) == TYPE_OBJECT:
@@ -117,15 +123,29 @@ func describe_data_provider() -> Dictionary:
 	)
 	if reason.is_empty() and provider == null:
 		reason = "missing_provider"
-	elif reason.is_empty() and save_enabled and not has_gather_method:
+	elif (
+		reason.is_empty()
+		and save_enabled
+		and not has_gather_method
+	):
 		reason = "missing_gather_method"
-	elif reason.is_empty() and load_enabled and not has_apply_method:
+	elif (
+		reason.is_empty()
+		and load_enabled
+		and not has_apply_method
+	):
 		reason = "missing_apply_method"
 
 	var valid: bool = (
 		provider != null
-		and (not save_enabled or has_gather_method)
-		and (not load_enabled or has_apply_method)
+		and (
+			not save_enabled
+			or has_gather_method
+		)
+		and (
+			not load_enabled
+			or has_apply_method
+		)
 	)
 	return {
 		"valid": valid,
@@ -166,6 +186,8 @@ func describe_source(scope: Node = null) -> Dictionary:
 ## [br]
 ## @api protected
 ## [br]
+## @since 3.18.0
+## [br]
 ## @param context: 调用上下文字典。
 ## [br]
 ## @param _serializer_registry: 未使用；保留以匹配 GFSaveSource 协议。
@@ -175,26 +197,26 @@ func describe_source(scope: Node = null) -> Dictionary:
 ## @schema context: Dictionary，可包含 pipeline_context、pipeline_shared、include_pipeline_trace 等流程字段。
 ## [br]
 ## @schema return: Variant，成功时为 Dictionary。
-func _gather_save_data(
-	context: Dictionary = {},
-	_serializer_registry: GFNodeSerializerRegistry = null
-) -> Variant:
+func _gather_save_data(context: Dictionary = {}, _serializer_registry: GFNodeSerializerRegistry = null) -> Variant:
 	var provider: Object = get_data_provider()
 	if provider == null:
 		_record_source_error(context, "Data provider is missing.")
 		return {}
 	if gather_method == &"" or not provider.has_method(String(gather_method)):
-		_record_source_error(context, "Data provider gather method is missing.", {
-			"method": gather_method,
-		})
+		_record_source_error(
+			context,
+			"Data provider gather method is missing.",
+			{ "method": gather_method, }
+		)
 		return {}
 
 	var payload: Variant = provider.call(String(gather_method))
 	if not (payload is Dictionary):
-		_record_source_error(context, "Data provider gather method must return a Dictionary.", {
-			"method": gather_method,
-			"result_type": type_string(typeof(payload)),
-		})
+		_record_source_error(
+			context,
+			"Data provider gather method must return a Dictionary.",
+			{ "method": gather_method, "result_type": type_string(typeof(payload)), }
+		)
 		return {}
 
 	var dictionary: Dictionary = GFVariantData.as_dictionary(payload)
@@ -230,31 +252,63 @@ func _apply_save_data(
 	if provider == null:
 		return make_result(false, "Data provider is missing.")
 	if apply_method == &"" or not provider.has_method(String(apply_method)):
-		return make_result(false, "Data provider apply method is missing: %s" % String(apply_method))
+		return make_result(
+			false,
+			"Data provider apply method is missing: %s" % String(apply_method)
+		)
 
 	var dictionary: Dictionary = GFVariantData.as_dictionary(payload)
 	var input: Dictionary = dictionary.duplicate(true) if duplicate_payload else dictionary
-	var result: Variant = provider.call(String(apply_method), input)
+	var result: Variant = provider.call(
+		String(apply_method),
+		input
+	)
 	return _normalize_apply_result(result)
 
 
 # --- 私有/辅助方法 ---
 
+## 将 Dictionary、bool 或 Error 返回值统一转换为 Source 结果字典。
+## [br]
+## @api private
+## [br]
 func _normalize_apply_result(result: Variant) -> Dictionary:
 	if result is Dictionary:
 		var dictionary: Dictionary = GFVariantData.as_dictionary(result)
-		if dictionary.has("ok") and not GFVariantData.get_option_bool(dictionary, "ok", false):
-			return make_result(false, GFVariantData.get_option_string(dictionary, "error", "Data provider apply failed."))
+		if dictionary.has("ok") and not GFVariantData.get_option_bool(
+			dictionary,
+			"ok",
+			false
+		):
+			return make_result(
+				false,
+				GFVariantData.get_option_string(
+					dictionary,
+					"error",
+					"Data provider apply failed."
+				)
+			)
 	if result is bool and not GFVariantData.to_bool(result, false):
 		return make_result(false, "Data provider apply failed.")
 	if result is int:
 		var error_code: int = result
 		if error_code != OK:
-			return make_result(false, "Data provider apply failed with Error %d." % error_code)
+			return make_result(
+				false,
+				"Data provider apply failed with Error %d." % error_code
+			)
 	return make_result(true)
 
 
-func _record_source_error(context: Dictionary, message: String, payload: Dictionary = {}) -> void:
+## 将来源键与属性名附加到错误载荷，并写入可用的流程上下文。
+## [br]
+## @api private
+## [br]
+func _record_source_error(
+	context: Dictionary,
+	message: String,
+	payload: Dictionary = {}
+) -> void:
 	var source_payload: Dictionary = payload.duplicate(true)
 	source_payload["source_key"] = get_source_key()
 	source_payload["provider_property"] = provider_property
@@ -263,10 +317,18 @@ func _record_source_error(context: Dictionary, message: String, payload: Diction
 		pipeline_context.add_error(message, source_payload)
 
 
+## 检查对象是否声明指定属性。
+## [br]
+## @api private
+## [br]
 func _has_object_property(object: Object, property_name: StringName) -> bool:
 	return GFObjectPropertyTools.has_property(object, property_name)
 
 
+## 获取对象脚本的资源路径；对象或脚本不可用时返回空字符串。
+## [br]
+## @api private
+## [br]
 func _get_object_script_path(object: Object) -> String:
 	if object == null:
 		return ""
@@ -277,6 +339,10 @@ func _get_object_script_path(object: Object) -> String:
 	return script.resource_path
 
 
+## 将有效对象 Variant 转为 Object；其他值返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_valid_object(value: Variant) -> Object:
 	if typeof(value) == TYPE_OBJECT and is_instance_valid(value):
 		var object_value: Object = value
@@ -284,6 +350,10 @@ func _variant_to_valid_object(value: Variant) -> Object:
 	return null
 
 
+## 将 Variant 转为 GFSavePipelineContext；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_pipeline_context(value: Variant) -> GFSavePipelineContext:
 	if value is GFSavePipelineContext:
 		var pipeline_context: GFSavePipelineContext = value
@@ -291,6 +361,10 @@ func _variant_to_pipeline_context(value: Variant) -> GFSavePipelineContext:
 	return null
 
 
+## 将 Variant 转为 Script；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_script(value: Variant) -> Script:
 	if value is Script:
 		var script: Script = value

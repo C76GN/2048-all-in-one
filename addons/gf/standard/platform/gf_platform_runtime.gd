@@ -43,7 +43,11 @@ signal adapter_unregistered(adapter_id: StringName)
 ## @param previous_state: 变化前状态。
 ## [br]
 ## @param current_state: 变化后状态。
-signal adapter_state_changed(adapter_id: StringName, previous_state: int, current_state: int)
+signal adapter_state_changed(
+	adapter_id: StringName,
+	previous_state: int,
+	current_state: int
+)
 
 ## Adapter 上下文变化后转发。
 ## [br]
@@ -120,24 +124,97 @@ signal request_completed(adapter_id: StringName, result: GFPlatformBridgeResult)
 
 # --- 常量 ---
 
+## 激活意图队列默认容量。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_ACTIVATION_INTENTS: int = 64
+
+## 激活意图 ID 去重历史默认容量。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_SEEN_ACTIVATION_IDS: int = 256
 
 
 # --- 私有变量 ---
 
+## 以 adapter_id 为键保存已注册的 Platform Adapter。
+## [br]
+## @api private
+## [br]
 var _adapters: Dictionary = {}
+
+## 以 contract_id 为键保存支持该契约的排序 Adapter ID 列表。
+## [br]
+## @api private
+## [br]
 var _contract_candidates: Dictionary = {}
+
+## 以 contract_id 为键保存调用方明确设置的 Adapter 路由。
+## [br]
+## @api private
+## [br]
 var _contract_routes: Dictionary = {}
+
+## 以 request_id 为键保存等待结果的请求记录及其 adapter、deadline 和句柄。
+## [br]
+## @api private
+## [br]
 var _pending_requests: Dictionary = {}
+
+## 分配 Runtime 创建的合成请求标识时使用的递增序号。
+## [br]
+## @api private
+## [br]
 var _request_serial: int = 0
+
+## Runtime 和注册 Adapter 共用的单调时钟。
+## [br]
+## @api private
+## [br]
 var _clock: GFClock = null
+
+## 是否由构造函数或 set_clock 显式指定时钟，显式值不由 ready() 自动替换。
+## [br]
+## @api private
+## [br]
 var _clock_explicit: bool = false
+
+## 按接收顺序保存待消费的激活意图副本。
+## [br]
+## @api private
+## [br]
 var _activation_intents: Array[GFPlatformActivationIntent] = []
+
+## 当前队列中意图的复合身份集合，用于区分仍待消费的去重项。
+## [br]
+## @api private
+## [br]
 var _pending_activation_ids: Dictionary = {}
+
+## 近期已接收意图的复合身份集合，用于拒绝重复投递。
+## [br]
+## @api private
+## [br]
 var _seen_activation_ids: Dictionary = {}
+
+## 与近期已见集合对应的接收顺序，用于按最旧先出淘汰历史 ID。
+## [br]
+## @api private
+## [br]
 var _seen_activation_order: PackedStringArray = PackedStringArray()
+
+## 当前待消费激活意图队列容量。
+## [br]
+## @api private
+## [br]
 var _max_activation_intents: int = _DEFAULT_MAX_ACTIVATION_INTENTS
+
+## 当前近期激活意图 ID 去重历史容量。
+## [br]
+## @api private
+## [br]
 var _max_seen_activation_ids: int = _DEFAULT_MAX_SEEN_ACTIVATION_IDS
 
 
@@ -169,7 +246,11 @@ func ready() -> void:
 	var provider_value: Variant = architecture.get_utility(GFTimeProvider)
 	if provider_value is GFTimeProvider:
 		var provider: GFTimeProvider = provider_value
-		var _clock_applied: bool = _apply_clock(provider.get_clock(), false)
+		var _clock_applied: bool = _apply_clock(
+			provider.get_clock(),
+			false
+		)
+
 
 ## 推进 adapter callback pump 并处理请求超时。
 ## [br]
@@ -197,7 +278,10 @@ func dispose() -> void:
 		if pending_handle != null:
 			var _cancelled: bool = pending_handle.cancel(&"runtime_disposed")
 	for adapter_id: String in get_adapter_ids():
-		var _removed: bool = unregister_adapter(StringName(adapter_id), true)
+		var _removed: bool = unregister_adapter(
+			StringName(adapter_id),
+			true
+		)
 	_contract_candidates.clear()
 	_contract_routes.clear()
 	_pending_requests.clear()
@@ -253,6 +337,7 @@ func configure_activation_queue(max_pending: int, max_seen: int) -> bool:
 	_trim_seen_activation_ids()
 	return true
 
+
 ## 注册平台 adapter。
 ##
 ## 注册只建立候选关系，不自动初始化 adapter，也不在冲突候选间建立隐式优先级。
@@ -280,6 +365,7 @@ func register_adapter(adapter: GFPlatformAdapter) -> bool:
 	var _clock_set: bool = adapter.set_runtime_clock(_clock)
 	if not _clock_set:
 		return false
+	adapter.seal_configuration_from_runtime()
 	_adapters[String(adapter_id)] = adapter
 	for contract_id: String in contract_ids:
 		var candidates: PackedStringArray = _get_contract_candidates(StringName(contract_id))
@@ -306,6 +392,7 @@ func register_adapter(adapter: GFPlatformAdapter) -> bool:
 ## [br]
 ## @return 找到并注销返回 true。
 func unregister_adapter(adapter_id: StringName, shutdown_adapter: bool = true) -> bool:
+	adapter_id = StringName(String(adapter_id).strip_edges())
 	var adapter: GFPlatformAdapter = _get_adapter(adapter_id)
 	if adapter == null:
 		return false
@@ -346,7 +433,10 @@ func initialize_adapter(adapter_id: StringName, options: Dictionary = {}) -> GFA
 	if adapter != null:
 		return adapter.initialize(options)
 	var completion: GFAsyncCompletion = GFAsyncCompletion.new()
-	var _failed: bool = completion.fail("Platform adapter is not registered.", {"adapter_id": adapter_id})
+	var _failed: bool = completion.fail(
+		"Platform adapter is not registered.",
+		{ "adapter_id": adapter_id }
+	)
 	return completion
 
 
@@ -364,7 +454,11 @@ func initialize_adapter(adapter_id: StringName, options: Dictionary = {}) -> GFA
 func set_contract_route(contract_id: StringName, adapter_id: StringName) -> bool:
 	var normalized_contract: StringName = StringName(String(contract_id).strip_edges())
 	var adapter: GFPlatformAdapter = _get_adapter(adapter_id)
-	if normalized_contract == &"" or adapter == null or not adapter.supports_contract(normalized_contract):
+	if (
+		normalized_contract == &""
+		or adapter == null
+		or not adapter.supports_contract(normalized_contract)
+	):
 		return false
 	_contract_routes[String(normalized_contract)] = adapter.get_adapter_id()
 	return true
@@ -413,15 +507,8 @@ func get_contract_route(contract_id: StringName) -> StringName:
 ## @param adapter_id: 可选显式 Adapter ID；会移除首尾空白。
 ## [br]
 ## @return 一次性请求句柄；所有输入和路由失败也返回终态句柄。
-func invoke(
-	request: GFPlatformBridgeRequest,
-	adapter_id: StringName = &""
-) -> GFPlatformRequestHandle:
-	var canonical_request: GFPlatformBridgeRequest = (
-		request.duplicate_request()
-		if request != null
-		else null
-	)
+func invoke(request: GFPlatformBridgeRequest, adapter_id: StringName = &"") -> GFPlatformRequestHandle:
+	var canonical_request: GFPlatformBridgeRequest = (request.duplicate_request() if request != null else null)
 	if canonical_request == null or canonical_request.is_empty():
 		return _make_rejected_handle(
 			canonical_request,
@@ -443,12 +530,12 @@ func invoke(
 		"handle": null,
 		"reserved": true,
 	}
-	var resolution: Dictionary = _resolve_adapter(
-		canonical_request.contract_id,
-		normalized_adapter_id
-	)
+	var resolution: Dictionary = _resolve_adapter(canonical_request.contract_id, normalized_adapter_id)
 	var resolved_adapter_id: StringName = GFVariantData.get_option_string_name(resolution, "adapter_id")
-	request_started.emit(resolved_adapter_id, canonical_request.duplicate_request())
+	request_started.emit(
+		resolved_adapter_id,
+		canonical_request.duplicate_request()
+	)
 	var routing_error: StringName = GFVariantData.get_option_string_name(resolution, "error")
 	if routing_error != &"":
 		var _routing_reservation_erased: bool = _pending_requests.erase(request_key)
@@ -469,12 +556,13 @@ func invoke(
 		)
 		_emit_completed_handle(resolved_adapter_id, missing)
 		return missing
-	var handle: GFPlatformRequestHandle = adapter.invoke_from_runtime(
-		canonical_request,
-		started_at_msec
-	)
+	var handle: GFPlatformRequestHandle = adapter.invoke_from_runtime(canonical_request, started_at_msec)
 	if handle.is_pending():
-		_track_pending_handle(resolved_adapter_id, canonical_request, handle)
+		_track_pending_handle(
+			resolved_adapter_id,
+			canonical_request,
+			handle
+		)
 	else:
 		var _completed_reservation_erased: bool = _pending_requests.erase(request_key)
 		_emit_completed_handle(resolved_adapter_id, handle)
@@ -510,15 +598,20 @@ func invoke_contract(
 	if request_id == &"":
 		_request_serial += 1
 		request_id = StringName("gf_platform_%d" % _request_serial)
-	var request: GFPlatformBridgeRequest = GFPlatformBridgeRequest.new().configure(
-		request_id,
-		contract_id,
-		method_id,
-		payload,
-		GFVariantData.get_option_int(options, "timeout_msec"),
-		GFVariantData.get_option_dictionary(options, "metadata")
+	var request: GFPlatformBridgeRequest = (
+		GFPlatformBridgeRequest.new().configure(
+			request_id,
+			contract_id,
+			method_id,
+			payload,
+			GFVariantData.get_option_int(options, "timeout_msec"),
+			GFVariantData.get_option_dictionary(options, "metadata")
+		)
 	)
-	return invoke(request, GFVariantData.get_option_string_name(options, "adapter_id"))
+	return invoke(
+		request,
+		GFVariantData.get_option_string_name(options, "adapter_id")
+	)
 
 
 ## 取消等待中的请求。
@@ -594,10 +687,7 @@ func get_activation_intents() -> Array[GFPlatformActivationIntent]:
 ## @param intent_id: 该 Adapter 内的 Intent ID。
 ## [br]
 ## @return 找到时返回意图副本，否则返回 null。
-func consume_activation_intent(
-	adapter_id: StringName,
-	intent_id: StringName
-) -> GFPlatformActivationIntent:
+func consume_activation_intent(adapter_id: StringName, intent_id: StringName) -> GFPlatformActivationIntent:
 	var normalized_adapter_id: StringName = StringName(String(adapter_id).strip_edges())
 	var normalized_id: StringName = StringName(String(intent_id).strip_edges())
 	for index: int in range(_activation_intents.size()):
@@ -605,10 +695,7 @@ func consume_activation_intent(
 		if intent.adapter_id != normalized_adapter_id or intent.intent_id != normalized_id:
 			continue
 		_activation_intents.remove_at(index)
-		var intent_key: String = _make_activation_intent_key(
-			intent.adapter_id,
-			intent.intent_id
-		)
+		var intent_key: String = _make_activation_intent_key(intent.adapter_id, intent.intent_id)
 		var _pending_erased: bool = _pending_activation_ids.erase(intent_key)
 		return intent.duplicate_intent()
 	return null
@@ -625,10 +712,7 @@ func consume_activation_intent(
 ## @param intent_id: 该 Adapter 内的 Intent ID。
 ## [br]
 ## @return 找到并移除返回 true。
-func acknowledge_activation_intent(
-	adapter_id: StringName,
-	intent_id: StringName
-) -> bool:
+func acknowledge_activation_intent(adapter_id: StringName, intent_id: StringName) -> bool:
 	return consume_activation_intent(adapter_id, intent_id) != null
 
 
@@ -661,10 +745,18 @@ func clear_activation_intents(clear_dedupe_history: bool = false) -> void:
 func has_capability(capability_id: StringName, adapter_id: StringName = &"") -> bool:
 	if adapter_id != &"":
 		var selected: GFPlatformAdapter = _get_adapter(adapter_id)
-		return selected != null and selected.is_ready() and selected.get_context().has_capability(capability_id)
+		return (
+			selected != null
+			and selected.is_ready()
+			and selected.get_context().has_capability(capability_id)
+		)
 	for candidate_id: String in get_adapter_ids():
 		var candidate: GFPlatformAdapter = _get_adapter(StringName(candidate_id))
-		if candidate != null and candidate.is_ready() and candidate.get_context().has_capability(capability_id):
+		if (
+			candidate != null
+			and candidate.is_ready()
+			and candidate.get_context().has_capability(capability_id)
+		):
 			return true
 	return false
 
@@ -695,6 +787,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 规范化 Adapter ID 并从注册表取出类型匹配的 Adapter。
+## [br]
+## @api private
+## [br]
 func _get_adapter(adapter_id: StringName) -> GFPlatformAdapter:
 	var normalized_adapter_id: String = String(adapter_id).strip_edges()
 	if not _adapters.has(normalized_adapter_id):
@@ -706,6 +802,10 @@ func _get_adapter(adapter_id: StringName) -> GFPlatformAdapter:
 	return null
 
 
+## 规范化契约 ID 并返回支持者列表副本；未登记或类型不符时返回空数组。
+## [br]
+## @api private
+## [br]
 func _get_contract_candidates(contract_id: StringName) -> PackedStringArray:
 	var normalized_contract_id: String = String(contract_id).strip_edges()
 	if not _contract_candidates.has(normalized_contract_id):
@@ -717,6 +817,10 @@ func _get_contract_candidates(contract_id: StringName) -> PackedStringArray:
 	return PackedStringArray()
 
 
+## 按显式 Adapter、显式路由、唯一候选的顺序解析契约路由，并返回结构化失败信息。
+## [br]
+## @api private
+## [br]
 func _resolve_adapter(contract_id: StringName, explicit_adapter_id: StringName) -> Dictionary:
 	var normalized_contract: StringName = StringName(String(contract_id).strip_edges())
 	if normalized_contract == &"":
@@ -724,31 +828,68 @@ func _resolve_adapter(contract_id: StringName, explicit_adapter_id: StringName) 
 	if explicit_adapter_id != &"":
 		var explicit_adapter: GFPlatformAdapter = _get_adapter(explicit_adapter_id)
 		if explicit_adapter == null:
-			return _routing_failure(&"adapter_not_found", "Explicit platform adapter is not registered.", explicit_adapter_id)
+			return _routing_failure(
+				&"adapter_not_found",
+				"Explicit platform adapter is not registered.",
+				explicit_adapter_id
+			)
 		if not explicit_adapter.supports_contract(normalized_contract):
-			return _routing_failure(&"unsupported_contract", "Explicit platform adapter does not support the contract.", explicit_adapter_id)
-		return {"adapter_id": explicit_adapter_id, "error": &"", "message": ""}
+			return _routing_failure(
+				&"unsupported_contract",
+				"Explicit platform adapter does not support the contract.",
+				explicit_adapter_id
+			)
+		return {
+			"adapter_id": explicit_adapter_id,
+			"error": &"",
+			"message": "",
+		}
 	var routed_adapter_id: StringName = get_contract_route(normalized_contract)
 	if routed_adapter_id != &"":
 		var routed_adapter: GFPlatformAdapter = _get_adapter(routed_adapter_id)
 		if routed_adapter == null or not routed_adapter.supports_contract(normalized_contract):
-			return _routing_failure(&"stale_contract_route", "Configured platform route is no longer valid.", routed_adapter_id)
-		return {"adapter_id": routed_adapter_id, "error": &"", "message": ""}
+			return _routing_failure(
+				&"stale_contract_route",
+				"Configured platform route is no longer valid.",
+				routed_adapter_id
+			)
+		return {
+			"adapter_id": routed_adapter_id,
+			"error": &"",
+			"message": "",
+		}
 	var candidates: PackedStringArray = _get_contract_candidates(normalized_contract)
 	if candidates.is_empty():
 		return _routing_failure(&"unbound_contract", "No platform adapter supports the requested contract.")
 	if candidates.size() > 1:
-		return _routing_failure(
-			&"ambiguous_adapter",
-			"Multiple platform adapters support the contract; set an explicit route."
-		)
-	return {"adapter_id": StringName(candidates[0]), "error": &"", "message": ""}
+		return _routing_failure(&"ambiguous_adapter", "Multiple platform adapters support the contract; set an explicit route.")
+	return {
+		"adapter_id": StringName(candidates[0]),
+		"error": &"",
+		"message": "",
+	}
 
 
-func _routing_failure(error: StringName, message: String, adapter_id: StringName = &"") -> Dictionary:
-	return {"adapter_id": adapter_id, "error": error, "message": message}
+## 生成包含稳定错误码、人读说明和可选 Adapter ID 的路由结果字典。
+## [br]
+## @api private
+## [br]
+func _routing_failure(
+	error: StringName,
+	message: String,
+	adapter_id: StringName = &""
+) -> Dictionary:
+	return {
+		"adapter_id": adapter_id,
+		"error": error,
+		"message": message,
+	}
 
 
+## 创建并立即提交 Platform 层拒绝结果的请求句柄。
+## [br]
+## @api private
+## [br]
 func _make_rejected_handle(
 	request: GFPlatformBridgeRequest,
 	status: StringName,
@@ -764,6 +905,10 @@ func _make_rejected_handle(
 	return handle
 
 
+## 登记等待请求并连接一次性完成回调；连接失败时立即失败句柄、清理记录并发布结果。
+## [br]
+## @api private
+## [br]
 func _track_pending_handle(
 	adapter_id: StringName,
 	request: GFPlatformBridgeRequest,
@@ -780,14 +925,15 @@ func _track_pending_handle(
 		CONNECT_ONE_SHOT as Object.ConnectFlags
 	) as Error
 	if connect_error != OK:
-		var _failed: bool = handle.fail_from_platform_layer(
-			&"signal_connection_failed",
-			"Platform runtime could not track request completion."
-		)
+		var _failed: bool = handle.fail_from_platform_layer(&"signal_connection_failed", "Platform runtime could not track request completion.")
 		var _erased: bool = _pending_requests.erase(String(request.request_id))
 		_emit_completed_handle(adapter_id, handle)
 
 
+## 从 pending 表读取 request_id 对应记录并返回其中类型匹配的请求句柄。
+## [br]
+## @api private
+## [br]
 func _get_pending_handle(request_id: StringName) -> GFPlatformRequestHandle:
 	if not _pending_requests.has(String(request_id)):
 		return null
@@ -802,6 +948,10 @@ func _get_pending_handle(request_id: StringName) -> GFPlatformRequestHandle:
 	return null
 
 
+## 遍历待处理请求快照，对 deadline 已到且仍登记的句柄提交超时终态。
+## [br]
+## @api private
+## [br]
 func _expire_requests(now_msec: int) -> void:
 	for request_key: Variant in _pending_requests.keys().duplicate():
 		if not _pending_requests.has(request_key):
@@ -819,6 +969,10 @@ func _expire_requests(now_msec: int) -> void:
 			var _timed_out: bool = handle.timeout_from_platform_layer()
 
 
+## 在没有待处理请求时切换时钟；逐个更新 Adapter，任一拒绝时回滚此前已更新者。
+## [br]
+## @api private
+## [br]
 func _apply_clock(clock: GFClock, explicit: bool) -> bool:
 	if clock == null or not _pending_requests.is_empty():
 		return false
@@ -837,6 +991,10 @@ func _apply_clock(clock: GFClock, explicit: bool) -> bool:
 	return true
 
 
+## 遍历等待请求并取消属于指定 Adapter 的句柄。
+## [br]
+## @api private
+## [br]
 func _cancel_adapter_requests(adapter_id: StringName, reason: StringName) -> void:
 	for request_key: Variant in _pending_requests.keys().duplicate():
 		if not _pending_requests.has(request_key):
@@ -853,22 +1011,22 @@ func _cancel_adapter_requests(adapter_id: StringName, reason: StringName) -> voi
 			var _cancelled: bool = handle.cancel(reason)
 
 
+## 将 Adapter 状态、上下文、生命周期和激活意图信号绑定到 Runtime 转发回调。
+## [br]
+## @api private
+## [br]
 func _connect_adapter(adapter: GFPlatformAdapter) -> void:
 	var adapter_id: StringName = adapter.get_adapter_id()
-	var _state_connected: Error = adapter.state_changed.connect(
-		_on_adapter_state_changed.bind(adapter_id)
-	) as Error
-	var _context_connected: Error = adapter.context_changed.connect(
-		_on_adapter_context_changed.bind(adapter_id)
-	) as Error
-	var _lifecycle_connected: Error = adapter.lifecycle_event.connect(
-		_on_adapter_lifecycle_event.bind(adapter_id)
-	) as Error
-	var _activation_connected: Error = adapter.activation_intent.connect(
-		_on_adapter_activation_intent.bind(adapter_id)
-	) as Error
+	var _state_connected: Error = adapter.state_changed.connect(_on_adapter_state_changed.bind(adapter_id)) as Error
+	var _context_connected: Error = adapter.context_changed.connect(_on_adapter_context_changed.bind(adapter_id)) as Error
+	var _lifecycle_connected: Error = adapter.lifecycle_event.connect(_on_adapter_lifecycle_event.bind(adapter_id)) as Error
+	var _activation_connected: Error = adapter.activation_intent.connect(_on_adapter_activation_intent.bind(adapter_id)) as Error
 
 
+## 断开此前为该 Adapter 绑定的四个 Runtime 转发回调。
+## [br]
+## @api private
+## [br]
 func _disconnect_adapter(adapter: GFPlatformAdapter) -> void:
 	var adapter_id: StringName = adapter.get_adapter_id()
 	var state_callback: Callable = _on_adapter_state_changed.bind(adapter_id)
@@ -885,80 +1043,39 @@ func _disconnect_adapter(adapter: GFPlatformAdapter) -> void:
 		adapter.activation_intent.disconnect(activation_callback)
 
 
+## 若句柄已有结果，则发出携带该结果的 request_completed 信号。
+## [br]
+## @api private
+## [br]
 func _emit_completed_handle(adapter_id: StringName, handle: GFPlatformRequestHandle) -> void:
 	var result: GFPlatformBridgeResult = handle.get_result()
 	if result != null:
 		request_completed.emit(adapter_id, result)
 
 
-func _on_request_handle_completed(
-	result: GFPlatformBridgeResult,
-	adapter_id: StringName,
-	request_id: StringName
-) -> void:
-	var _erased: bool = _pending_requests.erase(String(request_id))
-	request_completed.emit(adapter_id, result.duplicate_result())
-
-
-func _on_adapter_state_changed(
-	previous_state: int,
-	current_state: int,
-	adapter_id: StringName
-) -> void:
-	adapter_state_changed.emit(adapter_id, previous_state, current_state)
-
-
-func _on_adapter_context_changed(
-	context: GFPlatformRuntimeContext,
-	adapter_id: StringName
-) -> void:
-	context_changed.emit(adapter_id, context.duplicate_context())
-
-
-func _on_adapter_lifecycle_event(
-	event: GFPlatformLifecycleEvent,
-	adapter_id: StringName
-) -> void:
-	lifecycle_event.emit(adapter_id, event.duplicate_event())
-
-
-func _on_adapter_activation_intent(
-	intent: GFPlatformActivationIntent,
-	adapter_id: StringName
-) -> void:
-	if intent == null or intent.is_empty() or intent.adapter_id != adapter_id:
-		return
-	var intent_key: String = _make_activation_intent_key(adapter_id, intent.intent_id)
-	if _pending_activation_ids.has(intent_key) or _seen_activation_ids.has(intent_key):
-		activation_intent_dropped.emit(adapter_id, intent.intent_id, &"duplicate")
-		return
-	_seen_activation_ids[intent_key] = true
-	var _seen_appended: bool = _seen_activation_order.append(intent_key)
-	_trim_seen_activation_ids()
-	if _activation_intents.size() >= _max_activation_intents:
-		var dropped: GFPlatformActivationIntent = _activation_intents.pop_front()
-		var dropped_key: String = _make_activation_intent_key(
-			dropped.adapter_id,
-			dropped.intent_id
-		)
-		var _pending_erased: bool = _pending_activation_ids.erase(dropped_key)
-		activation_intent_dropped.emit(dropped.adapter_id, dropped.intent_id, &"capacity")
-	_activation_intents.append(intent.duplicate_intent())
-	_pending_activation_ids[intent_key] = true
-	activation_intent_received.emit(adapter_id, intent.duplicate_intent())
-
-
+## 超出容量时先从队列头移除最旧意图及其 pending 身份，再逐项发出 capacity 丢弃信号。
+## [br]
+## @api private
+## [br]
 func _trim_activation_queue() -> void:
+	var dropped_intents: Array[GFPlatformActivationIntent] = []
 	while _activation_intents.size() > _max_activation_intents:
 		var dropped: GFPlatformActivationIntent = _activation_intents.pop_front()
-		var dropped_key: String = _make_activation_intent_key(
-			dropped.adapter_id,
-			dropped.intent_id
-		)
+		var dropped_key: String = _make_activation_intent_key(dropped.adapter_id, dropped.intent_id)
 		var _pending_erased: bool = _pending_activation_ids.erase(dropped_key)
-		activation_intent_dropped.emit(dropped.adapter_id, dropped.intent_id, &"capacity")
+		dropped_intents.append(dropped)
+	for dropped: GFPlatformActivationIntent in dropped_intents:
+		activation_intent_dropped.emit(
+			dropped.adapter_id,
+			dropped.intent_id,
+			&"capacity"
+		)
 
 
+## 超出历史容量时按接收顺序移除最旧 ID，并同步清理近期已见集合。
+## [br]
+## @api private
+## [br]
 func _trim_seen_activation_ids() -> void:
 	while _seen_activation_order.size() > _max_seen_activation_ids:
 		var oldest_id: String = _seen_activation_order[0]
@@ -966,15 +1083,103 @@ func _trim_seen_activation_ids() -> void:
 		var _erased: bool = _seen_activation_ids.erase(oldest_id)
 
 
-static func _make_activation_intent_key(
-	adapter_id: StringName,
-	intent_id: StringName
-) -> String:
+## 用长度前缀组合 Adapter ID 与 Intent ID，避免复合身份拼接碰撞。
+## [br]
+## @api private
+## [br]
+static func _make_activation_intent_key(adapter_id: StringName, intent_id: StringName) -> String:
 	var adapter_text: String = String(adapter_id)
 	var intent_text: String = String(intent_id)
-	return "%d:%s%d:%s" % [
-		adapter_text.length(),
-		adapter_text,
-		intent_text.length(),
-		intent_text,
-	]
+	return (
+		"%d:%s%d:%s"
+		% [
+			adapter_text.length(),
+			adapter_text,
+			intent_text.length(),
+			intent_text,
+		]
+	)
+
+
+# --- 信号处理函数 ---
+
+## 先移除 request_id 对应的待处理记录，再向 Runtime 监听者发送结果副本。
+## [br]
+## @api private
+func _on_request_handle_completed(
+	result: GFPlatformBridgeResult,
+	adapter_id: StringName,
+	request_id: StringName
+) -> void:
+	var _erased: bool = _pending_requests.erase(String(request_id))
+	request_completed.emit(
+		adapter_id,
+		result.duplicate_result()
+	)
+
+
+## 为 Adapter 状态通知补上注册时绑定的 adapter_id 后转发。
+## [br]
+## @api private
+func _on_adapter_state_changed(
+	previous_state: int,
+	current_state: int,
+	adapter_id: StringName
+) -> void:
+	adapter_state_changed.emit(
+		adapter_id,
+		previous_state,
+		current_state
+	)
+
+
+## 复制 Adapter 上下文后转发，避免 Runtime 监听者直接持有本次传入容器。
+## [br]
+## @api private
+func _on_adapter_context_changed(context: GFPlatformRuntimeContext, adapter_id: StringName) -> void:
+	context_changed.emit(
+		adapter_id,
+		context.duplicate_context()
+	)
+
+
+## 复制生命周期事件后附带绑定的 adapter_id 转发。
+## [br]
+## @api private
+func _on_adapter_lifecycle_event(event: GFPlatformLifecycleEvent, adapter_id: StringName) -> void:
+	lifecycle_event.emit(
+		adapter_id,
+		event.duplicate_event()
+	)
+
+
+## 拒绝无效、身份不匹配或已见过的意图；先记录去重身份并排队副本，容量修剪后仍在队列才通知。
+## [br]
+## @api private
+func _on_adapter_activation_intent(intent: GFPlatformActivationIntent, adapter_id: StringName) -> void:
+	if (
+		intent == null
+		or intent.is_empty()
+		or intent.adapter_id != adapter_id
+	):
+		return
+	var intent_key: String = _make_activation_intent_key(adapter_id, intent.intent_id)
+	if _pending_activation_ids.has(intent_key) or _seen_activation_ids.has(intent_key):
+		activation_intent_dropped.emit(
+			adapter_id,
+			intent.intent_id,
+			&"duplicate"
+		)
+		return
+	_seen_activation_ids[intent_key] = true
+	var _seen_appended: bool = _seen_activation_order.append(intent_key)
+	_trim_seen_activation_ids()
+	var queued_intent: GFPlatformActivationIntent = intent.duplicate_intent()
+	_activation_intents.append(queued_intent)
+	_pending_activation_ids[intent_key] = true
+	_trim_activation_queue()
+	if _activation_intents.has(queued_intent):
+		activation_intent_received.emit(
+			adapter_id,
+			queued_intent.duplicate_intent()
+		)

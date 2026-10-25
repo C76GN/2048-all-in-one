@@ -16,7 +16,14 @@ extends GFCancellationToken
 
 # --- 私有变量 ---
 
+## 尚未消费的取消清理回调；cancel() 逆序执行，complete() 直接丢弃。
+## [br]
+## @api private
 var _cleanup_callbacks: Array[Callable] = []
+
+## 作用域正常完成标记；取消请求已发生时 complete() 不会设置此值。
+## [br]
+## @api private
 var _completed: bool = false
 
 
@@ -68,7 +75,7 @@ func register_cleanup(cleanup_callback: Callable) -> bool:
 	if _completed:
 		return false
 	if not cleanup_callback.is_valid():
-		push_error("[GFAsyncScope] register_cleanup 失败：cleanup_callback 无效。")
+		push_error("[GFAsyncScope][async_scope.cleanup_callback_invalid] register_cleanup failed: cleanup_callback is invalid.")
 		return false
 	if is_cancel_requested():
 		var _cleanup_result: Variant = cleanup_callback.call()
@@ -129,10 +136,18 @@ func complete() -> void:
 
 # --- 私有/辅助方法 ---
 
+## 消费当前清理批次；调用前必须已提交取消状态。
+## 执行前清空成员队列，再逆序调用本批回调，避免回调重入修改本批集合。
+## [br]
+## @api private
 func _run_cleanup_callbacks() -> void:
 	var callbacks: Array[Callable] = _cleanup_callbacks.duplicate()
 	_cleanup_callbacks.clear()
-	for index: int in range(callbacks.size() - 1, -1, -1):
+	for index: int in range(
+		callbacks.size() - 1,
+		-1,
+		-1
+	):
 		var cleanup_callback: Callable = callbacks[index]
 		if cleanup_callback.is_valid():
 			var _cleanup_result: Variant = cleanup_callback.call()

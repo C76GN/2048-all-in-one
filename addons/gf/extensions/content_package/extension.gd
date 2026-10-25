@@ -4,6 +4,9 @@ extends GFInstaller
 
 # --- 常量 ---
 
+## Content Package 运行时工具脚本，用于查找和注册服务实例。
+## [br]
+## @api private
 const _GF_CONTENT_PACKAGE_UTILITY_SCRIPT = preload("res://addons/gf/extensions/content_package/runtime/gf_content_package_utility.gd")
 
 
@@ -21,4 +24,4 @@ func install(architecture: GFArchitecture, _scope: GFAsyncScope) -> void:
 		return
 	if architecture.get_local_utility(_GF_CONTENT_PACKAGE_UTILITY_SCRIPT) != null:
 		return
-	var _registered_content_package: bool = await architecture.register_utility_instance(_GF_CONTENT_PACKAGE_UTILITY_SCRIPT.new())
+	var _registered_content_package: bool = await (architecture.register_utility_instance(_GF_CONTENT_PACKAGE_UTILITY_SCRIPT.new()))

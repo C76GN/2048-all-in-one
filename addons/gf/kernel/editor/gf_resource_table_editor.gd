@@ -41,18 +41,29 @@ signal resource_selected(resource: Resource)
 ## @param new_value: 提交后的新值。
 ## [br]
 ## @schema new_value: Variant value after commit.
-signal cell_value_committed(resource: Resource, property: StringName, old_value: Variant, new_value: Variant)
+signal cell_value_committed(
+	resource: Resource,
+	property: StringName,
+	old_value: Variant,
+	new_value: Variant
+)
 
 ## 自动保存资源失败时发出。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param resource: 保存失败的资源。
 ## [br]
 ## @param path: 资源路径。
 ## [br]
 ## @param error: Godot 错误码。
-signal resource_save_failed(resource: Resource, path: String, error: Error)
+signal resource_save_failed(
+	resource: Resource,
+	path: String,
+	error: Error
+)
 
 ## 资源列表顺序变化后发出。
 ## [br]
@@ -102,10 +113,31 @@ const DEFAULT_MAX_SCAN_DEPTH: int = 32
 ## [br]
 ## @api public
 const DEFAULT_MAX_RESOURCE_PATHS: int = 10000
+
+## 为显示嵌套 Variant 单元格而生成 JSON 文本的 codec。
+## [br]
+## @api private
 const _GF_REPORT_VALUE_CODEC_SCRIPT = preload("res://addons/gf/kernel/core/gf_report_value_codec.gd")
+
+## 表格记录字段的类型化读取辅助脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
+
+## 读取 Object 属性声明与属性值的辅助脚本。
+## [br]
+## @api private
 const _OBJECT_PROPERTY_TOOLS = preload("res://addons/gf/kernel/core/gf_object_property_tools.gd")
+
+## 检查 Resource 脚本继承关系的辅助脚本。
+## [br]
+## @api private
 const _SCRIPT_TYPE_INSPECTOR = preload("res://addons/gf/kernel/core/gf_script_type_inspector.gd")
+
+## 构造多属性草稿字段控件的脚本。
+## [br]
+## @api private
+const _MULTI_PROPERTY_FIELD_SCRIPT = preload("res://addons/gf/kernel/editor/gf_editor_multi_property_field.gd")
 
 
 # --- 公共变量 ---
@@ -136,19 +168,209 @@ var sort_ascending: bool = true
 
 # --- 私有变量 ---
 
+## 表格当前管理的 Resource 序列。
+## [br]
+## @api private
 var _resources: Array[Resource] = []
+
+## 表格列对应的属性声明记录。
+## [br]
+## @api private
 var _columns: Array[Dictionary] = []
+
+## 过滤后可见行到 _resources 原始索引的映射。
+## [br]
+## @api private
 var _visible_row_indices: PackedInt32Array = PackedInt32Array()
+
+## 显示资源与属性值的 Tree 控件。
+## [br]
+## @api private
 var _tree: Tree = null
+
+## 多选编辑要使用的编辑器上下文。
+## [br]
+## @api private
+var _editor_context: GFEditorToolContext = null
+
+## 选择当前多选编辑属性的 OptionButton。
+## [br]
+## @api private
+var _multi_property_picker: OptionButton = null
+
+## 收集多选属性草稿的字段控件。
+## [br]
+## @api private
+var _multi_property_field: GFEditorMultiPropertyField = null
+
+## 应用多选属性草稿的按钮。
+## [br]
+## @api private
+var _multi_apply: Button = null
+
+## 取消多选属性草稿的按钮。
+## [br]
+## @api private
+var _multi_cancel: Button = null
+
+## 对失败事务执行显式恢复的按钮。
+## [br]
+## @api private
+var _multi_recover: Button = null
+
+## 显示多选编辑结果和恢复提示的标签。
+## [br]
+## @api private
+var _multi_result: Label = null
+
+## 需要保留供显式恢复入口操作的属性批量命令。
+## [br]
+## @api private
+var _multi_recovery_command: GFEditorPropertyBatchCommand = null
+
+## 当前在多选字段中选中的属性名。
+## [br]
+## @api private
+var _selected_property: StringName = &""
+
+## 最近一次多选应用、撤销、重做或恢复的报告。
+## [br]
+## @api private
+var _last_multi_edit_report: Dictionary = {}
+
+## 正在重建表格行期间的选择同步抑制标记。
+## [br]
+## @api private
+var _refreshing: bool = false
 
 
 # --- Godot 生命周期方法 ---
 
+## 进入就绪状态时确保资源表格树已建立。
+## [br]
+## @api private
 func _ready() -> void:
 	_ensure_tree()
 
 
 # --- 公共方法 ---
+
+## 设置多选编辑使用的编辑器上下文。必须提供有效 undo_manager 才可从 UI 应用草稿。
+## 替换上下文会取消草稿；已有历史动作仍由原管理器持有，且不保活面板。
+## 既有 commit_cell_value/commit_cell_values 等直接提交方法不受此设置影响。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param context: 编辑器工具上下文；null 使多选应用入口不可用。
+func set_editor_context(context: GFEditorToolContext) -> void:
+	_editor_context = context
+	_ensure_tree()
+	_multi_property_field.cancel_edit()
+	_update_multi_edit_buttons()
+	_reset_multi_edit_message()
+
+
+## 应用当前选择的属性草稿，形成一次可撤销的批量属性事务。
+## 无上下文、无草稿或预检失败不会写入。原生管理器回调失败时返回实际命令错误，
+## 但已经建立的原生历史动作可能仍然存在；需要恢复时保留 transaction_command。
+## 存在待恢复命令时不创建新动作，返回保留的失败报告。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 本次提交结果，并更新面板中的结果提示。
+## [br]
+## @schema return: Dictionary 包含 ok: bool、error: Error、status: String、transaction: Dictionary（GFEditorPropertyBatchCommand 报告）；仅需显式恢复时含 transaction_command: GFEditorPropertyBatchCommand。
+func apply_selected_property() -> Dictionary:
+	_ensure_tree()
+	if _multi_recovery_command != null:
+		_display_multi_edit_report()
+		return get_multi_edit_report()
+	if not _has_multi_edit_undo():
+		return _finish_multi_edit(ERR_UNCONFIGURED, "unconfigured")
+	var prepared: Dictionary = _multi_property_field.prepare_changes()
+	if prepared.get("ok") != true:
+		return _finish_multi_edit(ERR_INVALID_DATA, "invalid_selection")
+	var changes: Array[Dictionary] = []
+	var raw_changes: Variant = prepared.get("changes")
+	if raw_changes is Array:
+		var entries: Array = raw_changes
+		for entry: Variant in entries:
+			if entry is Dictionary:
+				var change: Dictionary = entry
+				changes.append(change)
+	if changes.is_empty():
+		return _finish_multi_edit(ERR_UNAVAILABLE, "empty_draft")
+	var command: _MultiEditCommand = _MultiEditCommand.new()
+	command._table_reference = weakref(self)
+	command._property = _selected_property
+	command._auto_save = auto_save_committed_resources
+	for change: Dictionary in changes:
+		var target_value: Variant = change.get("target")
+		if target_value is Resource:
+			var resource: Resource = target_value
+			if not command._resources.has(resource):
+				command._resources.append(resource)
+	var _configured: GFEditorPropertyBatchCommand = command.configure(
+		changes,
+		{ "command_name": "Edit Selected Resource Properties" }
+	)
+	var validation: Dictionary = command.validate()
+	if validation.get("ok") != true:
+		return _finish_multi_edit(
+			ERR_INVALID_DATA,
+			"preflight_failed",
+			command
+		)
+	var error: Error = _editor_context.commit_command(command)
+	if error == OK:
+		error = command.get_last_execute_error()
+	return _finish_multi_edit(
+		error,
+		"committed" if error == OK else "failed",
+		command
+	)
+
+
+## 恢复待处理事务最近一次失败尝试前的属性状态；不移动原生撤销历史的游标。
+## Undo 失败后的恢复仍保留命令的 executed 状态，调用方需重新执行真正的撤销。
+## 缺少有效上下文时保持待恢复句柄与属性不变，返回保留的失败报告。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 恢复结果；无待恢复命令时返回 ERR_UNAVAILABLE。
+## [br]
+## @schema return: Dictionary 与 apply_selected_property 返回结构相同；恢复失败仍保留 transaction_command，成功后移除此字段。
+func recover_pending_edit() -> Dictionary:
+	_ensure_tree()
+	if _multi_recovery_command == null:
+		return _finish_multi_edit(ERR_UNAVAILABLE, "no_recovery")
+	if not _has_multi_edit_undo():
+		_display_multi_edit_report()
+		return get_multi_edit_report()
+	var command: GFEditorPropertyBatchCommand = _multi_recovery_command
+	var _error: Error = command.recover()
+	return get_multi_edit_report()
+
+
+## 获取最近一次多选应用、Undo/Redo 或恢复的报告副本。
+## 成功写入继续发出 cell_value_committed；失败更新诊断而不发出成功通知。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 最近一次命令操作的结果；尚未提交时为空。待恢复句柄不会被取消、上下文替换或重绑定覆盖。
+## [br]
+## @schema return: Dictionary 与 apply_selected_property 返回结构相同。
+func get_multi_edit_report() -> Dictionary:
+	return _last_multi_edit_report.duplicate(true)
+
 
 ## 基于资源属性列表构建可编辑列声明。
 ## [br]
@@ -167,7 +389,11 @@ static func build_export_columns(resource: Resource, include_read_only: bool = f
 		return result
 
 	for property_info: Dictionary in _OBJECT_PROPERTY_TOOLS.get_property_infos(resource):
-		var usage: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(property_info, "usage", 0)
+		var usage: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			property_info,
+			"usage",
+			0
+		)
 		var has_storage: bool = (usage & PROPERTY_USAGE_STORAGE) != 0
 		var has_editor: bool = (usage & PROPERTY_USAGE_EDITOR) != 0
 		var read_only: bool = (usage & PROPERTY_USAGE_READ_ONLY) != 0
@@ -176,14 +402,32 @@ static func build_export_columns(resource: Resource, include_read_only: bool = f
 		if read_only and not include_read_only:
 			continue
 
-		result.append({
-			"name": _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(property_info, "name", &""),
-			"type": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(property_info, "type", TYPE_NIL),
-			"hint": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(property_info, "hint", PROPERTY_HINT_NONE),
-			"hint_string": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(property_info, "hint_string", ""),
-			"usage": usage,
-			"read_only": read_only,
-		})
+		result.append(
+			{
+				"name": _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+					property_info,
+					"name",
+					&""
+				),
+				"type": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+					property_info,
+					"type",
+					TYPE_NIL
+				),
+				"hint": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+					property_info,
+					"hint",
+					PROPERTY_HINT_NONE
+				),
+				"hint_string": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+					property_info,
+					"hint_string",
+					""
+				),
+				"usage": usage,
+				"read_only": read_only,
+			}
+		)
 	return result
 
 
@@ -206,8 +450,22 @@ static func scan_resource_paths(
 	options: Dictionary = {}
 ) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
-	var max_scan_depth: int = maxi(_GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "max_scan_depth", DEFAULT_MAX_SCAN_DEPTH), 0)
-	var max_resource_paths: int = maxi(_GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "max_resource_paths", DEFAULT_MAX_RESOURCE_PATHS), 0)
+	var max_scan_depth: int = maxi(
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			options,
+			"max_scan_depth",
+			DEFAULT_MAX_SCAN_DEPTH
+		),
+		0
+	)
+	var max_resource_paths: int = maxi(
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			options,
+			"max_resource_paths",
+			DEFAULT_MAX_RESOURCE_PATHS
+		),
+		0
+	)
 	var scan_state: Dictionary = _make_scan_state()
 	_scan_resource_paths_recursive(
 		root_path,
@@ -290,7 +548,10 @@ func set_search_text(query: String) -> void:
 		return
 	search_text = query
 	refresh()
-	resource_filter_changed.emit(search_text, _visible_row_indices.size())
+	resource_filter_changed.emit(
+		search_text,
+		_visible_row_indices.size()
+	)
 
 
 ## 获取当前可见资源行的原始索引。
@@ -332,11 +593,16 @@ func find_resource_index(resource: Resource) -> int:
 func sort_by_property(property: StringName = &"", ascending: bool = true) -> void:
 	sort_property = property
 	sort_ascending = ascending
-	_resources.sort_custom(func(left: Resource, right: Resource) -> bool:
-		var compare_result: int = _compare_resources_for_sort(left, right, property)
-		if compare_result == 0:
-			return false
-		return compare_result < 0 if ascending else compare_result > 0
+	_resources.sort_custom(
+		func(left: Resource, right: Resource) -> bool:
+			var compare_result: int = _compare_resources_for_sort(
+				left,
+				right,
+				property
+			)
+			if compare_result == 0:
+				return false
+			return compare_result < 0 if ascending else compare_result > 0
 	)
 	refresh()
 	resources_reordered.emit(get_resources())
@@ -356,7 +622,11 @@ func move_resource(from_index: int, to_index: int) -> bool:
 		return false
 	if _resources.is_empty():
 		return false
-	var target_index: int = clampi(to_index, 0, _resources.size() - 1)
+	var target_index: int = clampi(
+		to_index,
+		0,
+		_resources.size() - 1
+	)
 	if from_index == target_index:
 		return true
 
@@ -412,6 +682,8 @@ func remove_resource(row_index: int) -> Resource:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param row_index: 资源行索引。
 ## [br]
 ## @param deep: 是否深拷贝子资源。
@@ -419,7 +691,11 @@ func remove_resource(row_index: int) -> Resource:
 ## @param insert_after: 为 true 时插入到当前资源之后，否则插入到当前位置。
 ## [br]
 ## @return 复制出的资源；无效索引返回 null。
-func duplicate_resource(row_index: int, deep: bool = false, insert_after: bool = true) -> Resource:
+func duplicate_resource(
+	row_index: int,
+	deep: bool = false,
+	insert_after: bool = true
+) -> Resource:
 	if row_index < 0 or row_index >= _resources.size():
 		return null
 	var source: Resource = _resources[row_index]
@@ -453,12 +729,20 @@ func duplicate_resource(row_index: int, deep: bool = false, insert_after: bool =
 ## @schema new_value: Variant value assigned to the resource property.
 ## [br]
 ## @return 提交成功返回 true。
-func commit_cell_value(row_index: int, property: StringName, new_value: Variant) -> bool:
-	var report: Dictionary = commit_cell_values([{
-		"row_index": row_index,
-		"property": property,
-		"new_value": new_value,
-	}])
+func commit_cell_value(
+	row_index: int,
+	property: StringName,
+	new_value: Variant
+) -> bool:
+	var report: Dictionary = commit_cell_values(
+		[
+			{
+				"row_index": row_index,
+				"property": property,
+				"new_value": new_value,
+			},
+		]
+	)
 	return _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "ok")
 
 
@@ -480,10 +764,18 @@ func commit_cell_value(row_index: int, property: StringName, new_value: Variant)
 ## @schema new_value: Variant value assigned to the resource property.
 ## [br]
 ## @return 提交成功返回 true。
-func commit_visible_cell_value(visible_row_index: int, property: StringName, new_value: Variant) -> bool:
+func commit_visible_cell_value(
+	visible_row_index: int,
+	property: StringName,
+	new_value: Variant
+) -> bool:
 	if visible_row_index < 0 or visible_row_index >= _visible_row_indices.size():
 		return false
-	return commit_cell_value(_visible_row_indices[visible_row_index], property, new_value)
+	return commit_cell_value(
+		_visible_row_indices[visible_row_index],
+		property,
+		new_value
+	)
 
 
 ## 批量提交资源行单元格值。
@@ -539,13 +831,21 @@ func commit_visible_cell_values(changes: Array[Dictionary]) -> Dictionary:
 ## @api public
 func refresh() -> void:
 	_ensure_tree()
+	_refreshing = true
 	_rebuild_visible_row_indices()
 	_tree.clear()
 	_tree.columns = _columns.size() + 1
 	_tree.set_column_title(0, "Resource")
 	for column_index: int in range(_columns.size()):
 		var column: Dictionary = _columns[column_index]
-		_tree.set_column_title(column_index + 1, _GF_VARIANT_ACCESS_SCRIPT.get_option_string(column, "name", ""))
+		_tree.set_column_title(
+			column_index + 1,
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+				column,
+				"name",
+				""
+			)
+		)
 
 	var root: TreeItem = _tree.create_item()
 	for row_index: int in _visible_row_indices:
@@ -554,29 +854,222 @@ func refresh() -> void:
 			continue
 		var item: TreeItem = _tree.create_item(root)
 		item.set_metadata(0, row_index)
-		item.set_text(0, _resource_label(resource, row_index))
+		item.set_text(
+			0,
+			_resource_label(resource, row_index)
+		)
 		for column_index: int in range(_columns.size()):
 			var column: Dictionary = _columns[column_index]
-			var property: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(column, "name", &"")
-			var value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(resource, NodePath(String(property)))
-			item.set_text(column_index + 1, _format_cell_value(value))
+			var property: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+				column,
+				"name",
+				&""
+			)
+			var value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(
+				resource,
+				NodePath(String(property))
+			)
+			item.set_text(
+				column_index + 1,
+				_format_cell_value(value)
+			)
+	_refreshing = false
+	_rebuild_multi_property_picker()
+	_sync_multi_edit_selection()
 
 
 # --- 私有/辅助方法 ---
 
+## 按需创建 Tree、多选字段、属性选择器、结果标签与按钮，并连接各自信号。
+## 控件已存在时直接返回。
+## [br]
+## @api private
 func _ensure_tree() -> void:
 	if _tree != null:
 		return
 
 	_tree = Tree.new()
+	_tree.name = "ResourceTree"
 	_tree.hide_root = true
+	_tree.select_mode = Tree.SELECT_MULTI
 	_tree.column_titles_visible = true
 	_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var _connect_result_523: Variant = _tree.item_selected.connect(_on_tree_item_selected)
+	var _multi_connection: int = _tree.multi_selected.connect(_on_tree_multi_selected)
 	add_child(_tree)
+	_multi_property_picker = OptionButton.new()
+	_multi_property_picker.name = "MultiPropertyPicker"
+	var _property_connection: int = _multi_property_picker.item_selected.connect(_on_multi_property_selected)
+	add_child(_multi_property_picker)
+	_multi_property_field = _MULTI_PROPERTY_FIELD_SCRIPT.new()
+	_multi_property_field.name = "MultiPropertyField"
+	var _draft_connection: int = _multi_property_field.draft_changed.connect(_update_multi_edit_buttons)
+	add_child(_multi_property_field)
+	var buttons: HBoxContainer = HBoxContainer.new()
+	_multi_apply = Button.new()
+	_multi_apply.name = "ApplyMultiEdit"
+	_multi_apply.text = "应用"
+	var _apply_connection: int = _multi_apply.pressed.connect(_on_multi_apply_pressed)
+	buttons.add_child(_multi_apply)
+	_multi_cancel = Button.new()
+	_multi_cancel.name = "CancelMultiEdit"
+	_multi_cancel.text = "取消"
+	var _cancel_connection: int = _multi_cancel.pressed.connect(_on_multi_cancel_pressed)
+	buttons.add_child(_multi_cancel)
+	_multi_recover = Button.new()
+	_multi_recover.name = "RecoverMultiEdit"
+	_multi_recover.text = "恢复编辑"
+	_multi_recover.tooltip_text = "恢复失败尝试前的属性状态，然后再继续编辑。"
+	_multi_recover.visible = false
+	var _recover_connection: int = _multi_recover.pressed.connect(_on_multi_recover_pressed)
+	buttons.add_child(_multi_recover)
+	add_child(buttons)
+	_multi_result = Label.new()
+	_multi_result.name = "MultiEditResult"
+	add_child(_multi_result)
+	_sync_multi_edit_selection()
 
 
+## 从列记录重建属性选择项，优先保留原选择；无原选择时选首项。
+## [br]
+## @api private
+func _rebuild_multi_property_picker() -> void:
+	_multi_property_picker.clear()
+	for column: Dictionary in _columns:
+		var property: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(column, "name")
+		if property.is_empty():
+			continue
+		_multi_property_picker.add_item(property)
+	var selected: int = -1
+	for index: int in range(_multi_property_picker.item_count):
+		if _multi_property_picker.get_item_text(index) == String(_selected_property):
+			selected = index
+	if selected < 0 and _multi_property_picker.item_count > 0:
+		selected = 0
+	_multi_property_picker.select(selected)
+	_selected_property = StringName(_multi_property_picker.get_item_text(selected)) if selected >= 0 else &""
+
+
+## 从 Tree 当前多选项提取有效资源目标并配置草稿字段；刷新中或字段未创建时不处理。
+## [br]
+## @api private
+func _sync_multi_edit_selection() -> void:
+	if _refreshing or _multi_property_field == null:
+		return
+	var targets: Array[Object] = []
+	var item: TreeItem = _tree.get_next_selected(null)
+	while item != null:
+		var row_value: Variant = item.get_metadata(0)
+		if row_value is int:
+			var row_index: int = row_value
+			if row_index >= 0 and row_index < _resources.size():
+				targets.append(_resources[row_index])
+		item = _tree.get_next_selected(item)
+	_multi_property_field.configure(targets, _selected_property)
+	if _multi_result != null:
+		_reset_multi_edit_message()
+
+
+## 仅当编辑器上下文存在且其 UndoRedo 管理器仍有效时返回 true。
+## [br]
+## @api private
+func _has_multi_edit_undo() -> bool:
+	return _editor_context != null and is_instance_valid(_editor_context.undo_manager)
+
+
+## 按草稿状态、Undo 可用性和待恢复命令更新应用、取消、恢复按钮。
+## [br]
+## @api private
+func _update_multi_edit_buttons() -> void:
+	if _multi_apply == null:
+		return
+	var snapshot: Dictionary = _multi_property_field.get_snapshot()
+	var editable: bool = snapshot.get("status") in ["uniform", "mixed"]
+	var dirty: bool = snapshot.get("dirty") == true
+	_multi_apply.disabled = (
+		not (
+			editable
+			and dirty
+			and _has_multi_edit_undo()
+		)
+		or _multi_recovery_command != null
+	)
+	_multi_cancel.disabled = not dirty
+	if _multi_recover != null:
+		_multi_recover.visible = _multi_recovery_command != null
+		_multi_recover.disabled = not _has_multi_edit_undo()
+
+
+## 汇总多选编辑结果并维护待恢复命令；已有其他命令等待恢复时保留其报告。仅在成功且允许清除草稿时结束编辑，再同步状态和按钮。
+## [br]
+## @api private
+func _finish_multi_edit(
+	error: Error,
+	status: String,
+	command: GFEditorPropertyBatchCommand = null,
+	clear_draft: bool = true
+) -> Dictionary:
+	if _multi_recovery_command != null and command != _multi_recovery_command:
+		_display_multi_edit_report()
+		_update_multi_edit_buttons()
+		return get_multi_edit_report()
+	var transaction: Dictionary = command.get_transaction_report() if command != null else {}
+	_last_multi_edit_report = {
+		"ok": error == OK,
+		"error": error,
+		"status": status,
+		"transaction": transaction,
+	}
+	if transaction.get("recovery_required") == true:
+		_multi_recovery_command = command
+		_last_multi_edit_report["transaction_command"] = command
+	elif _multi_recovery_command == command:
+		_multi_recovery_command = null
+	if error == OK and clear_draft:
+		_multi_property_field.cancel_edit()
+	_display_multi_edit_report()
+	_update_multi_edit_buttons()
+	return get_multi_edit_report()
+
+
+## 保留恢复中事务的报告；否则根据 Undo 管理器是否可用更新空状态提示。
+## [br]
+## @api private
+func _reset_multi_edit_message() -> void:
+	if _multi_recovery_command != null:
+		_display_multi_edit_report()
+	else:
+		_multi_result.text = "" if _has_multi_edit_undo() else "请提供带 UndoRedo 管理器的编辑器上下文后应用。"
+
+
+## 按最近报告更新状态文本；待恢复命令存在时追加暂停提示。
+## [br]
+## @api private
+func _display_multi_edit_report() -> void:
+	if _last_multi_edit_report.get("ok") == true:
+		var status: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(_last_multi_edit_report, "status")
+		match status:
+			"reverted":
+				_multi_result.text = "已撤销。"
+			"recovered":
+				_multi_result.text = "已恢复失败尝试前的属性状态。"
+			_:
+				_multi_result.text = "已应用。"
+	else:
+		var error: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(_last_multi_edit_report, "error") as Error
+		var status: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(_last_multi_edit_report, "status")
+		_multi_result.text = (
+			"属性事务失败：%s（%s）。"
+			% [status, error_string(error)]
+		)
+	if _multi_recovery_command != null:
+		_multi_result.text += "请先恢复编辑；新的应用已暂停。"
+
+
+## 先验证全部行、属性和值，再构建一次属性批量命令执行；预检失败不修改资源，执行失败保留恢复所需命令，成功时发送变化通知并按设置保存资源。
+## [br]
+## @api private
 func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible_rows: bool) -> Dictionary:
 	var command_changes: Array[Dictionary] = []
 	var errors: Array[Dictionary] = []
@@ -586,43 +1079,56 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 			0,
 			[],
 			[],
-			{
-				"status": GFEditorPropertyBatchCommand.STATUS_COMMITTED,
-				"error": OK,
-			}
+			{ "status": GFEditorPropertyBatchCommand.STATUS_COMMITTED, "error": OK, }
 		)
 
 	for change_index: int in range(changes.size()):
 		var change: Dictionary = changes[change_index]
-		var property: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(change, "property", &"")
+		var property: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			change,
+			"property",
+			&""
+		)
 		var row_index: int = -1
 		var visible_row_index: int = -1
 		if use_visible_rows:
-			visible_row_index = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(change, "visible_row_index", -1)
+			visible_row_index = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				change,
+				"visible_row_index",
+				-1
+			)
 			if visible_row_index < 0 or visible_row_index >= _visible_row_indices.size():
-				errors.append(_make_resource_commit_error(
-					change_index,
-					&"invalid_visible_row_index",
-					-1,
-					property,
-					{ "visible_row_index": visible_row_index }
-				))
+				errors.append(
+					_make_resource_commit_error(
+						change_index,
+						&"invalid_visible_row_index",
+						-1,
+						property,
+						{ "visible_row_index": visible_row_index }
+					)
+				)
 				continue
 			row_index = _visible_row_indices[visible_row_index]
 		else:
-			row_index = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(change, "row_index", -1)
+			row_index = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				change,
+				"row_index",
+				-1
+			)
 
 		if not _has_option_key(change, &"new_value"):
 			var missing_value_context: Dictionary = {}
 			if use_visible_rows:
 				missing_value_context["visible_row_index"] = visible_row_index
-			errors.append(_make_resource_commit_error(
-				change_index,
-				&"missing_new_value",
-				row_index,
-				property,
-				missing_value_context
-			))
+			errors.append(
+				_make_resource_commit_error(
+					change_index,
+					&"missing_new_value",
+					row_index,
+					property,
+					missing_value_context
+				)
+			)
 			continue
 
 		var new_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "new_value")
@@ -630,50 +1136,58 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 			var invalid_row_context: Dictionary = {}
 			if use_visible_rows:
 				invalid_row_context["visible_row_index"] = visible_row_index
-			errors.append(_make_resource_commit_error(
-				change_index,
-				&"invalid_row_index",
-				row_index,
-				property,
-				invalid_row_context
-			))
+			errors.append(
+				_make_resource_commit_error(
+					change_index,
+					&"invalid_row_index",
+					row_index,
+					property,
+					invalid_row_context
+				)
+			)
 			continue
 		if property == &"":
 			var missing_property_context: Dictionary = {}
 			if use_visible_rows:
 				missing_property_context["visible_row_index"] = visible_row_index
-			errors.append(_make_resource_commit_error(
-				change_index,
-				&"missing_property",
-				row_index,
-				property,
-				missing_property_context
-			))
+			errors.append(
+				_make_resource_commit_error(
+					change_index,
+					&"missing_property",
+					row_index,
+					property,
+					missing_property_context
+				)
+			)
 			continue
 		var resource: Resource = _resources[row_index]
 		if resource == null:
 			var missing_resource_context: Dictionary = {}
 			if use_visible_rows:
 				missing_resource_context["visible_row_index"] = visible_row_index
-			errors.append(_make_resource_commit_error(
-				change_index,
-				&"missing_resource",
-				row_index,
-				property,
-				missing_resource_context
-			))
+			errors.append(
+				_make_resource_commit_error(
+					change_index,
+					&"missing_resource",
+					row_index,
+					property,
+					missing_resource_context
+				)
+			)
 			continue
 		if not _OBJECT_PROPERTY_TOOLS.has_property(resource, property):
 			var unknown_property_context: Dictionary = {}
 			if use_visible_rows:
 				unknown_property_context["visible_row_index"] = visible_row_index
-			errors.append(_make_resource_commit_error(
-				change_index,
-				&"unknown_property",
-				row_index,
-				property,
-				unknown_property_context
-			))
+			errors.append(
+				_make_resource_commit_error(
+					change_index,
+					&"unknown_property",
+					row_index,
+					property,
+					unknown_property_context
+				)
+			)
 			continue
 
 		var change_metadata: Dictionary = {
@@ -683,22 +1197,21 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 		}
 		if use_visible_rows:
 			change_metadata["visible_row_index"] = visible_row_index
-		command_changes.append({
-			"target": resource,
-			"property_name": property,
-			"new_value": new_value,
-			"metadata": change_metadata,
-		})
+		command_changes.append(
+			{
+				"target": resource,
+				"property_name": property,
+				"new_value": new_value,
+				"metadata": change_metadata,
+			}
+		)
 
 	if not errors.is_empty():
 		return _make_resource_commit_batch_result(
 			changes.size(),
 			[],
 			errors,
-			{
-				"status": &"preflight_failed",
-				"error": ERR_INVALID_DATA,
-			}
+			{ "status": &"preflight_failed", "error": ERR_INVALID_DATA, }
 		)
 
 	var command: GFEditorPropertyBatchCommand = GFEditorPropertyBatchCommand.new()
@@ -706,9 +1219,7 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 		command_changes,
 		{
 			"command_name": "Edit Resource Table Cells",
-			"metadata": {
-				"source": &"GFResourceTableEditor",
-			},
+			"metadata": { "source": &"GFResourceTableEditor", },
 		}
 	)
 	var transaction_error: Error = command.execute()
@@ -716,23 +1227,20 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 	if transaction_error != OK:
 		errors = _make_resource_transaction_errors(transaction_report)
 		if errors.is_empty():
-			errors.append(_make_resource_commit_error(
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-					transaction_report,
-					"failed_index",
-					-1
-				),
-				&"transaction_failed",
-				-1,
-				&"",
-				{
-					"message": "Resource property transaction failed.",
-				}
-			))
-		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			transaction_report,
-			"recovery_required"
-		):
+			errors.append(
+				_make_resource_commit_error(
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						transaction_report,
+						"failed_index",
+						-1
+					),
+					&"transaction_failed",
+					-1,
+					&"",
+					{ "message": "Resource property transaction failed.", }
+				)
+			)
+		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(transaction_report, "recovery_required"):
 			refresh()
 		return _make_resource_commit_batch_result(
 			changes.size(),
@@ -742,9 +1250,7 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 			command
 		)
 
-	var committed: Array[Dictionary] = _make_resource_committed_reports(
-		transaction_report
-	)
+	var committed: Array[Dictionary] = _make_resource_committed_reports(transaction_report)
 	var changed_reports: Array[Dictionary] = []
 	for report: Dictionary in committed:
 		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "changed"):
@@ -763,14 +1269,12 @@ func _commit_resource_cell_value_changes(changes: Array[Dictionary], use_visible
 	)
 
 
-func _make_resource_transaction_errors(
-	transaction_report: Dictionary
-) -> Array[Dictionary]:
+## 将事务报告的 issues 转成表格提交错误，并从 metadata 还原行、属性和可见行信息。
+## [br]
+## @api private
+func _make_resource_transaction_errors(transaction_report: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var issues_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		transaction_report,
-		"issues"
-	)
+	var issues_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(transaction_report, "issues")
 	if not (issues_value is Array):
 		return result
 	var issues: Array = issues_value
@@ -778,9 +1282,7 @@ func _make_resource_transaction_errors(
 		if not (issue_value is Dictionary):
 			continue
 		var issue: Dictionary = issue_value
-		var issue_metadata: Dictionary = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(issue, "metadata")
-		)
+		var issue_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(issue, "metadata")
 		var error_context: Dictionary = {
 			"message": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 				issue,
@@ -789,47 +1291,49 @@ func _make_resource_transaction_errors(
 			),
 		}
 		if _has_option_key(issue_metadata, &"visible_row_index"):
-			error_context["visible_row_index"] = (
+			error_context["visible_row_index"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				issue_metadata,
+				"visible_row_index",
+				-1
+			)
+		result.append(
+			_make_resource_commit_error(
 				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 					issue_metadata,
-					"visible_row_index",
+					"change_index",
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						issue,
+						"index",
+						-1
+					)
+				),
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+					issue,
+					"kind",
+					&"transaction_failed"
+				),
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+					issue_metadata,
+					"row_index",
 					-1
-				)
+				),
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+					issue_metadata,
+					"property",
+					&""
+				),
+				error_context
 			)
-		result.append(_make_resource_commit_error(
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-				issue_metadata,
-				"change_index",
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(issue, "index", -1)
-			),
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				issue,
-				"kind",
-				&"transaction_failed"
-			),
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-				issue_metadata,
-				"row_index",
-				-1
-			),
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				issue_metadata,
-				"property",
-				&""
-			),
-			error_context
-		))
+		)
 	return result
 
 
-func _make_resource_committed_reports(
-	transaction_report: Dictionary
-) -> Array[Dictionary]:
+## 将事务 entries 中目标为 Resource 的项转成提交成功记录，并附上变更索引。
+## [br]
+## @api private
+func _make_resource_committed_reports(transaction_report: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var entries_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		transaction_report,
-		"entries"
-	)
+	var entries_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(transaction_report, "entries")
 	if not (entries_value is Array):
 		return result
 	var entries: Array = entries_value
@@ -837,30 +1341,17 @@ func _make_resource_committed_reports(
 		if not (entry_value is Dictionary):
 			continue
 		var entry: Dictionary = entry_value
-		var entry_metadata: Dictionary = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(entry, "metadata")
-		)
-		var resource_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			entry,
-			"target"
-		)
+		var entry_metadata: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(entry, "metadata")
+		var resource_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "target")
 		if not (resource_value is Resource):
 			continue
 		var resource: Resource = resource_value
-		var old_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+		var old_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "old_value")
+		var new_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "new_value")
+		var entry_status: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
 			entry,
-			"old_value"
-		)
-		var new_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			entry,
-			"new_value"
-		)
-		var entry_status: StringName = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				entry,
-				"status",
-				&""
-			)
+			"status",
+			&""
 		)
 		var report: Dictionary = _make_resource_cell_commit_success(
 			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
@@ -884,26 +1375,34 @@ func _make_resource_committed_reports(
 			-1
 		)
 		if _has_option_key(entry_metadata, &"visible_row_index"):
-			report["visible_row_index"] = (
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-					entry_metadata,
-					"visible_row_index",
-					-1
-				)
+			report["visible_row_index"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				entry_metadata,
+				"visible_row_index",
+				-1
 			)
 		result.append(report)
 	return result
 
 
+## 从提交报告读取资源、属性和新旧值，并发出单元格提交信号。
+## [br]
+## @api private
 func _emit_resource_cell_value_committed(report: Dictionary) -> void:
 	cell_value_committed.emit(
 		_get_report_resource(report),
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(report, "property", &""),
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			report,
+			"property",
+			&""
+		),
 		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(report, "old_value"),
 		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(report, "new_value")
 	)
 
 
+## 自动保存开启时按 Resource instance ID 去重，再尝试保存已变化资源。
+## [br]
+## @api private
 func _save_changed_resources_if_requested(changed_reports: Array[Dictionary]) -> void:
 	if not auto_save_committed_resources:
 		return
@@ -920,6 +1419,9 @@ func _save_changed_resources_if_requested(changed_reports: Array[Dictionary]) ->
 		_save_resource_if_requested(resource)
 
 
+## 汇总成功、未变化和失败计数并组装批量提交报告；仅需恢复时包含命令句柄。
+## [br]
+## @api private
 func _make_resource_commit_batch_result(
 	requested_count: int,
 	committed: Array[Dictionary],
@@ -949,31 +1451,20 @@ func _make_resource_commit_batch_result(
 		"unchanged_count": unchanged_count,
 		"failed_count": _count_resource_commit_failed_indices(errors),
 		"issue_count": errors.size(),
-		"rolled_back": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			transaction_report,
-			"rolled_back"
-		),
-		"recovery_required": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			transaction_report,
-			"recovery_required"
-		),
+		"rolled_back": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(transaction_report, "rolled_back"),
+		"recovery_required": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(transaction_report, "recovery_required"),
 		"committed": committed,
 		"errors": errors,
 	}
-	if (
-		transaction_command != null
-		and _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			result,
-			"recovery_required"
-		)
-	):
+	if (transaction_command != null and (_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(result, "recovery_required"))):
 		result["transaction_command"] = transaction_command
 	return result
 
 
-func _count_resource_commit_failed_indices(
-	errors: Array[Dictionary]
-) -> int:
+## 统计错误报告中不同 index 的数量。
+## [br]
+## @api private
+func _count_resource_commit_failed_indices(errors: Array[Dictionary]) -> int:
 	var failed_indices: Dictionary = {}
 	for error: Dictionary in errors:
 		var index: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
@@ -985,6 +1476,9 @@ func _count_resource_commit_failed_indices(
 	return failed_indices.size()
 
 
+## 组装单个成功项的资源、属性、新旧值及 changed 标记。
+## [br]
+## @api private
 func _make_resource_cell_commit_success(
 	row_index: int,
 	resource: Resource,
@@ -1004,6 +1498,9 @@ func _make_resource_cell_commit_success(
 	}
 
 
+## 组装带索引、原因、信息、行号与属性的错误项，并可附带 visible_row_index。
+## [br]
+## @api private
 func _make_resource_commit_error(
 	change_index: int,
 	reason: StringName,
@@ -1014,15 +1511,26 @@ func _make_resource_commit_error(
 	var error: Dictionary = {
 		"index": change_index,
 		"reason": reason,
-		"message": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(extra_fields, "message", String(reason)),
+		"message": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			extra_fields,
+			"message",
+			String(reason)
+		),
 		"row_index": row_index,
 		"property": property,
 	}
 	if _has_option_key(extra_fields, &"visible_row_index"):
-		error["visible_row_index"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(extra_fields, "visible_row_index", -1)
+		error["visible_row_index"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			extra_fields,
+			"visible_row_index",
+			-1
+		)
 	return error
 
 
+## 从报告的 resource 字段读取 Resource；字段类型不符时返回 null。
+## [br]
+## @api private
 func _get_report_resource(report: Dictionary) -> Resource:
 	var resource_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(report, "resource")
 	if resource_value is Resource:
@@ -1031,6 +1539,9 @@ func _get_report_resource(report: Dictionary) -> Resource:
 	return null
 
 
+## 检查字典键是否以原类型存在，并为 String 与 StringName 互换补做一次检查。
+## [br]
+## @api private
 func _has_option_key(options: Dictionary, key: Variant) -> bool:
 	if options.has(key):
 		return true
@@ -1043,16 +1554,26 @@ func _has_option_key(options: Dictionary, key: Variant) -> bool:
 	return false
 
 
+## 按当前搜索条件重建可见行索引，索引保留其在 _resources 中的原始位置。
+## [br]
+## @api private
 func _rebuild_visible_row_indices() -> void:
 	_visible_row_indices = PackedInt32Array()
 	for row_index: int in range(_resources.size()):
 		var resource: Resource = _resources[row_index]
 		if resource == null:
 			continue
-		if _resource_matches_search(resource, row_index, search_text):
+		if _resource_matches_search(
+			resource,
+			row_index,
+			search_text
+		):
 			var _append_result_534: Variant = _visible_row_indices.append(row_index)
 
 
+## 递归打开目录，跳过点开头子目录并收集扩展名匹配路径；每层受深度和总量预算控制。
+## [br]
+## @api private
 static func _scan_resource_paths_recursive(
 	root_path: String,
 	extensions: PackedStringArray,
@@ -1077,10 +1598,18 @@ static func _scan_resource_paths_recursive(
 			_warn_resource_path_limit(max_resource_paths, scan_state)
 			break
 
-		var path: String = "%s/%s" % [root_path.trim_suffix("/"), file_name]
+		var path: String = (
+			"%s/%s"
+			% [root_path.trim_suffix("/"), file_name]
+		)
 		if dir.current_is_dir():
 			if not file_name.begins_with("."):
-				if _can_scan_deeper(path, depth, max_scan_depth, scan_state):
+				if _can_scan_deeper(
+					path,
+					depth,
+					max_scan_depth,
+					scan_state
+				):
 					_scan_resource_paths_recursive(
 						path,
 						extensions,
@@ -1098,24 +1627,42 @@ static func _scan_resource_paths_recursive(
 	dir.list_dir_end()
 
 
-static func _can_scan_deeper(path: String, current_depth: int, max_scan_depth: int, scan_state: Dictionary) -> bool:
+## 深度无限或当前深度尚小于上限时允许进入子目录，否则触发一次深度警告。
+## [br]
+## @api private
+static func _can_scan_deeper(
+	path: String,
+	current_depth: int,
+	max_scan_depth: int,
+	scan_state: Dictionary
+) -> bool:
 	if max_scan_depth <= 0 or current_depth < max_scan_depth:
 		return true
-	_warn_scan_depth_limit(path, max_scan_depth, scan_state)
+	_warn_scan_depth_limit(
+		path,
+		max_scan_depth,
+		scan_state
+	)
 	return false
 
 
+## 路径上限非正数表示不限制；否则仅当当前数量低于上限时允许继续收集。
+## [br]
+## @api private
 static func _can_collect_more_resource_paths(result: PackedStringArray, max_resource_paths: int) -> bool:
 	return max_resource_paths <= 0 or result.size() < max_resource_paths
 
 
+## 创建用于记录路径数与深度警告是否已发出的状态字典。
+## [br]
+## @api private
 static func _make_scan_state() -> Dictionary:
-	return {
-		"count_warning_emitted": false,
-		"depth_warning_emitted": false,
-	}
+	return { "count_warning_emitted": false, "depth_warning_emitted": false, }
 
 
+## 从非 null Resource 读取附加脚本，仅在结果是 Script 时返回脚本。
+## [br]
+## @api private
 static func _get_resource_script_or_null(resource: Resource) -> Script:
 	if resource == null:
 		return null
@@ -1125,20 +1672,36 @@ static func _get_resource_script_or_null(resource: Resource) -> Script:
 	return null
 
 
+## 路径上限为正且本次尚未告警时，置位计数标记并发出一次上限警告。
+## [br]
+## @api private
 static func _warn_resource_path_limit(max_resource_paths: int, scan_state: Dictionary) -> void:
 	if max_resource_paths <= 0 or _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(scan_state, "count_warning_emitted"):
 		return
 	scan_state["count_warning_emitted"] = true
-	push_warning("[GFResourceTableEditor] scan_resource_paths 已达到 max_resource_paths=%d，后续资源已跳过。" % max_resource_paths)
+	push_warning("[GFResourceTableEditor][resource_table_editor.resource_limit_reached] scan_resource_paths reached max_resource_paths=%d; subsequent resources were skipped." % max_resource_paths)
 
 
-static func _warn_scan_depth_limit(path: String, max_scan_depth: int, scan_state: Dictionary) -> void:
+## 深度上限为正且本次尚未告警时，置位深度标记并报告被跳过的目录。
+## [br]
+## @api private
+static func _warn_scan_depth_limit(
+	path: String,
+	max_scan_depth: int,
+	scan_state: Dictionary
+) -> void:
 	if max_scan_depth <= 0 or _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(scan_state, "depth_warning_emitted"):
 		return
 	scan_state["depth_warning_emitted"] = true
-	push_warning("[GFResourceTableEditor] scan_resource_paths 已达到 max_scan_depth=%d，已跳过更深目录：%s。" % [max_scan_depth, path])
+	push_warning(
+		"[GFResourceTableEditor][resource_table_editor.depth_limit_reached] scan_resource_paths reached max_scan_depth=%d; deeper directories were skipped: %s."
+		% [max_scan_depth, path]
+	)
 
 
+## 去除每个扩展名的一个前导点并转为小写；保留原顺序和重复项。
+## [br]
+## @api private
 static func _normalize_extensions(extensions: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for extension: String in extensions:
@@ -1146,11 +1709,24 @@ static func _normalize_extensions(extensions: PackedStringArray) -> PackedString
 	return result
 
 
+## 将 Resource 附加脚本交给脚本类型检查器，判断其是否继承或等于过滤脚本。
+## [br]
+## @api private
 static func _resource_matches_script_filter(resource: Resource, script_filter: Script) -> bool:
-	return _SCRIPT_TYPE_INSPECTOR.script_extends_or_equals(_get_resource_script_or_null(resource), script_filter)
+	return _SCRIPT_TYPE_INSPECTOR.script_extends_or_equals(
+		_get_resource_script_or_null(resource),
+		script_filter
+	)
 
 
-func _resource_matches_search(resource: Resource, row_index: int, query: String) -> bool:
+## 按修剪并转小写的查询匹配资源标签、类名、脚本路径或任一列的格式化值。
+## [br]
+## @api private
+func _resource_matches_search(
+	resource: Resource,
+	row_index: int,
+	query: String
+) -> bool:
 	var normalized_query: String = query.strip_edges().to_lower()
 	if normalized_query.is_empty():
 		return true
@@ -1166,16 +1742,30 @@ func _resource_matches_search(resource: Resource, row_index: int, query: String)
 		return true
 
 	for column: Dictionary in _columns:
-		var property: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(column, "name", &"")
+		var property: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			column,
+			"name",
+			&""
+		)
 		if property == &"" or not _OBJECT_PROPERTY_TOOLS.has_property(resource, property):
 			continue
-		var value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(resource, NodePath(String(property)))
+		var value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(
+			resource,
+			NodePath(String(property))
+		)
 		if _format_cell_value(value).to_lower().contains(normalized_query):
 			return true
 	return false
 
 
-func _compare_resources_for_sort(left: Resource, right: Resource, property: StringName) -> int:
+## 比较资源；相同或空属性按标签比较，指定属性时按属性值比较，null 排在有效资源之后。
+## [br]
+## @api private
+func _compare_resources_for_sort(
+	left: Resource,
+	right: Resource,
+	property: StringName
+) -> int:
 	if left == right:
 		return 0
 	if left == null:
@@ -1184,13 +1774,31 @@ func _compare_resources_for_sort(left: Resource, right: Resource, property: Stri
 		return -1
 
 	if property == &"":
-		return _compare_variant_values(_resource_label(left, _resources.find(left)), _resource_label(right, _resources.find(right)))
+		return _compare_variant_values(
+			_resource_label(
+				left,
+				_resources.find(left)
+			),
+			_resource_label(
+				right,
+				_resources.find(right)
+			)
+		)
 
-	var left_value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(left, NodePath(String(property)))
-	var right_value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(right, NodePath(String(property)))
+	var left_value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(
+		left,
+		NodePath(String(property))
+	)
+	var right_value: Variant = _OBJECT_PROPERTY_TOOLS.read_property(
+		right,
+		NodePath(String(property))
+	)
 	return _compare_variant_values(left_value, right_value)
 
 
+## 数值按数值、bool 按 0/1 比较，其余类型按自然且不区分大小写的文本比较；null 排后。
+## [br]
+## @api private
 func _compare_variant_values(left: Variant, right: Variant) -> int:
 	if left == right:
 		return 0
@@ -1217,6 +1825,9 @@ func _compare_variant_values(left: Variant, right: Variant) -> int:
 	return left_text.naturalnocasecmp_to(right_text)
 
 
+## 返回浮点数三向比较结果：小于为 -1、相等为 0、大于为 1。
+## [br]
+## @api private
 func _compare_float_values(left: float, right: float) -> int:
 	if left < right:
 		return -1
@@ -1225,10 +1836,16 @@ func _compare_float_values(left: float, right: float) -> int:
 	return 0
 
 
+## 判断 Variant 类型编号是否为 TYPE_INT 或 TYPE_FLOAT。
+## [br]
+## @api private
 func _is_numeric_type(type_id: int) -> bool:
 	return type_id == TYPE_INT or type_id == TYPE_FLOAT
 
 
+## 自动保存开启且资源路径非空时保存资源；失败时发出 resource_save_failed。
+## [br]
+## @api private
 func _save_resource_if_requested(resource: Resource) -> void:
 	if not auto_save_committed_resources:
 		return
@@ -1239,30 +1856,98 @@ func _save_resource_if_requested(resource: Resource) -> void:
 
 	var error: Error = ResourceSaver.save(resource, path)
 	if error != OK:
-		resource_save_failed.emit(resource, path, error)
+		resource_save_failed.emit(
+			resource,
+			path,
+			error
+		)
 
 
+## 优先返回资源路径；未保存资源使用带行索引的 Resource 标签。
+## [br]
+## @api private
 func _resource_label(resource: Resource, row_index: int) -> String:
 	if not resource.resource_path.is_empty():
 		return resource.resource_path
 	return "Resource %d" % row_index
 
 
+## Dictionary/Array 用带 debug 脱敏选项的兼容 JSON 序列化，其余值使用 str()。
+## [br]
+## @api private
 func _format_cell_value(value: Variant) -> String:
 	if value is Dictionary or value is Array:
 		return _GF_REPORT_VALUE_CODEC_SCRIPT.stringify_json_compatible(
 			value,
 			"",
 			false,
-			_GF_REPORT_VALUE_CODEC_SCRIPT.make_redaction_options(
-				_GF_REPORT_VALUE_CODEC_SCRIPT.REDACTION_PROFILE_DEBUG
-			)
+			_GF_REPORT_VALUE_CODEC_SCRIPT.make_redaction_options(_GF_REPORT_VALUE_CODEC_SCRIPT.REDACTION_PROFILE_DEBUG)
 		)
 	return str(value)
 
 
 # --- 信号处理函数 ---
 
+## 转发历史命令的保存错误，并将变化通知限制在当前资源集合；无当前资源关联且不涉及恢复时跳过界面更新，完成回报时保留草稿。
+## [br]
+## @api private
+func _on_multi_command_finished(
+	command: _MultiEditCommand,
+	error: Error,
+	changes: Array[Dictionary],
+	save_errors: Array[Dictionary]
+) -> void:
+	var transaction: Dictionary = command.get_transaction_report()
+	var recovery_required: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(transaction, "recovery_required")
+	var affects_current_resources: bool = false
+	for resource: Resource in command._resources:
+		if _resources.has(resource):
+			affects_current_resources = true
+			break
+	# 保存错误属于已执行的历史动作，不受当前表格选择过滤。
+	for save_error: Dictionary in save_errors:
+		var resource: Resource = _get_report_resource(save_error)
+		resource_save_failed.emit(
+			resource,
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(save_error, "path"),
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(save_error, "error") as Error
+		)
+	if (
+		not affects_current_resources
+		and _multi_recovery_command != command
+		and not recovery_required
+	):
+		return
+	var has_current_changes: bool = false
+	for change: Dictionary in changes:
+		if not _resources.has(_get_report_resource(change)):
+			continue
+		has_current_changes = true
+		_emit_resource_cell_value_committed(change)
+	if (
+		has_current_changes
+		or (
+			error != OK
+			and affects_current_resources
+		)
+	):
+		refresh()
+	var status: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+		transaction,
+		"status",
+		"failed"
+	)
+	var _report: Dictionary = _finish_multi_edit(
+		error,
+		status,
+		command,
+		false
+	)
+
+
+## 读取 Tree 当前项目的行索引；索引有效时发出对应资源选择信号。
+## [br]
+## @api private
 func _on_tree_item_selected() -> void:
 	if _tree == null:
 		return
@@ -1275,3 +1960,184 @@ func _on_tree_item_selected() -> void:
 	var row_index: int = raw_row_index if raw_row_index is int else -1
 	if row_index >= 0 and row_index < _resources.size():
 		resource_selected.emit(_resources[row_index])
+
+
+## 多选变化时同步草稿目标，并沿用单选处理器发出当前资源选择通知。
+## [br]
+## @api private
+func _on_tree_multi_selected(
+	_item: TreeItem,
+	_column: int,
+	_selected: bool
+) -> void:
+	_sync_multi_edit_selection()
+	_on_tree_item_selected()
+
+
+## 将属性选择器当前文本设为草稿字段的目标属性并重新同步选择。
+## [br]
+## @api private
+func _on_multi_property_selected(index: int) -> void:
+	_selected_property = StringName(_multi_property_picker.get_item_text(index))
+	_sync_multi_edit_selection()
+
+
+## 将多选草稿交给公开应用入口执行。
+## [br]
+## @api private
+func _on_multi_apply_pressed() -> void:
+	var _report: Dictionary = apply_selected_property()
+
+
+## 取消当前草稿；存在待恢复命令时保留其报告，否则显示草稿已取消提示。
+## [br]
+## @api private
+func _on_multi_cancel_pressed() -> void:
+	_multi_property_field.cancel_edit()
+	if _multi_recovery_command != null:
+		_display_multi_edit_report()
+	else:
+		_multi_result.text = "已取消草稿。"
+
+
+## 将恢复按钮操作转发给公开恢复入口。
+## [br]
+## @api private
+func _on_multi_recover_pressed() -> void:
+	var _report: Dictionary = recover_pending_edit()
+
+
+# --- 内部类 ---
+
+## 为多选属性草稿包装批量事务命令，并向仍有效的表格实例报告结果。
+## [br]
+## @api private
+class _MultiEditCommand extends GFEditorPropertyBatchCommand:
+
+
+	# --- 私有变量 ---
+
+	## 资源表格的弱引用；命令历史不延长编辑器控件的生命周期。
+	## [br]
+	## @api private
+	var _table_reference: WeakRef = null
+
+	## 命令持有的目标资源序列，用于执行与撤销；表格切换选择后仍指向原来的资源。
+	## [br]
+	## @api private
+	var _resources: Array[Resource] = []
+
+	## 本命令在全部目标资源上操作的属性名。
+	## [br]
+	## @api private
+	var _property: StringName = &""
+
+	## 是否在成功操作后保存具有资源路径的变化资源。
+	## [br]
+	## @api private
+	var _auto_save: bool = false
+
+
+	# --- 公共方法 ---
+
+	## 在编辑器主线程执行属性事务，并报告本次操作的实际结果。
+	## [br]
+	## @api public
+	## [br]
+	## @since unreleased
+	## [br]
+	## @return Godot 错误码；即本次批量执行的实际结果。
+	func execute() -> Error:
+		var before: Array = _read_values()
+		var error: Error = super.execute()
+		_notify_result(before, error)
+		return error
+
+
+	## 在编辑器主线程撤销属性事务，并报告本次操作的实际结果。
+	## [br]
+	## @api public
+	## [br]
+	## @since unreleased
+	## [br]
+	## @return Godot 错误码；即本次批量撤销的实际结果。
+	func revert() -> Error:
+		var before: Array = _read_values()
+		var error: Error = super.revert()
+		_notify_result(before, error)
+		return error
+
+
+	## 在编辑器主线程恢复最近失败尝试前的属性状态，并报告实际结果。
+	## 恢复不会移动原生历史游标，也不将失败的撤销视为已经完成。
+	## [br]
+	## @api public
+	## [br]
+	## @since unreleased
+	## [br]
+	## @return Godot 错误码；即本次失败尝试恢复的实际结果。
+	func recover() -> Error:
+		var before: Array = _read_values()
+		var error: Error = super.recover()
+		_notify_result(before, error)
+		return error
+
+
+	# --- 私有/辅助方法 ---
+
+	## 按目标资源顺序读取当前属性值；无效资源用 null 占位以保留索引对应关系。
+	## [br]
+	## @api private
+	func _read_values() -> Array:
+		var values: Array = []
+		for resource: Resource in _resources:
+			values.append(resource.get(_property) if is_instance_valid(resource) else null)
+		return values
+
+
+	## 成功时比较操作前后的属性值并发送资源变化通知，按配置保存并收集错误；仅在弱引用仍指向存活表格时回报命令结果。
+	## [br]
+	## @api private
+	func _notify_result(before: Array, operation_error: Error) -> void:
+		var changes: Array[Dictionary] = []
+		var save_errors: Array[Dictionary] = []
+		for index: int in range(_resources.size()):
+			if operation_error != OK:
+				break
+			var resource: Resource = _resources[index]
+			if not is_instance_valid(resource):
+				continue
+			var after: Variant = resource.get(_property)
+			if before[index] == after:
+				continue
+			changes.append(
+				{
+					"resource": resource,
+					"property": _property,
+					"old_value": before[index],
+					"new_value": after,
+				}
+			)
+			resource.emit_changed()
+			if _auto_save and not resource.resource_path.is_empty():
+				var path: String = resource.resource_path
+				var error: Error = ResourceSaver.save(resource, path)
+				if error != OK:
+					save_errors.append(
+						{
+							"resource": resource,
+							"path": path,
+							"error": error,
+						}
+					)
+		if _table_reference == null:
+			return
+		var table_value: Variant = _table_reference.get_ref()
+		if table_value is GFResourceTableEditor and is_instance_valid(table_value):
+			var table: GFResourceTableEditor = table_value
+			table._on_multi_command_finished(
+				self,
+				operation_error,
+				changes,
+				save_errors
+			)

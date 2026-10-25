@@ -14,6 +14,9 @@ extends Resource
 
 # --- 常量 ---
 
+## 提供决策分数有效性检查和归一化。
+## [br]
+## @api private
 const _GF_DECISION_NUMERIC_POLICY = preload("res://addons/gf/extensions/decision/runtime/gf_decision_numeric_policy.gd")
 
 
@@ -187,7 +190,12 @@ func select_best_from_scores(scores: Array[GFDecisionScore]) -> GFDecisionScore:
 			best_score = candidate_score
 	if best_score != null:
 		return best_score
-	return GFDecisionScore.new(null, 0.0, [], false)
+	return GFDecisionScore.new(
+		null,
+		0.0,
+		[],
+		false
+	)
 
 
 ## 一次性评价集合并返回评分、最佳候选和调试快照。
@@ -204,7 +212,12 @@ func evaluate(context: GFDecisionContext) -> GFDecisionEvaluation:
 	var best_score: GFDecisionScore = select_best_from_scores(scores)
 	var snapshot: Dictionary = get_debug_snapshot(null, scores)
 	var evaluation: GFDecisionEvaluation = GFDecisionEvaluation.new()
-	return evaluation.configure(decision_set_id, scores, best_score, snapshot)
+	return evaluation.configure(
+		decision_set_id,
+		scores,
+		best_score,
+		snapshot
+	)
 
 
 ## 获取集合调试快照。
@@ -228,13 +241,15 @@ func get_debug_snapshot(context: GFDecisionContext = null, scores: Variant = nul
 	for candidate_score: GFDecisionScore in resolved_scores:
 		if candidate_score != null:
 			score_dictionaries.append(candidate_score.to_dictionary())
-	return GFReportValueCodec.to_report_dictionary({
-		"decision_set_id": decision_set_id,
-		"decision_count": decisions.size(),
-		"minimum_score": _normalized_minimum_score(),
-		"scores": score_dictionaries,
-		"metadata": _copy_dictionary(metadata),
-	})
+	return GFReportValueCodec.to_report_dictionary(
+		{
+			"decision_set_id": decision_set_id,
+			"decision_count": decisions.size(),
+			"minimum_score": _normalized_minimum_score(),
+			"scores": score_dictionaries,
+			"metadata": _copy_dictionary(metadata),
+		}
+	)
 
 
 ## 获取集合资源的 authoring 校验报告。
@@ -253,32 +268,65 @@ func get_validation_report() -> Dictionary:
 		"issues": [],
 	}
 	if decision_set_id == &"":
-		_append_validation_issue(report, &"missing_decision_set_id", "decision_set_id is required", "decision_set_id")
+		_append_validation_issue(
+			report,
+			&"missing_decision_set_id",
+			"decision_set_id is required",
+			"decision_set_id"
+		)
 	if not _GF_DECISION_NUMERIC_POLICY.is_valid_score(minimum_score):
-		_append_validation_issue(report, &"invalid_minimum_score", "minimum_score must be finite and within 0 to 1", "minimum_score")
+		_append_validation_issue(
+			report,
+			&"invalid_minimum_score",
+			"minimum_score must be finite and within 0 to 1",
+			"minimum_score"
+		)
 
 	var seen_ids: Dictionary = {}
 	for index: int in range(decisions.size()):
 		var decision: GFDecisionOption = decisions[index]
 		if decision == null:
-			_append_validation_issue(report, &"missing_decision", "decision is null", "decisions[%d]" % index)
+			_append_validation_issue(
+				report,
+				&"missing_decision",
+				"decision is null",
+				"decisions[%d]" % index
+			)
 			continue
 		if decision.decision_id == &"":
-			_append_validation_issue(report, &"missing_decision_id", "decision_id is required", "decisions[%d].decision_id" % index)
+			_append_validation_issue(
+				report,
+				&"missing_decision_id",
+				"decision_id is required",
+				"decisions[%d].decision_id" % index
+			)
 		elif seen_ids.has(decision.decision_id):
-			_append_validation_issue(report, &"duplicate_decision_id", "decision_id is duplicated", "decisions[%d].decision_id" % index)
+			_append_validation_issue(
+				report,
+				&"duplicate_decision_id",
+				"decision_id is duplicated",
+				"decisions[%d].decision_id" % index
+			)
 		else:
 			seen_ids[decision.decision_id] = true
-		_append_option_validation_issues(report, decision, index)
+		_append_option_validation_issues(
+			report,
+			decision,
+			index
+		)
 
-	return GFValidationReportDictionary.finalize_report(report, "Decision set", {
-		"fallback_action": "Review the first decision set issue.",
-		"no_action": "Decision set is valid.",
-	})
+	return GFValidationReportDictionary.finalize_report(
+		report,
+		"Decision set",
+		{ "fallback_action": "Review the first decision set issue.", "no_action": "Decision set is valid.", }
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 将有效分数排在无效分数前，再按分数降序及 decision_order 升序比较。
+## [br]
+## @api private
 func _sort_score_desc(left: GFDecisionScore, right: GFDecisionScore) -> bool:
 	if left == null:
 		return false
@@ -293,16 +341,25 @@ func _sort_score_desc(left: GFDecisionScore, right: GFDecisionScore) -> bool:
 	return _normalized_order(left.decision_order) < _normalized_order(right.decision_order)
 
 
+## 将负 decision_order 映射到 999999，供排序时排在正常索引之后。
+## [br]
+## @api private
 func _normalized_order(order: int) -> int:
 	if order < 0:
 		return 999999
 	return order
 
 
+## 将 minimum_score 归一化；无效值使用策略提供的 1.0 回退值。
+## [br]
+## @api private
 func _normalized_minimum_score() -> float:
 	return _GF_DECISION_NUMERIC_POLICY.normalize_score(minimum_score, 1.0)
 
 
+## 解析预计算分数；null 时按上下文评分，非数组或非评分成员会被忽略。
+## [br]
+## @api private
 func _resolve_score_snapshot(context: GFDecisionContext, scores: Variant) -> Array[GFDecisionScore]:
 	if scores == null:
 		return score_all(context) if context != null else []
@@ -317,6 +374,9 @@ func _resolve_score_snapshot(context: GFDecisionContext, scores: Variant) -> Arr
 	return result
 
 
+## 复制字典并检查结果类型；复制结果不是 Dictionary 时返回空字典。
+## [br]
+## @api private
 func _copy_dictionary(source: Dictionary) -> Dictionary:
 	var copied: Variant = GFVariantData.duplicate_variant(source)
 	if copied is Dictionary:
@@ -325,6 +385,9 @@ func _copy_dictionary(source: Dictionary) -> Dictionary:
 	return {}
 
 
+## 合并候选项校验问题，并在路径前加入 decisions[index]。
+## [br]
+## @api private
 func _append_option_validation_issues(
 	report: Dictionary,
 	decision: GFDecisionOption,
@@ -336,17 +399,33 @@ func _append_option_validation_issues(
 		var option_path: String = GFVariantData.get_option_string(issue, "path")
 		var _issue: Dictionary = GFValidationReportDictionary.append_issue(
 			report,
-			GFVariantData.get_option_string(issue, "severity", "error"),
-			GFVariantData.get_option_string_name(issue, "kind", &"invalid_decision"),
-			GFVariantData.get_option_string(issue, "message", "decision is invalid"),
+			GFVariantData.get_option_string(
+				issue,
+				"severity",
+				"error"
+			),
+			GFVariantData.get_option_string_name(
+				issue,
+				"kind",
+				&"invalid_decision"
+			),
+			GFVariantData.get_option_string(
+				issue,
+				"message",
+				"decision is invalid"
+			),
 			{
 				"key": decision.decision_id,
 				"row_index": index,
-				"path": "decisions[%d].%s" % [index, option_path],
+				"path": "decisions[%d].%s"
+				% [index, option_path],
 			}
 		)
 
 
+## 以 decision_set_id 和字段路径为上下文追加集合级配置错误。
+## [br]
+## @api private
 func _append_validation_issue(
 	report: Dictionary,
 	kind: StringName,
@@ -358,8 +437,5 @@ func _append_validation_issue(
 		"error",
 		kind,
 		message,
-		{
-			"key": decision_set_id,
-			"path": path,
-		}
+		{ "key": decision_set_id, "path": path, }
 	)

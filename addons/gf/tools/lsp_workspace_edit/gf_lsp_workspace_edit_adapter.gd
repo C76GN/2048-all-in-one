@@ -31,36 +31,146 @@ const POSITION_ENCODING_UTF8: String = "utf-8"
 ## @since 11.0.0
 const POSITION_ENCODING_UTF16: String = "utf-16"
 
+## 预检计划载荷的格式标识。
+## [br]
+## @api private
+## [br]
 const _FORMAT: String = "gf.lsp_workspace_edit.plan"
+
+## 预检计划载荷的格式版本。
+## [br]
+## @api private
+## [br]
 const _FORMAT_VERSION: int = 1
+
+## 默认允许纳入计划的文档数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_FILE_COUNT: int = 64
+
+## 默认允许单个文档包含的编辑数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_EDITS_PER_FILE: int = 1024
+
+## 默认允许单个源文件或结果文件的字节数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_FILE_BYTES: int = 4 * 1024 * 1024
+
+## 默认允许工作区源文件或结果文件的累计字节数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_TOTAL_BYTES: int = 32 * 1024 * 1024
+
+## 默认允许的 WorkspaceEdit 序列化或替换文本字节数。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_WORKSPACE_EDIT_BYTES: int = 8 * 1024 * 1024
+
+## 允许配置的绝对最大文档数。
+## [br]
+## @api private
+## [br]
 const _ABSOLUTE_MAX_FILE_COUNT: int = 256
+
+## 允许配置的单文档绝对最大编辑数。
+## [br]
+## @api private
+## [br]
 const _ABSOLUTE_MAX_EDITS_PER_FILE: int = 4096
+
+## 允许配置的单文件绝对最大字节数。
+## [br]
+## @api private
+## [br]
 const _ABSOLUTE_MAX_FILE_BYTES: int = 64 * 1024 * 1024
+
+## 允许配置的累计源文件/结果文件绝对最大字节数。
+## [br]
+## @api private
+## [br]
 const _ABSOLUTE_MAX_TOTAL_BYTES: int = 256 * 1024 * 1024
+
+## 允许配置的 WorkspaceEdit 绝对最大字节数。
+## [br]
+## @api private
+## [br]
 const _ABSOLUTE_MAX_WORKSPACE_EDIT_BYTES: int = 32 * 1024 * 1024
+
+## file URI 输入允许的最大 UTF-8 字节数。
+## [br]
+## @api private
+## [br]
 const _MAX_URI_BYTES: int = 16 * 1024
+
+## LSP 行号、字符位置和版本号允许的最大整数。
+## [br]
+## @api private
+## [br]
 const _MAX_LSP_INTEGER: int = 2_147_483_647
-const _PLAN_SCRIPT = preload(
-	"res://addons/gf/tools/lsp_workspace_edit/gf_lsp_workspace_edit_plan.gd"
-)
-const _ARTIFACT_TRANSACTION_SCRIPT = preload(
-	"res://addons/gf/kernel/editor/gf_artifact_write_transaction.gd"
-)
-const _SOURCE_TEXT_PATCH_TOOLS_SCRIPT = preload(
-	"res://addons/gf/standard/foundation/text/gf_source_text_patch_tools.gd"
-)
+
+## 目标路径逐目录核对拼写时允许扫描的目录项总数。
+## [br]
+## @api private
+## [br]
+const _MAX_PATH_SPELLING_ENTRIES: int = 65_536
+
+## 保存适配器计划状态与载荷的内部值对象脚本。
+## [br]
+## @api private
+## [br]
+const _PLAN_SCRIPT = preload("res://addons/gf/tools/lsp_workspace_edit/gf_lsp_workspace_edit_plan.gd")
+
+## 提供文本产物预检与一次性写事务的内部脚本。
+## [br]
+## @api private
+## [br]
+const _ARTIFACT_TRANSACTION_SCRIPT = preload("res://addons/gf/kernel/editor/gf_artifact_write_transaction.gd")
+
+## 提供带范围和重叠检查的源码文本编辑应用工具。
+## [br]
+## @api private
+## [br]
+const _SOURCE_TEXT_PATCH_TOOLS_SCRIPT = preload("res://addons/gf/standard/foundation/text/gf_source_text_patch_tools.gd")
 
 
 # --- 私有变量 ---
 
+## 测试用的提交前一次性回调。
+## [br]
+## @api private
+## [br]
 static var _test_before_artifact_commit: Callable = Callable()
+
+## 控制测试是否记录每行位置边界表的计算次数。
+## [br]
+## @api private
+## [br]
 static var _test_track_position_line_scans: bool = false
+
+## 按行号记录测试期间的位置边界表计算次数。
+## [br]
+## @api private
+## [br]
 static var _test_position_line_scan_counts: Dictionary = {}
+
+## 控制测试是否记录严格来源读取的字节数。
+## [br]
+## @api private
+## [br]
+static var _test_source_read_tracking: bool = false
+
+## 测试期间严格来源读取的文件字节数列表。
+## [br]
+## @api private
+## [br]
+static var _test_source_read_sizes: Array[int] = []
 
 
 # --- 公共方法 ---
@@ -101,13 +211,14 @@ static func build_plan(
 	if not option_issues.is_empty():
 		return _make_invalid_plan(option_issues)
 
-	var snapshot_report: Dictionary = _normalize_workspace_snapshot(
-		workspace_snapshot,
-		option_report
-	)
+	var snapshot_report: Dictionary = _normalize_workspace_snapshot(workspace_snapshot, option_report)
 	var snapshot_issues: Array[Dictionary] = _get_issue_array(snapshot_report)
 	if not snapshot_issues.is_empty():
-		return _make_invalid_plan(snapshot_issues, snapshot_report, option_report)
+		return _make_invalid_plan(
+			snapshot_issues,
+			snapshot_report,
+			option_report
+		)
 
 	var edit_report: Dictionary = _normalize_workspace_edit(
 		workspace_edit,
@@ -116,38 +227,32 @@ static func build_plan(
 	)
 	var edit_issues: Array[Dictionary] = _get_issue_array(edit_report)
 	if not edit_issues.is_empty():
-		return _make_invalid_plan(edit_issues, snapshot_report, option_report)
+		return _make_invalid_plan(
+			edit_issues,
+			snapshot_report,
+			option_report
+		)
 
 	var documents: Array[Dictionary] = _get_dictionary_array(edit_report, "documents")
 	var entries: Array[Dictionary] = []
 	for document: Dictionary in documents:
-		entries.append(_ARTIFACT_TRANSACTION_SCRIPT.make_text_entry(
-			GFVariantData.get_option_string(document, "path"),
-			GFVariantData.get_option_string(document, "result_text"),
-			{
-				"overwrite": true,
-				"expected_sha256": GFVariantData.get_option_string(
-					document,
-					"result_sha256"
-				),
-				"preflight_existing_sha256": GFVariantData.get_option_string(
-					document,
-					"source_sha256"
-				),
-				"artifact_id": "lsp-workspace-edit",
-			}
-		))
+		entries.append(
+			_ARTIFACT_TRANSACTION_SCRIPT.make_text_entry(
+				GFVariantData.get_option_string(document, "path"),
+				GFVariantData.get_option_string(document, "result_text"),
+				{
+					"overwrite": true,
+					"expected_sha256": GFVariantData.get_option_string(document, "result_sha256"),
+					"preflight_existing_sha256": GFVariantData.get_option_string(document, "source_sha256"),
+					"artifact_id": "lsp-workspace-edit",
+				}
+			)
+		)
 	var transaction_options: Dictionary = _make_transaction_options(option_report)
-	var preflight: Dictionary = _ARTIFACT_TRANSACTION_SCRIPT.get_preflight_report(
-		entries,
-		transaction_options
-	)
+	var preflight: Dictionary = _ARTIFACT_TRANSACTION_SCRIPT.get_preflight_report(entries, transaction_options)
 	if not GFVariantData.get_option_bool(preflight, "ok"):
 		var preflight_issues: Array[Dictionary] = []
-		for message: String in GFVariantData.get_option_packed_string_array(
-			preflight,
-			"issues"
-		):
+		for message: String in GFVariantData.get_option_packed_string_array(preflight, "issues"):
 			_append_issue(
 				preflight_issues,
 				&"artifact_preflight_failed",
@@ -162,22 +267,10 @@ static func build_plan(
 	var payload: Dictionary = {
 		"format": _FORMAT,
 		"format_version": _FORMAT_VERSION,
-		"workspace_uri": GFVariantData.get_option_string(
-			snapshot_report,
-			"workspace_uri"
-		),
-		"workspace_root_sha256": GFVariantData.get_option_string(
-			snapshot_report,
-			"workspace_root_sha256"
-		),
-		"workspace_version": GFVariantData.get_option_int(
-			snapshot_report,
-			"workspace_version"
-		),
-		"position_encoding": GFVariantData.get_option_string(
-			option_report,
-			"position_encoding"
-		),
+		"workspace_uri": GFVariantData.get_option_string(snapshot_report, "workspace_uri"),
+		"workspace_root_sha256": GFVariantData.get_option_string(snapshot_report, "workspace_root_sha256"),
+		"workspace_version": GFVariantData.get_option_int(snapshot_report, "workspace_version"),
+		"position_encoding": GFVariantData.get_option_string(option_report, "position_encoding"),
 		"budgets": _extract_budgets(option_report),
 		"documents": documents,
 	}
@@ -189,7 +282,11 @@ static func build_plan(
 			&"plan_hash_failed",
 			"WorkspaceEdit plan SHA-256 could not be computed."
 		)
-		return _make_invalid_plan(hash_issues, snapshot_report, option_report)
+		return _make_invalid_plan(
+			hash_issues,
+			snapshot_report,
+			option_report
+		)
 
 	var public_documents: Array[Dictionary] = []
 	for document: Dictionary in documents:
@@ -248,15 +345,9 @@ static func build_plan(
 ## @schema workspace_snapshot: 与 build_plan() 的 workspace_snapshot 相同，且工作区身份/版本、目标集合、文档版本与来源 SHA-256 必须仍匹配计划。
 ## [br]
 ## @schema return: closed Dictionary，仅包含 ok、status、plan_sha256、written_count、unchanged_count、recovery_required、recovery_action、recovery_transaction、issues、artifact_report；recovery_required=true 时调用方必须按 recovery_action 将 recovery_transaction 原样交给 GFArtifactWriteTransaction.rollback() 或 complete()。
-static func commit_plan(
-	plan: GFLspWorkspaceEditPlan,
-	workspace_snapshot: Dictionary
-) -> Dictionary:
+static func commit_plan(plan: GFLspWorkspaceEditPlan, workspace_snapshot: Dictionary) -> Dictionary:
 	if plan == null:
-		return _make_commit_failure(
-			"invalid_plan",
-			"WorkspaceEdit plan is null."
-		)
+		return _make_commit_failure("invalid_plan", "WorkspaceEdit plan is null.")
 	if plan.is_consumed():
 		return _make_commit_failure(
 			"plan_consumed",
@@ -281,24 +372,15 @@ static func commit_plan(
 			payload_issues
 		)
 	var recalculated_sha256: String = _hash_canonical(payload)
-	if (
-		not _is_sha256(recalculated_sha256)
-		or recalculated_sha256 != plan.get_plan_sha256()
-	):
+	if (not _is_sha256(recalculated_sha256) or recalculated_sha256 != plan.get_plan_sha256()):
 		return _make_commit_failure(
 			"plan_hash_mismatch",
 			"WorkspaceEdit plan payload no longer matches its SHA-256.",
 			plan.get_plan_sha256()
 		)
 
-	var budgets: Dictionary = GFVariantData.get_option_dictionary(
-		payload,
-		"budgets"
-	)
-	var snapshot_report: Dictionary = _normalize_workspace_snapshot(
-		workspace_snapshot,
-		budgets
-	)
+	var budgets: Dictionary = GFVariantData.get_option_dictionary(payload, "budgets")
+	var snapshot_report: Dictionary = _normalize_workspace_snapshot(workspace_snapshot, budgets)
 	var snapshot_issues: Array[Dictionary] = _get_issue_array(snapshot_report)
 	if not snapshot_issues.is_empty():
 		return _make_commit_report(
@@ -307,10 +389,7 @@ static func commit_plan(
 			plan.get_plan_sha256(),
 			snapshot_issues
 		)
-	var freshness_issues: Array[Dictionary] = _validate_fresh_state(
-		payload,
-		snapshot_report
-	)
+	var freshness_issues: Array[Dictionary] = _validate_fresh_state(payload, snapshot_report)
 	if not freshness_issues.is_empty():
 		return _make_commit_report(
 			false,
@@ -332,36 +411,30 @@ static func commit_plan(
 
 	var entries: Array[Dictionary] = []
 	for document: Dictionary in _get_dictionary_array(payload, "documents"):
-		entries.append(_ARTIFACT_TRANSACTION_SCRIPT.make_text_entry(
-			GFVariantData.get_option_string(document, "path"),
-			GFVariantData.get_option_string(document, "result_text"),
-			{
-				"overwrite": true,
-				"expected_sha256": GFVariantData.get_option_string(
-					document,
-					"result_sha256"
-				),
-				"preflight_existing_sha256": GFVariantData.get_option_string(
-					document,
-					"source_sha256"
-				),
-				"artifact_id": "lsp-workspace-edit",
-			}
-		))
+		entries.append(
+			_ARTIFACT_TRANSACTION_SCRIPT.make_text_entry(
+				GFVariantData.get_option_string(document, "path"),
+				GFVariantData.get_option_string(document, "result_text"),
+				{
+					"overwrite": true,
+					"expected_sha256": GFVariantData.get_option_string(document, "result_sha256"),
+					"preflight_existing_sha256": GFVariantData.get_option_string(document, "source_sha256"),
+					"artifact_id": "lsp-workspace-edit",
+				}
+			)
+		)
 	var artifact_report: Dictionary = _ARTIFACT_TRANSACTION_SCRIPT.commit(
 		entries,
 		_make_transaction_options(budgets)
 	)
-	var artifact_ok: bool = GFVariantData.get_option_bool(
-		artifact_report,
-		"ok"
-	)
+	var artifact_ok: bool = GFVariantData.get_option_bool(artifact_report, "ok")
 	var issues: Array[Dictionary] = []
-	for message: String in GFVariantData.get_option_packed_string_array(
-		artifact_report,
-		"issues"
-	):
-		_append_issue(issues, &"artifact_transaction_failed", message)
+	for message: String in GFVariantData.get_option_packed_string_array(artifact_report, "issues"):
+		_append_issue(
+			issues,
+			&"artifact_transaction_failed",
+			message
+		)
 	return _make_commit_report(
 		artifact_ok,
 		"committed" if artifact_ok else "transaction_failed",
@@ -373,18 +446,24 @@ static func commit_plan(
 
 # --- 私有/辅助方法 ---
 
+## 校验闭合选项、位置编码和五项正整数预算，并返回规范选项及诊断。
+## [br]
+## @api private
+## [br]
 static func _normalize_options(options: Dictionary) -> Dictionary:
 	var issues: Array[Dictionary] = []
 	_require_closed_dictionary(
 		options,
-		PackedStringArray([
-			"position_encoding",
-			"max_file_count",
-			"max_edits_per_file",
-			"max_file_bytes",
-			"max_total_bytes",
-			"max_workspace_edit_bytes",
-		]),
+		PackedStringArray(
+			[
+				"position_encoding",
+				"max_file_count",
+				"max_edits_per_file",
+				"max_file_bytes",
+				"max_total_bytes",
+				"max_workspace_edit_bytes",
+			]
+		),
 		"options",
 		issues
 	)
@@ -396,13 +475,8 @@ static func _normalize_options(options: Dictionary) -> Dictionary:
 			"options.position_encoding must be an exact String."
 		)
 	else:
-		position_encoding = GFVariantData.get_option_string(
-			options,
-			"position_encoding"
-		)
-		if not [POSITION_ENCODING_UTF8, POSITION_ENCODING_UTF16].has(
-			position_encoding
-		):
+		position_encoding = GFVariantData.get_option_string(options, "position_encoding")
+		if not ([POSITION_ENCODING_UTF8, POSITION_ENCODING_UTF16].has(position_encoding)):
 			_append_issue(
 				issues,
 				&"invalid_position_encoding",
@@ -451,18 +525,20 @@ static func _normalize_options(options: Dictionary) -> Dictionary:
 	return result
 
 
-static func _normalize_workspace_snapshot(
-	snapshot: Dictionary,
-	budgets: Dictionary
-) -> Dictionary:
+## 准入闭合快照字段并要求 URI 精确对应当前项目根；只接受已保存、有版本和摘要的文档，以可移植路径身份拒绝重复目标，返回独立规范文档及索引。
+## [br]
+## @api private
+static func _normalize_workspace_snapshot(snapshot: Dictionary, budgets: Dictionary) -> Dictionary:
 	var issues: Array[Dictionary] = []
 	_require_closed_dictionary(
 		snapshot,
-		PackedStringArray([
-			"workspace_uri",
-			"workspace_version",
-			"documents",
-		]),
+		PackedStringArray(
+			[
+				"workspace_uri",
+				"workspace_version",
+				"documents",
+			]
+		),
 		"workspace_snapshot",
 		issues
 	)
@@ -496,10 +572,7 @@ static func _normalize_workspace_snapshot(
 			"issues": issues,
 		}
 
-	var workspace_uri: String = GFVariantData.get_option_string(
-		snapshot,
-		"workspace_uri"
-	)
+	var workspace_uri: String = GFVariantData.get_option_string(snapshot, "workspace_uri")
 	var uri_report: Dictionary = _decode_file_uri(workspace_uri)
 	if not GFVariantData.get_option_bool(uri_report, "ok"):
 		_append_issue(
@@ -507,27 +580,16 @@ static func _normalize_workspace_snapshot(
 			&"invalid_workspace_uri",
 			GFVariantData.get_option_string(uri_report, "message")
 		)
-	var actual_root: String = _normalize_absolute_path(
-		ProjectSettings.globalize_path("res://")
-	)
-	var workspace_root: String = GFVariantData.get_option_string(
-		uri_report,
-		"absolute_path"
-	)
-	if (
-		GFVariantData.get_option_bool(uri_report, "ok")
-		and workspace_root != actual_root
-	):
+	var actual_root: String = _normalize_absolute_path(ProjectSettings.globalize_path("res://"))
+	var workspace_root: String = GFVariantData.get_option_string(uri_report, "absolute_path")
+	if (GFVariantData.get_option_bool(uri_report, "ok") and workspace_root != actual_root):
 		_append_issue(
 			issues,
 			&"workspace_identity_mismatch",
 			"workspace_uri does not identify the current res:// root."
 		)
 
-	var raw_documents: Array = GFVariantData.get_option_array(
-		snapshot,
-		"documents"
-	)
+	var raw_documents: Array = GFVariantData.get_option_array(snapshot, "documents")
 	var max_file_count: int = GFVariantData.get_option_int(
 		budgets,
 		"max_file_count",
@@ -542,10 +604,7 @@ static func _normalize_workspace_snapshot(
 		return {
 			"ok": false,
 			"workspace_uri": workspace_uri,
-			"workspace_version": GFVariantData.get_option_int(
-				snapshot,
-				"workspace_version"
-			),
+			"workspace_version": GFVariantData.get_option_int(snapshot, "workspace_version"),
 			"workspace_root": actual_root,
 			"workspace_root_sha256": actual_root.sha256_text(),
 			"documents": [],
@@ -568,7 +627,14 @@ static func _normalize_workspace_snapshot(
 		var before_count: int = issues.size()
 		_require_closed_dictionary(
 			document,
-			PackedStringArray(["uri", "version", "saved", "source_sha256"]),
+			PackedStringArray(
+				[
+					"uri",
+					"version",
+					"saved",
+					"source_sha256",
+				]
+			),
 			"workspace_snapshot.documents[%d]" % index,
 			issues
 		)
@@ -600,13 +666,7 @@ static func _normalize_workspace_snapshot(
 				"WorkspaceEdit targets with unsaved buffers are not accepted.",
 				{ "index": index }
 			)
-		if (
-			not _has_exact_string(document, "source_sha256")
-			or not _is_sha256(GFVariantData.get_option_string(
-				document,
-				"source_sha256"
-			))
-		):
+		if (not _has_exact_string(document, "source_sha256") or not _is_sha256(GFVariantData.get_option_string(document, "source_sha256"))):
 			_append_issue(
 				issues,
 				&"invalid_source_sha256",
@@ -631,10 +691,7 @@ static func _normalize_workspace_snapshot(
 				{ "index": index }
 			)
 			continue
-		var path: String = GFVariantData.get_option_string(
-			target_report,
-			"path"
-		)
+		var path: String = GFVariantData.get_option_string(target_report, "path")
 		var identity: String = _portable_path_identity(path)
 		if document_map.has(identity):
 			_append_issue(
@@ -648,25 +705,16 @@ static func _normalize_workspace_snapshot(
 			"uri": GFVariantData.get_option_string(document, "uri"),
 			"version": GFVariantData.get_option_int(document, "version"),
 			"saved": true,
-			"source_sha256": GFVariantData.get_option_string(
-				document,
-				"source_sha256"
-			),
+			"source_sha256": GFVariantData.get_option_string(document, "source_sha256"),
 			"path": path,
-			"absolute_path": GFVariantData.get_option_string(
-				target_report,
-				"absolute_path"
-			),
+			"absolute_path": GFVariantData.get_option_string(target_report, "absolute_path"),
 		}
 		documents.append(normalized_document)
 		document_map[identity] = normalized_document
 	return {
 		"ok": issues.is_empty(),
 		"workspace_uri": workspace_uri,
-		"workspace_version": GFVariantData.get_option_int(
-			snapshot,
-			"workspace_version"
-		),
+		"workspace_version": GFVariantData.get_option_int(snapshot, "workspace_version"),
 		"workspace_root": actual_root,
 		"workspace_root_sha256": actual_root.sha256_text(),
 		"documents": documents,
@@ -675,6 +723,9 @@ static func _normalize_workspace_snapshot(
 	}
 
 
+## 只接受 documentChanges 中的文本编辑，逐目标匹配快照 URI、版本和磁盘摘要后计算候选文本；累计替换、源和结果预算，并要求目标集合与快照一致，不写入文件。
+## [br]
+## @api private
 static func _normalize_workspace_edit(
 	workspace_edit: Dictionary,
 	snapshot: Dictionary,
@@ -702,14 +753,8 @@ static func _normalize_workspace_edit(
 	if not issues.is_empty():
 		return _make_edit_normalization_failure(issues)
 
-	var changes: Array = GFVariantData.get_option_array(
-		workspace_edit,
-		"documentChanges"
-	)
-	var max_file_count: int = GFVariantData.get_option_int(
-		budgets,
-		"max_file_count"
-	)
+	var changes: Array = GFVariantData.get_option_array(workspace_edit, "documentChanges")
+	var max_file_count: int = GFVariantData.get_option_int(budgets, "max_file_count")
 	if changes.is_empty() or changes.size() > max_file_count:
 		_append_issue(
 			issues,
@@ -718,14 +763,8 @@ static func _normalize_workspace_edit(
 		)
 		return _make_edit_normalization_failure(issues)
 
-	var snapshot_map: Dictionary = GFVariantData.get_option_dictionary(
-		snapshot,
-		"document_map"
-	)
-	var workspace_root: String = GFVariantData.get_option_string(
-		snapshot,
-		"workspace_root"
-	)
+	var snapshot_map: Dictionary = GFVariantData.get_option_dictionary(snapshot, "document_map")
+	var workspace_root: String = GFVariantData.get_option_string(snapshot, "workspace_root")
 	var seen_targets: Dictionary = {}
 	var documents: Array[Dictionary] = []
 	var edit_count: int = 0
@@ -775,10 +814,7 @@ static func _normalize_workspace_edit(
 			)
 		if issues.size() != before_count:
 			continue
-		var text_document: Dictionary = GFVariantData.get_option_dictionary(
-			change,
-			"textDocument"
-		)
+		var text_document: Dictionary = GFVariantData.get_option_dictionary(change, "textDocument")
 		_require_closed_dictionary(
 			text_document,
 			PackedStringArray(["uri", "version"]),
@@ -802,14 +838,8 @@ static func _normalize_workspace_edit(
 		if issues.size() != before_count:
 			continue
 
-		var target_uri: String = GFVariantData.get_option_string(
-			text_document,
-			"uri"
-		)
-		var target_report: Dictionary = _resolve_target_uri(
-			target_uri,
-			workspace_root
-		)
+		var target_uri: String = GFVariantData.get_option_string(text_document, "uri")
+		var target_report: Dictionary = _resolve_target_uri(target_uri, workspace_root)
 		if not GFVariantData.get_option_bool(target_report, "ok"):
 			_append_issue(
 				issues,
@@ -841,9 +871,7 @@ static func _normalize_workspace_edit(
 				{ "index": index, "path": path }
 			)
 			continue
-		var document_state: Dictionary = GFVariantData.as_dictionary(
-			snapshot_map[identity]
-		)
+		var document_state: Dictionary = GFVariantData.as_dictionary(snapshot_map[identity])
 		if GFVariantData.get_option_string(document_state, "uri") != target_uri:
 			_append_issue(
 				issues,
@@ -852,14 +880,8 @@ static func _normalize_workspace_edit(
 				{ "index": index, "path": path }
 			)
 			continue
-		var document_version: int = GFVariantData.get_option_int(
-			text_document,
-			"version"
-		)
-		if document_version != GFVariantData.get_option_int(
-			document_state,
-			"version"
-		):
+		var document_version: int = GFVariantData.get_option_int(text_document, "version")
+		if (document_version != (GFVariantData.get_option_int(document_state, "version"))):
 			_append_issue(
 				issues,
 				&"document_version_mismatch",
@@ -884,14 +906,8 @@ static func _normalize_workspace_edit(
 				{ "index": index, "path": path }
 			)
 			continue
-		var source_sha256: String = GFVariantData.get_option_string(
-			source_report,
-			"sha256"
-		)
-		if source_sha256 != GFVariantData.get_option_string(
-			document_state,
-			"source_sha256"
-		):
+		var source_sha256: String = GFVariantData.get_option_string(source_report, "sha256")
+		if (source_sha256 != (GFVariantData.get_option_string(document_state, "source_sha256"))):
 			_append_issue(
 				issues,
 				&"source_sha256_mismatch",
@@ -906,9 +922,7 @@ static func _normalize_workspace_edit(
 			GFVariantData.get_option_string(budgets, "position_encoding"),
 			GFVariantData.get_option_int(budgets, "max_edits_per_file")
 		)
-		var conversion_issues: Array[Dictionary] = _get_issue_array(
-			converted_report
-		)
+		var conversion_issues: Array[Dictionary] = _get_issue_array(converted_report)
 		if not conversion_issues.is_empty():
 			for issue: Dictionary in conversion_issues:
 				var annotated_issue: Dictionary = issue.duplicate(true)
@@ -916,28 +930,16 @@ static func _normalize_workspace_edit(
 				annotated_issue["path"] = path
 				issues.append(annotated_issue)
 			continue
-		replacement_bytes += GFVariantData.get_option_int(
-			converted_report,
-			"replacement_bytes"
-		)
-		if replacement_bytes > GFVariantData.get_option_int(
-			budgets,
-			"max_workspace_edit_bytes"
-		):
+		replacement_bytes += (GFVariantData.get_option_int(converted_report, "replacement_bytes"))
+		if (replacement_bytes > (GFVariantData.get_option_int(budgets, "max_workspace_edit_bytes"))):
 			_append_issue(
 				issues,
 				&"workspace_edit_budget_exceeded",
 				"WorkspaceEdit replacement text exceeds max_workspace_edit_bytes."
 			)
 			continue
-		var source_text: String = GFVariantData.get_option_string(
-			source_report,
-			"text"
-		)
-		var converted_edits: Array[Dictionary] = _get_dictionary_array(
-			converted_report,
-			"edits"
-		)
+		var source_text: String = GFVariantData.get_option_string(source_report, "text")
+		var converted_edits: Array[Dictionary] = _get_dictionary_array(converted_report, "edits")
 		var patch_report: Dictionary = _SOURCE_TEXT_PATCH_TOOLS_SCRIPT.apply_text_edits(
 			source_text,
 			converted_edits,
@@ -956,19 +958,10 @@ static func _normalize_workspace_edit(
 				{ "index": index, "path": path }
 			)
 			continue
-		var result_text: String = GFVariantData.get_option_string(
-			patch_report,
-			"text"
-		)
-		var document_source_bytes: int = GFVariantData.get_option_int(
-			source_report,
-			"size_bytes"
-		)
+		var result_text: String = GFVariantData.get_option_string(patch_report, "text")
+		var document_source_bytes: int = GFVariantData.get_option_int(source_report, "size_bytes")
 		var document_result_bytes: int = result_text.to_utf8_buffer().size()
-		if document_result_bytes > GFVariantData.get_option_int(
-			budgets,
-			"max_file_bytes"
-		):
+		if (document_result_bytes > (GFVariantData.get_option_int(budgets, "max_file_bytes"))):
 			_append_issue(
 				issues,
 				&"result_file_budget_exceeded",
@@ -978,13 +971,7 @@ static func _normalize_workspace_edit(
 			continue
 		source_bytes += document_source_bytes
 		result_bytes += document_result_bytes
-		if (
-			source_bytes > GFVariantData.get_option_int(budgets, "max_total_bytes")
-			or result_bytes > GFVariantData.get_option_int(
-				budgets,
-				"max_total_bytes"
-			)
-		):
+		if (source_bytes > GFVariantData.get_option_int(budgets, "max_total_bytes") or (result_bytes > (GFVariantData.get_option_int(budgets, "max_total_bytes")))):
 			_append_issue(
 				issues,
 				&"total_byte_budget_exceeded",
@@ -995,18 +982,20 @@ static func _normalize_workspace_edit(
 		if changed:
 			changed_count += 1
 		edit_count += edit_values.size()
-		documents.append({
-			"path": path,
-			"uri": target_uri,
-			"version": document_version,
-			"source_sha256": source_sha256,
-			"result_sha256": result_text.sha256_text(),
-			"source_bytes": document_source_bytes,
-			"result_bytes": document_result_bytes,
-			"edit_count": edit_values.size(),
-			"changed": changed,
-			"result_text": result_text,
-		})
+		documents.append(
+			{
+				"path": path,
+				"uri": target_uri,
+				"version": document_version,
+				"source_sha256": source_sha256,
+				"result_sha256": result_text.sha256_text(),
+				"source_bytes": document_source_bytes,
+				"result_bytes": document_result_bytes,
+				"edit_count": edit_values.size(),
+				"changed": changed,
+				"result_text": result_text,
+			}
+		)
 
 	if seen_targets.size() != snapshot_map.size():
 		_append_issue(
@@ -1015,15 +1004,14 @@ static func _normalize_workspace_edit(
 			"workspace_snapshot.documents must exactly match WorkspaceEdit targets."
 		)
 	if issues.is_empty():
-		var serialized_bytes: int = JSON.stringify(
-			workspace_edit,
-			"",
-			true
-		).to_utf8_buffer().size()
-		if serialized_bytes > GFVariantData.get_option_int(
-			budgets,
-			"max_workspace_edit_bytes"
-		):
+		var serialized_bytes: int = (
+			JSON.stringify(
+				workspace_edit,
+				"",
+				true
+			).to_utf8_buffer().size()
+		)
+		if (serialized_bytes > (GFVariantData.get_option_int(budgets, "max_workspace_edit_bytes"))):
 			_append_issue(
 				issues,
 				&"workspace_edit_budget_exceeded",
@@ -1041,6 +1029,9 @@ static func _normalize_workspace_edit(
 	}
 
 
+## 按输入顺序校验闭合编辑形状并把 UTF 编码位置转为 Godot 字符位置，拒绝 NUL 替换文本并累计字节；区间顺序与重叠检查留给文本补丁工具。
+## [br]
+## @api private
 static func _convert_text_edits(
 	source_text: String,
 	edits: Array,
@@ -1054,7 +1045,12 @@ static func _convert_text_edits(
 			&"edit_count_budget_exceeded",
 			"Each TextDocumentEdit must contain between 1 and max_edits_per_file edits."
 		)
-		return { "ok": false, "edits": [], "replacement_bytes": 0, "issues": issues }
+		return {
+			"ok": false,
+			"edits": [],
+			"replacement_bytes": 0,
+			"issues": issues,
+		}
 	var lines: Array[Dictionary] = _build_line_map(source_text)
 	var converted: Array[Dictionary] = []
 	var replacement_bytes: int = 0
@@ -1092,10 +1088,7 @@ static func _convert_text_edits(
 			)
 		if issues.size() != before_count:
 			continue
-		var range_data: Dictionary = GFVariantData.get_option_dictionary(
-			edit,
-			"range"
-		)
+		var range_data: Dictionary = GFVariantData.get_option_dictionary(edit, "range")
 		_require_closed_dictionary(
 			range_data,
 			PackedStringArray(["start", "end"]),
@@ -1118,16 +1111,20 @@ static func _convert_text_edits(
 			)
 		if issues.size() != before_count:
 			continue
-		var start: Dictionary = GFVariantData.get_option_dictionary(
-			range_data,
-			"start"
+		var start: Dictionary = GFVariantData.get_option_dictionary(range_data, "start")
+		var finish: Dictionary = GFVariantData.get_option_dictionary(range_data, "end")
+		_validate_position_shape(
+			start,
+			"start",
+			index,
+			issues
 		)
-		var finish: Dictionary = GFVariantData.get_option_dictionary(
-			range_data,
-			"end"
+		_validate_position_shape(
+			finish,
+			"end",
+			index,
+			issues
 		)
-		_validate_position_shape(start, "start", index, issues)
-		_validate_position_shape(finish, "end", index, issues)
 		if issues.size() != before_count:
 			continue
 		var start_report: Dictionary = _lsp_position_to_godot_character(
@@ -1176,25 +1173,15 @@ static func _convert_text_edits(
 			)
 			continue
 		replacement_bytes += replacement.to_utf8_buffer().size()
-		converted.append({
-			"range": {
-				"start": {
-					"line": GFVariantData.get_option_int(start, "line"),
-					"character": GFVariantData.get_option_int(
-						start_report,
-						"character"
-					),
+		converted.append(
+			{
+				"range": {
+					"start": { "line": GFVariantData.get_option_int(start, "line"), "character": GFVariantData.get_option_int(start_report, "character"), },
+					"end": { "line": GFVariantData.get_option_int(finish, "line"), "character": GFVariantData.get_option_int(end_report, "character"), },
 				},
-				"end": {
-					"line": GFVariantData.get_option_int(finish, "line"),
-					"character": GFVariantData.get_option_int(
-						end_report,
-						"character"
-					),
-				},
-			},
-			"newText": replacement,
-		})
+				"newText": replacement,
+			}
+		)
 	return {
 		"ok": issues.is_empty(),
 		"edits": converted,
@@ -1203,6 +1190,10 @@ static func _convert_text_edits(
 	}
 
 
+## 检查 LSP position 仅包含 line/character，且二者为非负受限整数。
+## [br]
+## @api private
+## [br]
 static func _validate_position_shape(
 	position: Dictionary,
 	field: String,
@@ -1231,6 +1222,10 @@ static func _validate_position_shape(
 		)
 
 
+## 将源文本按 CRLF、CR 或 LF 拆成行文本，并保留末尾换行后的空行。
+## [br]
+## @api private
+## [br]
 static func _build_line_map(source_text: String) -> Array[Dictionary]:
 	var lines: Array[Dictionary] = []
 	var line_start: int = 0
@@ -1238,12 +1233,20 @@ static func _build_line_map(source_text: String) -> Array[Dictionary]:
 	while index < source_text.length():
 		var character: String = source_text.substr(index, 1)
 		if character == "\r":
-			lines.append({
-				"text": source_text.substr(line_start, index - line_start),
-			})
+			lines.append(
+				{
+					"text": source_text.substr(
+						line_start,
+						index - line_start
+					),
+				}
+			)
 			if (
 				index + 1 < source_text.length()
-				and source_text.substr(index + 1, 1) == "\n"
+				and source_text.substr(
+					index + 1,
+					1
+				) == "\n"
 			):
 				index += 2
 			else:
@@ -1251,19 +1254,25 @@ static func _build_line_map(source_text: String) -> Array[Dictionary]:
 			line_start = index
 			continue
 		if character == "\n":
-			lines.append({
-				"text": source_text.substr(line_start, index - line_start),
-			})
+			lines.append(
+				{
+					"text": source_text.substr(
+						line_start,
+						index - line_start
+					),
+				}
+			)
 			index += 1
 			line_start = index
 			continue
 		index += 1
-	lines.append({
-		"text": source_text.substr(line_start),
-	})
+	lines.append({ "text": source_text.substr(line_start), })
 	return lines
 
 
+## 在行边界表中二分匹配 UTF-8 字节或 UTF-16 单元偏移，返回 Godot 字符索引；行内非边界偏移拒绝为切分码点，越界另报错误。
+## [br]
+## @api private
 static func _lsp_position_to_godot_character(
 	lines: Array[Dictionary],
 	line: int,
@@ -1311,16 +1320,16 @@ static func _lsp_position_to_godot_character(
 	}
 
 
+## 按每个码点累加 UTF-8 字节或 UTF-16 单元，在本次行映射中缓存编码和边界数组；补充平面码点占两个 UTF-16 单元，分配失败返回空表。
+## [br]
+## @api private
 static func _get_line_position_boundaries(
 	lines: Array[Dictionary],
 	line: int,
 	position_encoding: String
 ) -> PackedInt32Array:
 	var line_data: Dictionary = lines[line]
-	if GFVariantData.get_option_string(
-		line_data,
-		"boundary_encoding"
-	) == position_encoding:
+	if ((GFVariantData.get_option_string(line_data, "boundary_encoding")) == position_encoding):
 		var cached_value: Variant = line_data.get("boundaries")
 		if cached_value is PackedInt32Array:
 			var cached_boundaries: PackedInt32Array = cached_value
@@ -1348,6 +1357,10 @@ static func _get_line_position_boundaries(
 	return boundaries
 
 
+## 返回 Unicode codepoint 的 UTF-8 编码长度，范围为 1 到 4 字节。
+## [br]
+## @api private
+## [br]
 static func _get_utf8_codepoint_size(codepoint: int) -> int:
 	if codepoint <= 0x7f:
 		return 1
@@ -1358,71 +1371,69 @@ static func _get_utf8_codepoint_size(codepoint: int) -> int:
 	return 4
 
 
+## 要求无 BOM 且可按 UTF-8 字节往返的源码，再次有界读取并比较全部字节；只对两次读取一致的内容返回文本、长度与摘要。
+## [br]
+## @api private
 static func _read_strict_utf8_source(path: String, max_file_bytes: int) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		return _make_source_failure(
-			&"source_not_found",
-			"WorkspaceEdit target no longer exists."
-		)
-	var hash_before: String = FileAccess.get_sha256(path)
-	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return _make_source_failure(
-			&"source_read_failed",
-			"WorkspaceEdit target could not be opened for strict UTF-8 reading."
-		)
-	var size_bytes: int = file.get_length()
-	if size_bytes < 0 or size_bytes > max_file_bytes:
-		file.close()
-		return _make_source_failure(
-			&"source_file_budget_exceeded",
-			"WorkspaceEdit target exceeds max_file_bytes."
-		)
-	var bytes: PackedByteArray = file.get_buffer(size_bytes)
-	var read_error: Error = file.get_error()
-	file.close()
-	if read_error != OK or bytes.size() != size_bytes:
-		return _make_source_failure(
-			&"source_read_failed",
-			"WorkspaceEdit target bytes could not be read completely."
-		)
+	var source: Dictionary = _read_bounded_source_bytes(path, max_file_bytes)
+	if not GFVariantData.get_option_bool(source, "ok"):
+		return source
+	var bytes: PackedByteArray = source["bytes"]
 	if (
 		bytes.size() >= 3
 		and bytes[0] == 0xef
 		and bytes[1] == 0xbb
 		and bytes[2] == 0xbf
 	):
-		return _make_source_failure(
-			&"utf8_bom_not_supported",
-			"WorkspaceEdit target must be UTF-8 without BOM."
-		)
+		return _make_source_failure(&"utf8_bom_not_supported", "WorkspaceEdit target must be UTF-8 without BOM.")
 	var text: String = bytes.get_string_from_utf8()
 	if text.to_utf8_buffer() != bytes:
-		return _make_source_failure(
-			&"invalid_utf8_source",
-			"WorkspaceEdit target is not strict UTF-8 text."
-		)
-	var calculated_hash: String = _sha256_bytes(bytes)
-	var hash_after: String = FileAccess.get_sha256(path)
-	if (
-		not _is_sha256(calculated_hash)
-		or hash_before != calculated_hash
-		or hash_after != calculated_hash
-	):
-		return _make_source_failure(
-			&"source_changed_during_read",
-			"WorkspaceEdit target changed while it was being read."
-		)
+		return _make_source_failure(&"invalid_utf8_source", "WorkspaceEdit target is not strict UTF-8 text.")
+	var verification: Dictionary = _read_bounded_source_bytes(path, max_file_bytes)
+	if not GFVariantData.get_option_bool(verification, "ok"):
+		return verification
+	var verification_bytes: PackedByteArray = verification["bytes"]
+	if verification_bytes != bytes:
+		return _make_source_failure(&"source_changed_during_read", "WorkspaceEdit target changed while it was being read.")
 	return {
 		"ok": true,
 		"kind": &"",
 		"message": "",
 		"text": text,
-		"size_bytes": size_bytes,
-		"sha256": calculated_hash,
+		"size_bytes": bytes.size(),
+		"sha256": _sha256_bytes(bytes),
 	}
 
 
+## 按读取前长度检查单文件预算并完整读取，关闭后核对读取错误、字节数及读取后长度；这次长度校验不能单独发现等长内容替换。
+## [br]
+## @api private
+static func _read_bounded_source_bytes(path: String, max_file_bytes: int) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return _make_source_failure(&"source_not_found", "WorkspaceEdit target no longer exists.")
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return _make_source_failure(&"source_read_failed", "WorkspaceEdit target could not be opened for strict UTF-8 reading.")
+	var size_bytes: int = file.get_length()
+	if size_bytes < 0 or size_bytes > max_file_bytes:
+		file.close()
+		return _make_source_failure(&"source_file_budget_exceeded", "WorkspaceEdit target exceeds max_file_bytes.")
+	if _test_source_read_tracking:
+		_test_source_read_sizes.append(size_bytes)
+	var bytes: PackedByteArray = file.get_buffer(size_bytes)
+	var read_error: Error = file.get_error()
+	var size_after: int = file.get_length()
+	file.close()
+	if read_error != OK or bytes.size() != size_bytes:
+		return _make_source_failure(&"source_read_failed", "WorkspaceEdit target bytes could not be read completely.")
+	if size_after != size_bytes:
+		return _make_source_failure(&"source_changed_during_read", "WorkspaceEdit target changed while it was being read.")
+	return { "ok": true, "bytes": bytes }
+
+
+## 把本地 URI 限定为当前项目根内规范、现存的 .gd 文件，复核链接组件和实际目录项拼写后返回资源及绝对路径。
+## [br]
+## @api private
 static func _resolve_target_uri(uri: String, workspace_root: String) -> Dictionary:
 	var uri_report: Dictionary = _decode_file_uri(uri)
 	if not GFVariantData.get_option_bool(uri_report, "ok"):
@@ -1431,14 +1442,8 @@ static func _resolve_target_uri(uri: String, workspace_root: String) -> Dictiona
 			"kind": &"invalid_document_uri",
 			"message": GFVariantData.get_option_string(uri_report, "message"),
 		}
-	var absolute_path: String = GFVariantData.get_option_string(
-		uri_report,
-		"absolute_path"
-	)
-	if (
-		absolute_path == workspace_root
-		or not absolute_path.begins_with(workspace_root + "/")
-	):
+	var absolute_path: String = GFVariantData.get_option_string(uri_report, "absolute_path")
+	if (absolute_path == workspace_root or not absolute_path.begins_with(workspace_root + "/")):
 		return {
 			"ok": false,
 			"kind": &"target_outside_workspace",
@@ -1458,10 +1463,7 @@ static func _resolve_target_uri(uri: String, workspace_root: String) -> Dictiona
 			"kind": &"unsupported_target_type",
 			"message": "WorkspaceEdit target must be an existing .gd file.",
 		}
-	if (
-		not FileAccess.file_exists(resource_path)
-		or DirAccess.dir_exists_absolute(absolute_path)
-	):
+	if (not FileAccess.file_exists(resource_path) or DirAccess.dir_exists_absolute(absolute_path)):
 		return {
 			"ok": false,
 			"kind": &"source_not_found",
@@ -1473,6 +1475,12 @@ static func _resolve_target_uri(uri: String, workspace_root: String) -> Dictiona
 			"kind": &"linked_target_not_allowed",
 			"message": "WorkspaceEdit target crosses a filesystem link or reparse point.",
 		}
+	if not _has_exact_target_spelling(workspace_root, relative_path):
+		return {
+			"ok": false,
+			"kind": &"noncanonical_target_path",
+			"message": "WorkspaceEdit target must match the exact existing directory-entry spelling within the path scan budget.",
+		}
 	return {
 		"ok": true,
 		"kind": &"",
@@ -1482,15 +1490,56 @@ static func _resolve_target_uri(uri: String, workspace_root: String) -> Dictiona
 	}
 
 
+## 沿目标相对路径逐级枚举目录项，精确匹配拼写；所有级别共用一次条目预算，未命中前耗尽或目录不可读即拒绝。
+## [br]
+## @api private
+static func _has_exact_target_spelling(workspace_root: String, relative_path: String) -> bool:
+	var parent_path: String = workspace_root
+	var remaining_entries: int = _MAX_PATH_SPELLING_ENTRIES
+	for component: String in relative_path.split("/"):
+		var directory: DirAccess = DirAccess.open(parent_path)
+		if directory == null:
+			return false
+		directory.include_hidden = true
+		directory.include_navigational = false
+		if directory.list_dir_begin() != OK:
+			return false
+		var matched: bool = false
+		while remaining_entries > 0:
+			var entry: String = directory.get_next()
+			if entry.is_empty():
+				break
+			remaining_entries -= 1
+			if entry == component:
+				matched = true
+				break
+		directory.list_dir_end()
+		if not matched:
+			return false
+		parent_path = parent_path.path_join(component)
+	return true
+
+
+## 仅接收小写 file:// 的无 authority 绝对本地 URI，拒绝查询、片段、编码分隔符和点段；解码后去除 Windows 盘符前的 URI 斜线并规范路径。
+## [br]
+## @api private
 static func _decode_file_uri(uri: String) -> Dictionary:
 	if uri.to_utf8_buffer().size() > _MAX_URI_BYTES:
 		return _make_uri_failure("file URI exceeds the URI byte budget.")
 	if not uri.begins_with("file://"):
 		return _make_uri_failure("Only lowercase file:// URIs are accepted.")
-	if uri.contains("\\") or uri.contains("?") or uri.contains("#"):
+	if (
+		uri.contains("\\")
+		or uri.contains("?")
+		or uri.contains("#")
+	):
 		return _make_uri_failure("file URI must not contain backslashes, query, or fragment.")
 	var body: String = uri.substr(7)
-	if body.is_empty() or not body.begins_with("/") or body.begins_with("//"):
+	if (
+		body.is_empty()
+		or not body.begins_with("/")
+		or body.begins_with("//")
+	):
 		return _make_uri_failure("file URI must identify a local absolute path without authority.")
 	if not _has_valid_percent_encoding(body):
 		return _make_uri_failure("file URI contains an invalid percent escape.")
@@ -1500,7 +1549,11 @@ static func _decode_file_uri(uri: String) -> Dictionary:
 	var decoded: String = body.uri_decode()
 	if decoded.contains("\\") or _string_contains_nul(decoded):
 		return _make_uri_failure("file URI decodes to an invalid local path.")
-	if decoded.length() >= 4 and decoded.substr(0, 1) == "/" and decoded.substr(2, 2) == ":/":
+	if (
+		decoded.length() >= 4
+		and decoded.substr(0, 1) == "/"
+		and decoded.substr(2, 2) == ":/"
+	):
 		decoded = decoded.substr(1)
 	var components: PackedStringArray = decoded.split("/", false)
 	for component: String in components:
@@ -1516,83 +1569,99 @@ static func _decode_file_uri(uri: String) -> Dictionary:
 	}
 
 
+## 提交前重验计划闭合形状、版本、编码、预算、目标去重及结果文本摘要，并确认项目根身份；当前磁盘内容与快照匹配由 freshness 阶段另行核对。
+## [br]
+## @api private
 static func _validate_plan_payload(payload: Dictionary) -> Dictionary:
 	var issues: Array[Dictionary] = []
 	_require_closed_dictionary(
 		payload,
-		PackedStringArray([
-			"format",
-			"format_version",
-			"workspace_uri",
-			"workspace_root_sha256",
-			"workspace_version",
-			"position_encoding",
-			"budgets",
-			"documents",
-		]),
+		PackedStringArray(
+			[
+				"format",
+				"format_version",
+				"workspace_uri",
+				"workspace_root_sha256",
+				"workspace_version",
+				"position_encoding",
+				"budgets",
+				"documents",
+			]
+		),
 		"plan",
 		issues
 	)
-	if not _has_exact_string(payload, "format") or GFVariantData.get_option_string(
-		payload,
-		"format"
-	) != _FORMAT:
-		_append_issue(issues, &"invalid_plan", "Plan format is invalid.")
-	if not _has_exact_int(payload, "format_version") or GFVariantData.get_option_int(
-		payload,
-		"format_version"
-	) != _FORMAT_VERSION:
-		_append_issue(issues, &"invalid_plan", "Plan format_version is invalid.")
-	if not _has_exact_string(payload, "workspace_uri"):
-		_append_issue(issues, &"invalid_plan", "Plan workspace_uri is invalid.")
-	if (
-		not _has_exact_string(payload, "workspace_root_sha256")
-		or not _is_sha256(GFVariantData.get_option_string(
-			payload,
-			"workspace_root_sha256"
-		))
-	):
-		_append_issue(issues, &"invalid_plan", "Plan workspace identity is invalid.")
-	if not _has_nonnegative_int(payload, "workspace_version"):
-		_append_issue(issues, &"invalid_plan", "Plan workspace_version is invalid.")
-	if (
-		not _has_exact_string(payload, "position_encoding")
-		or not [POSITION_ENCODING_UTF8, POSITION_ENCODING_UTF16].has(
-			GFVariantData.get_option_string(payload, "position_encoding")
+	if (not _has_exact_string(payload, "format") or ((GFVariantData.get_option_string(payload, "format")) != _FORMAT)):
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan format is invalid."
 		)
-	):
-		_append_issue(issues, &"invalid_plan", "Plan position_encoding is invalid.")
+	if (not _has_exact_int(payload, "format_version") or ((GFVariantData.get_option_int(payload, "format_version")) != _FORMAT_VERSION)):
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan format_version is invalid."
+		)
+	if not _has_exact_string(payload, "workspace_uri"):
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan workspace_uri is invalid."
+		)
+	if (not _has_exact_string(payload, "workspace_root_sha256") or not _is_sha256(GFVariantData.get_option_string(payload, "workspace_root_sha256"))):
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan workspace identity is invalid."
+		)
+	if not _has_nonnegative_int(payload, "workspace_version"):
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan workspace_version is invalid."
+		)
+	if (not _has_exact_string(payload, "position_encoding") or not ([POSITION_ENCODING_UTF8, POSITION_ENCODING_UTF16].has(GFVariantData.get_option_string(payload, "position_encoding")))):
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan position_encoding is invalid."
+		)
 	if not payload.has("budgets") or not payload["budgets"] is Dictionary:
-		_append_issue(issues, &"invalid_plan", "Plan budgets are invalid.")
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan budgets are invalid."
+		)
 	if not payload.has("documents") or not payload["documents"] is Array:
-		_append_issue(issues, &"invalid_plan", "Plan documents are invalid.")
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan documents are invalid."
+		)
 	if not issues.is_empty():
 		return { "ok": false, "issues": issues }
 
-	var raw_budgets: Dictionary = GFVariantData.get_option_dictionary(
-		payload,
-		"budgets"
-	)
+	var raw_budgets: Dictionary = GFVariantData.get_option_dictionary(payload, "budgets")
 	_require_closed_dictionary(
 		raw_budgets,
-		PackedStringArray([
-			"position_encoding",
-			"max_file_count",
-			"max_edits_per_file",
-			"max_file_bytes",
-			"max_total_bytes",
-			"max_workspace_edit_bytes",
-		]),
+		PackedStringArray(
+			[
+				"position_encoding",
+				"max_file_count",
+				"max_edits_per_file",
+				"max_file_bytes",
+				"max_total_bytes",
+				"max_workspace_edit_bytes",
+			]
+		),
 		"plan.budgets",
 		issues
 	)
 	var budget_report: Dictionary = _normalize_options(raw_budgets)
 	for issue: Dictionary in _get_issue_array(budget_report):
 		issues.append(issue)
-	if GFVariantData.get_option_string(
-		budget_report,
-		"position_encoding"
-	) != GFVariantData.get_option_string(payload, "position_encoding"):
+	if ((GFVariantData.get_option_string(budget_report, "position_encoding")) != GFVariantData.get_option_string(payload, "position_encoding")):
 		_append_issue(
 			issues,
 			&"invalid_plan",
@@ -1603,13 +1672,22 @@ static func _validate_plan_payload(payload: Dictionary) -> Dictionary:
 	if (
 		documents.is_empty()
 		or documents.size() != raw_documents.size()
-		or documents.size() > GFVariantData.get_option_int(
-			budget_report,
-			"max_file_count",
-			0
+		or (
+			documents.size()
+			> (
+				GFVariantData.get_option_int(
+					budget_report,
+					"max_file_count",
+					0
+				)
+			)
 		)
 	):
-		_append_issue(issues, &"invalid_plan", "Plan document count is invalid.")
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan document count is invalid."
+		)
 	var seen: Dictionary = {}
 	var source_total: int = 0
 	var result_total: int = 0
@@ -1617,55 +1695,67 @@ static func _validate_plan_payload(payload: Dictionary) -> Dictionary:
 		var document: Dictionary = documents[index]
 		_require_closed_dictionary(
 			document,
-			PackedStringArray([
-				"path",
-				"uri",
-				"version",
-				"source_sha256",
-				"result_sha256",
-				"source_bytes",
-				"result_bytes",
-				"edit_count",
-				"changed",
-				"result_text",
-			]),
+			PackedStringArray(
+				[
+					"path",
+					"uri",
+					"version",
+					"source_sha256",
+					"result_sha256",
+					"source_bytes",
+					"result_bytes",
+					"edit_count",
+					"changed",
+					"result_text",
+				]
+			),
 			"plan.documents[%d]" % index,
 			issues
 		)
 		if (
 			not _has_exact_string(document, "path")
-			or not GFVariantData.get_option_string(document, "path").begins_with(
-				"res://"
-			)
-			or not GFVariantData.get_option_string(document, "path").to_lower().ends_with(
-				".gd"
-			)
+			or not (GFVariantData.get_option_string(document, "path").begins_with("res://"))
+			or not (GFVariantData.get_option_string(document, "path").to_lower().ends_with(".gd"))
 		):
-			_append_issue(issues, &"invalid_plan", "Plan target path is invalid.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan target path is invalid."
+			)
 			continue
 		var path: String = GFVariantData.get_option_string(document, "path")
 		var identity: String = _portable_path_identity(path)
 		if seen.has(identity):
-			_append_issue(issues, &"invalid_plan", "Plan targets collide under portable identity.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan targets collide under portable identity."
+			)
 		else:
 			seen[identity] = true
 		if not _has_exact_string(document, "uri"):
-			_append_issue(issues, &"invalid_plan", "Plan target uri is invalid.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan target uri is invalid."
+			)
 		if not _has_nonnegative_int(document, "version"):
-			_append_issue(issues, &"invalid_plan", "Plan document version is invalid.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan document version is invalid."
+			)
 		if (
 			not _has_exact_string(document, "source_sha256")
-			or not _is_sha256(GFVariantData.get_option_string(
-				document,
-				"source_sha256"
-			))
+			or not _is_sha256(GFVariantData.get_option_string(document, "source_sha256"))
 			or not _has_exact_string(document, "result_sha256")
-			or not _is_sha256(GFVariantData.get_option_string(
-				document,
-				"result_sha256"
-			))
+			or not _is_sha256(GFVariantData.get_option_string(document, "result_sha256"))
 		):
-			_append_issue(issues, &"invalid_plan", "Plan document hashes are invalid.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan document hashes are invalid."
+			)
 		if (
 			not _has_nonnegative_int(document, "source_bytes")
 			or not _has_nonnegative_int(document, "result_bytes")
@@ -1673,96 +1763,113 @@ static func _validate_plan_payload(payload: Dictionary) -> Dictionary:
 			or not _has_exact_bool(document, "changed")
 			or not _has_exact_string(document, "result_text")
 		):
-			_append_issue(issues, &"invalid_plan", "Plan document metadata is invalid.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan document metadata is invalid."
+			)
 			continue
-		var result_text: String = GFVariantData.get_option_string(
-			document,
-			"result_text"
-		)
+		var result_text: String = GFVariantData.get_option_string(document, "result_text")
 		var source_size: int = GFVariantData.get_option_int(document, "source_bytes")
 		var result_size: int = GFVariantData.get_option_int(document, "result_bytes")
 		if (
 			result_text.to_utf8_buffer().size() != result_size
-			or result_text.sha256_text() != GFVariantData.get_option_string(
-				document,
-				"result_sha256"
+			or (result_text.sha256_text() != (GFVariantData.get_option_string(document, "result_sha256")))
+			or (
+				source_size
+				> (
+					GFVariantData.get_option_int(
+						budget_report,
+						"max_file_bytes",
+						0
+					)
+				)
 			)
-			or source_size > GFVariantData.get_option_int(
-				budget_report,
-				"max_file_bytes",
-				0
-			)
-			or result_size > GFVariantData.get_option_int(
-				budget_report,
-				"max_file_bytes",
-				0
+			or (
+				result_size
+				> (
+					GFVariantData.get_option_int(
+						budget_report,
+						"max_file_bytes",
+						0
+					)
+				)
 			)
 			or GFVariantData.get_option_int(document, "edit_count") <= 0
-			or GFVariantData.get_option_int(document, "edit_count") > GFVariantData.get_option_int(
-				budget_report,
-				"max_edits_per_file",
-				0
+			or (
+				GFVariantData.get_option_int(document, "edit_count")
+				> (
+					GFVariantData.get_option_int(
+						budget_report,
+						"max_edits_per_file",
+						0
+					)
+				)
 			)
 		):
-			_append_issue(issues, &"invalid_plan", "Plan document content or budgets are invalid.")
+			_append_issue(
+				issues,
+				&"invalid_plan",
+				"Plan document content or budgets are invalid."
+			)
 		source_total += source_size
 		result_total += result_size
 	if (
-		source_total > GFVariantData.get_option_int(budget_report, "max_total_bytes", 0)
-		or result_total > GFVariantData.get_option_int(
+		source_total > GFVariantData.get_option_int(
 			budget_report,
 			"max_total_bytes",
 			0
 		)
+		or (
+			result_total
+			> (
+				GFVariantData.get_option_int(
+					budget_report,
+					"max_total_bytes",
+					0
+				)
+			)
+		)
 	):
-		_append_issue(issues, &"invalid_plan", "Plan total byte budget is invalid.")
-	var current_root_sha256: String = _normalize_absolute_path(
-		ProjectSettings.globalize_path("res://")
-	).sha256_text()
-	if current_root_sha256 != GFVariantData.get_option_string(
-		payload,
-		"workspace_root_sha256"
-	):
-		_append_issue(issues, &"workspace_identity_mismatch", "Plan belongs to another workspace.")
+		_append_issue(
+			issues,
+			&"invalid_plan",
+			"Plan total byte budget is invalid."
+		)
+	var current_root_sha256: String = (_normalize_absolute_path(ProjectSettings.globalize_path("res://")).sha256_text())
+	if (current_root_sha256 != (GFVariantData.get_option_string(payload, "workspace_root_sha256"))):
+		_append_issue(
+			issues,
+			&"workspace_identity_mismatch",
+			"Plan belongs to another workspace."
+		)
 	return { "ok": issues.is_empty(), "issues": issues }
 
 
-static func _validate_fresh_state(
-	payload: Dictionary,
-	snapshot: Dictionary
-) -> Array[Dictionary]:
+## 逐项比较审阅计划与当前快照的工作区、文档集合、URI、版本和源摘要，再重读磁盘长度与摘要并核对 changed 标志；不消费计划或写入文件。
+## [br]
+## @api private
+static func _validate_fresh_state(payload: Dictionary, snapshot: Dictionary) -> Array[Dictionary]:
 	var issues: Array[Dictionary] = []
-	if GFVariantData.get_option_string(payload, "workspace_uri") != GFVariantData.get_option_string(
-		snapshot,
-		"workspace_uri"
-	):
+	if (GFVariantData.get_option_string(payload, "workspace_uri") != (GFVariantData.get_option_string(snapshot, "workspace_uri"))):
 		_append_issue(
 			issues,
 			&"workspace_identity_mismatch",
 			"Commit snapshot workspace_uri differs from the reviewed plan."
 		)
-	if GFVariantData.get_option_int(payload, "workspace_version") != GFVariantData.get_option_int(
-		snapshot,
-		"workspace_version"
-	):
+	if (GFVariantData.get_option_int(payload, "workspace_version") != (GFVariantData.get_option_int(snapshot, "workspace_version"))):
 		_append_issue(
 			issues,
 			&"workspace_version_mismatch",
 			"Commit snapshot workspace_version differs from the reviewed plan."
 		)
-	if GFVariantData.get_option_string(payload, "workspace_root_sha256") != GFVariantData.get_option_string(
-		snapshot,
-		"workspace_root_sha256"
-	):
+	if (GFVariantData.get_option_string(payload, "workspace_root_sha256") != (GFVariantData.get_option_string(snapshot, "workspace_root_sha256"))):
 		_append_issue(
 			issues,
 			&"workspace_identity_mismatch",
 			"Commit snapshot resolves to another workspace root."
 		)
-	var snapshot_map: Dictionary = GFVariantData.get_option_dictionary(
-		snapshot,
-		"document_map"
-	)
+	var snapshot_map: Dictionary = GFVariantData.get_option_dictionary(snapshot, "document_map")
 	var documents: Array[Dictionary] = _get_dictionary_array(payload, "documents")
 	if snapshot_map.size() != documents.size():
 		_append_issue(
@@ -1787,12 +1894,9 @@ static func _validate_fresh_state(
 			continue
 		var state: Dictionary = GFVariantData.as_dictionary(snapshot_map[identity])
 		if (
-			GFVariantData.get_option_string(state, "uri")
-			!= GFVariantData.get_option_string(document, "uri")
-			or GFVariantData.get_option_int(state, "version")
-			!= GFVariantData.get_option_int(document, "version")
-			or GFVariantData.get_option_string(state, "source_sha256")
-			!= GFVariantData.get_option_string(document, "source_sha256")
+			GFVariantData.get_option_string(state, "uri") != GFVariantData.get_option_string(document, "uri")
+			or GFVariantData.get_option_int(state, "version") != GFVariantData.get_option_int(document, "version")
+			or (GFVariantData.get_option_string(state, "source_sha256") != GFVariantData.get_option_string(document, "source_sha256"))
 		):
 			_append_issue(
 				issues,
@@ -1801,10 +1905,7 @@ static func _validate_fresh_state(
 				{ "path": path }
 			)
 			continue
-		var source_report: Dictionary = _read_strict_utf8_source(
-			path,
-			max_file_bytes
-		)
+		var source_report: Dictionary = _read_strict_utf8_source(path, max_file_bytes)
 		if not GFVariantData.get_option_bool(source_report, "ok"):
 			_append_issue(
 				issues,
@@ -1817,12 +1918,7 @@ static func _validate_fresh_state(
 				{ "path": path }
 			)
 			continue
-		if (
-			GFVariantData.get_option_string(source_report, "sha256")
-			!= GFVariantData.get_option_string(document, "source_sha256")
-			or GFVariantData.get_option_int(source_report, "size_bytes")
-			!= GFVariantData.get_option_int(document, "source_bytes")
-		):
+		if ((GFVariantData.get_option_string(source_report, "sha256") != GFVariantData.get_option_string(document, "source_sha256")) or (GFVariantData.get_option_int(source_report, "size_bytes") != GFVariantData.get_option_int(document, "source_bytes"))):
 			_append_issue(
 				issues,
 				&"source_sha256_mismatch",
@@ -1830,10 +1926,7 @@ static func _validate_fresh_state(
 				{ "path": path }
 			)
 			continue
-		var expected_changed: bool = (
-			GFVariantData.get_option_string(document, "source_sha256")
-			!= GFVariantData.get_option_string(document, "result_sha256")
-		)
+		var expected_changed: bool = (GFVariantData.get_option_string(document, "source_sha256") != GFVariantData.get_option_string(document, "result_sha256"))
 		if GFVariantData.get_option_bool(document, "changed") != expected_changed:
 			_append_issue(
 				issues,
@@ -1844,6 +1937,10 @@ static func _validate_fresh_state(
 	return issues
 
 
+## 生成 rejected 报告，并初始化无效且无载荷的适配器计划。
+## [br]
+## @api private
+## [br]
 static func _make_invalid_plan(
 	issues: Array[Dictionary],
 	snapshot: Dictionary = {},
@@ -1863,10 +1960,19 @@ static func _make_invalid_plan(
 		0
 	)
 	var plan: GFLspWorkspaceEditPlan = _PLAN_SCRIPT.new()
-	var _initialized: bool = plan.initialize_for_adapter(false, "", report, {})
+	var _initialized: bool = plan.initialize_for_adapter(
+		false,
+		"",
+		report,
+		{}
+	)
 	return plan
 
 
+## 组装计划公开摘要，深复制 issues 与 document 报告列表。
+## [br]
+## @api private
+## [br]
 static func _make_plan_report(
 	ok: bool,
 	status: String,
@@ -1884,18 +1990,9 @@ static func _make_plan_report(
 		"ok": ok,
 		"status": status,
 		"plan_sha256": plan_sha256,
-		"workspace_uri": GFVariantData.get_option_string(
-			snapshot,
-			"workspace_uri"
-		),
-		"workspace_version": GFVariantData.get_option_int(
-			snapshot,
-			"workspace_version"
-		),
-		"position_encoding": GFVariantData.get_option_string(
-			options,
-			"position_encoding"
-		),
+		"workspace_uri": GFVariantData.get_option_string(snapshot, "workspace_uri"),
+		"workspace_version": GFVariantData.get_option_int(snapshot, "workspace_version"),
+		"position_encoding": GFVariantData.get_option_string(options, "position_encoding"),
 		"document_count": documents.size(),
 		"edit_count": edit_count,
 		"changed_count": changed_count,
@@ -1907,19 +2004,17 @@ static func _make_plan_report(
 	}
 
 
+## 从内部文档载荷投影出不含 result_text 的公开文档摘要。
+## [br]
+## @api private
+## [br]
 static func _make_public_document_report(document: Dictionary) -> Dictionary:
 	return {
 		"path": GFVariantData.get_option_string(document, "path"),
 		"uri": GFVariantData.get_option_string(document, "uri"),
 		"version": GFVariantData.get_option_int(document, "version"),
-		"source_sha256": GFVariantData.get_option_string(
-			document,
-			"source_sha256"
-		),
-		"result_sha256": GFVariantData.get_option_string(
-			document,
-			"result_sha256"
-		),
+		"source_sha256": GFVariantData.get_option_string(document, "source_sha256"),
+		"result_sha256": GFVariantData.get_option_string(document, "result_sha256"),
 		"source_bytes": GFVariantData.get_option_int(document, "source_bytes"),
 		"result_bytes": GFVariantData.get_option_int(document, "result_bytes"),
 		"edit_count": GFVariantData.get_option_int(document, "edit_count"),
@@ -1927,16 +2022,33 @@ static func _make_public_document_report(document: Dictionary) -> Dictionary:
 	}
 
 
+## 将单条提交失败消息包装为 issue，再生成标准提交报告。
+## [br]
+## @api private
+## [br]
 static func _make_commit_failure(
 	status: String,
 	message: String,
 	plan_sha256: String = ""
 ) -> Dictionary:
 	var issues: Array[Dictionary] = []
-	_append_issue(issues, StringName(status), message)
-	return _make_commit_report(false, status, plan_sha256, issues)
+	_append_issue(
+		issues,
+		StringName(status),
+		message
+	)
+	return _make_commit_report(
+		false,
+		status,
+		plan_sha256,
+		issues
+	)
 
 
+## 组装提交结果，并从 artifact_report 投影计数、恢复信息和事务报告。
+## [br]
+## @api private
+## [br]
 static func _make_commit_report(
 	ok: bool,
 	status: String,
@@ -1948,34 +2060,21 @@ static func _make_commit_report(
 		"ok": ok,
 		"status": status,
 		"plan_sha256": plan_sha256,
-		"written_count": GFVariantData.get_option_int(
-			artifact_report,
-			"written_count"
-		),
-		"unchanged_count": GFVariantData.get_option_int(
-			artifact_report,
-			"unchanged_count"
-		),
-		"recovery_required": GFVariantData.get_option_bool(
-			artifact_report,
-			"recovery_required"
-		),
-		"recovery_action": str(GFVariantData.get_option_string_name(
-			artifact_report,
-			"recovery_action"
-		)),
-		"recovery_transaction": GFVariantData.get_option_dictionary(
-			artifact_report,
-			"recovery_transaction"
-		).duplicate(true),
+		"written_count": GFVariantData.get_option_int(artifact_report, "written_count"),
+		"unchanged_count": GFVariantData.get_option_int(artifact_report, "unchanged_count"),
+		"recovery_required": GFVariantData.get_option_bool(artifact_report, "recovery_required"),
+		"recovery_action": str(GFVariantData.get_option_string_name(artifact_report, "recovery_action")),
+		"recovery_transaction": (GFVariantData.get_option_dictionary(artifact_report, "recovery_transaction").duplicate(true)),
 		"issues": issues.duplicate(true),
 		"artifact_report": artifact_report.duplicate(true),
 	}
 
 
-static func _make_edit_normalization_failure(
-	issues: Array[Dictionary]
-) -> Dictionary:
+## 返回编辑规范化失败结果及空文档、零计数和字节数。
+## [br]
+## @api private
+## [br]
+static func _make_edit_normalization_failure(issues: Array[Dictionary]) -> Dictionary:
 	return {
 		"ok": false,
 		"documents": [],
@@ -1987,6 +2086,10 @@ static func _make_edit_normalization_failure(
 	}
 
 
+## 构造来源读取失败结果，并将文本、大小和 SHA-256 设为空值。
+## [br]
+## @api private
+## [br]
 static func _make_source_failure(kind: StringName, message: String) -> Dictionary:
 	return {
 		"ok": false,
@@ -1998,6 +2101,10 @@ static func _make_source_failure(kind: StringName, message: String) -> Dictionar
 	}
 
 
+## 构造 URI 解码失败结果，absolute_path 为空。
+## [br]
+## @api private
+## [br]
 static func _make_uri_failure(message: String) -> Dictionary:
 	return {
 		"ok": false,
@@ -2006,59 +2113,41 @@ static func _make_uri_failure(message: String) -> Dictionary:
 	}
 
 
+## 生成仅允许 res://、覆盖已存在目标、关闭文件系统扫描的事务选项及预算。
+## [br]
+## @api private
+## [br]
 static func _make_transaction_options(budgets: Dictionary) -> Dictionary:
 	return {
 		"allowed_roots": PackedStringArray(["res://"]),
 		"overwrite_existing": true,
-		"max_file_count": GFVariantData.get_option_int(
-			budgets,
-			"max_file_count"
-		),
-		"max_file_bytes": GFVariantData.get_option_int(
-			budgets,
-			"max_file_bytes"
-		),
-		"max_total_bytes": GFVariantData.get_option_int(
-			budgets,
-			"max_total_bytes"
-		),
-		"max_backup_bytes": GFVariantData.get_option_int(
-			budgets,
-			"max_total_bytes"
-		),
+		"max_file_count": GFVariantData.get_option_int(budgets, "max_file_count"),
+		"max_file_bytes": GFVariantData.get_option_int(budgets, "max_file_bytes"),
+		"max_total_bytes": GFVariantData.get_option_int(budgets, "max_total_bytes"),
+		"max_backup_bytes": GFVariantData.get_option_int(budgets, "max_total_bytes"),
 		"scan_filesystem": false,
 	}
 
 
+## 从规范选项中投影位置编码和五项资源预算。
+## [br]
+## @api private
+## [br]
 static func _extract_budgets(options: Dictionary) -> Dictionary:
 	return {
-		"position_encoding": GFVariantData.get_option_string(
-			options,
-			"position_encoding"
-		),
-		"max_file_count": GFVariantData.get_option_int(
-			options,
-			"max_file_count"
-		),
-		"max_edits_per_file": GFVariantData.get_option_int(
-			options,
-			"max_edits_per_file"
-		),
-		"max_file_bytes": GFVariantData.get_option_int(
-			options,
-			"max_file_bytes"
-		),
-		"max_total_bytes": GFVariantData.get_option_int(
-			options,
-			"max_total_bytes"
-		),
-		"max_workspace_edit_bytes": GFVariantData.get_option_int(
-			options,
-			"max_workspace_edit_bytes"
-		),
+		"position_encoding": GFVariantData.get_option_string(options, "position_encoding"),
+		"max_file_count": GFVariantData.get_option_int(options, "max_file_count"),
+		"max_edits_per_file": GFVariantData.get_option_int(options, "max_edits_per_file"),
+		"max_file_bytes": GFVariantData.get_option_int(options, "max_file_bytes"),
+		"max_total_bytes": GFVariantData.get_option_int(options, "max_total_bytes"),
+		"max_workspace_edit_bytes": GFVariantData.get_option_int(options, "max_workspace_edit_bytes"),
 	}
 
 
+## 读取单项预算；缺失时用默认值，类型无效或超界时写入 issue 并回退默认值。
+## [br]
+## @api private
+## [br]
 static func _read_budget(
 	options: Dictionary,
 	key: String,
@@ -2088,6 +2177,10 @@ static func _read_budget(
 	return value
 
 
+## 为非 String 键或不在允许列表中的键追加 unsupported_field issue。
+## [br]
+## @api private
+## [br]
 static func _require_closed_dictionary(
 	data: Dictionary,
 	allowed_keys: PackedStringArray,
@@ -2107,38 +2200,64 @@ static func _require_closed_dictionary(
 			_append_issue(
 				issues,
 				&"unsupported_field",
-				"%s contains unsupported field: %s." % [context, key],
+				"%s contains unsupported field: %s."
+				% [context, key],
 				{ "field": key }
 			)
 
 
+## 判断键是否存在且其值的 Variant 类型恰为 String。
+## [br]
+## @api private
+## [br]
 static func _has_exact_string(data: Dictionary, key: String) -> bool:
 	return data.has(key) and typeof(data[key]) == TYPE_STRING
 
 
+## 判断键是否存在且其值的 Variant 类型恰为 bool。
+## [br]
+## @api private
+## [br]
 static func _has_exact_bool(data: Dictionary, key: String) -> bool:
 	return data.has(key) and typeof(data[key]) == TYPE_BOOL
 
 
+## 判断键是否存在且其值的 Variant 类型恰为 int。
+## [br]
+## @api private
+## [br]
 static func _has_exact_int(data: Dictionary, key: String) -> bool:
 	return data.has(key) and typeof(data[key]) == TYPE_INT
 
 
+## 判断键是否为 0 到 _MAX_LSP_INTEGER 范围内的 int。
+## [br]
+## @api private
+## [br]
 static func _has_nonnegative_int(data: Dictionary, key: String) -> bool:
 	if not _has_exact_int(data, key):
 		return false
-	var value: int = GFVariantData.get_option_int(data, key, -1)
+	var value: int = GFVariantData.get_option_int(
+		data,
+		key,
+		-1
+	)
 	return value >= 0 and value <= _MAX_LSP_INTEGER
 
 
+## 从 report.issues 取回经过字典筛选和深复制的 issue 数组。
+## [br]
+## @api private
+## [br]
 static func _get_issue_array(report: Dictionary) -> Array[Dictionary]:
 	return _get_dictionary_array(report, "issues")
 
 
-static func _get_dictionary_array(
-	report: Dictionary,
-	key: String
-) -> Array[Dictionary]:
+## 从指定数组筛出 Dictionary 项，并逐项深复制后返回。
+## [br]
+## @api private
+## [br]
+static func _get_dictionary_array(report: Dictionary, key: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for value: Variant in GFVariantData.get_option_array(report, key):
 		if value is Dictionary:
@@ -2147,25 +2266,41 @@ static func _get_dictionary_array(
 	return result
 
 
+## 创建含 kind/message 的 issue，复制附加字段后追加到目标数组。
+## [br]
+## @api private
+## [br]
 static func _append_issue(
 	issues: Array[Dictionary],
 	kind: StringName,
 	message: String,
 	fields: Dictionary = {}
 ) -> void:
-	var issue: Dictionary = {
-		"kind": kind,
-		"message": message,
-	}
+	var issue: Dictionary = { "kind": kind, "message": message, }
 	for key: Variant in fields.keys():
-		issue[key] = GFVariantData.duplicate_variant(fields[key], true)
+		issue[key] = GFVariantData.duplicate_variant(
+			fields[key],
+			true
+		)
 	issues.append(issue)
 
 
+## 使用排序键的紧凑 JSON.stringify 文本计算 SHA-256。
+## [br]
+## @api private
+## [br]
 static func _hash_canonical(value: Variant) -> String:
-	return JSON.stringify(value, "", true).sha256_text()
+	return JSON.stringify(
+		value,
+		"",
+		true
+	).sha256_text()
 
 
+## 计算字节数组的 SHA-256 小写十六进制摘要；上下文启动或更新失败时返回空串。
+## [br]
+## @api private
+## [br]
 static func _sha256_bytes(bytes: PackedByteArray) -> String:
 	var context: HashingContext = HashingContext.new()
 	var start_error: Error = context.start(HashingContext.HASH_SHA256)
@@ -2177,6 +2312,10 @@ static func _sha256_bytes(bytes: PackedByteArray) -> String:
 	return context.finish().hex_encode()
 
 
+## 判断字符串是否恰含 64 个小写十六进制字符。
+## [br]
+## @api private
+## [br]
 static func _is_sha256(value: String) -> bool:
 	if value.length() != 64:
 		return false
@@ -2186,6 +2325,10 @@ static func _is_sha256(value: String) -> bool:
 	return true
 
 
+## 检查每个百分号后是否恰有两个十六进制字符。
+## [br]
+## @api private
+## [br]
 static func _has_valid_percent_encoding(value: String) -> bool:
 	var index: int = 0
 	while index < value.length():
@@ -2194,14 +2337,24 @@ static func _has_valid_percent_encoding(value: String) -> bool:
 			continue
 		if index + 2 >= value.length():
 			return false
-		var first: String = value.substr(index + 1, 1).to_lower()
-		var second: String = value.substr(index + 2, 1).to_lower()
+		var first: String = value.substr(
+			index + 1,
+			1
+		).to_lower()
+		var second: String = value.substr(
+			index + 2,
+			1
+		).to_lower()
 		if "0123456789abcdef".find(first) < 0 or "0123456789abcdef".find(second) < 0:
 			return false
 		index += 3
 	return true
 
 
+## 判断字符串是否包含 NUL codepoint。
+## [br]
+## @api private
+## [br]
 static func _string_contains_nul(value: String) -> bool:
 	for index: int in range(value.length()):
 		if value.unicode_at(index) == 0:
@@ -2209,6 +2362,10 @@ static func _string_contains_nul(value: String) -> bool:
 	return false
 
 
+## 将反斜杠换为斜杠、简化路径并去除末尾多余斜杠。
+## [br]
+## @api private
+## [br]
 static func _normalize_absolute_path(path: String) -> String:
 	var normalized: String = path.replace("\\", "/").simplify_path()
 	while normalized.length() > 1 and normalized.ends_with("/"):
@@ -2216,16 +2373,27 @@ static func _normalize_absolute_path(path: String) -> String:
 	return normalized
 
 
+## 返回规范化后转小写的路径身份字符串。
+## [br]
+## @api private
+## [br]
 static func _portable_path_identity(path: String) -> String:
 	return _normalize_absolute_path(path).to_lower()
 
 
+## 接受 Godot 判断为绝对路径的形式或形如 X:/ 的驱动器路径。
+## [br]
+## @api private
+## [br]
 static func _is_absolute_filesystem_path(path: String) -> bool:
 	if path.is_absolute_path():
 		return true
 	return path.length() >= 3 and path.substr(1, 2) == ":/"
 
 
+## 从规范绝对路径向根检查引擎可识别的链接组件；逐段查询不锁定文件系统，提交仍依赖后续来源及事务校验。
+## [br]
+## @api private
 static func _path_has_link_component(path: String) -> bool:
 	var current: String = _normalize_absolute_path(path)
 	while not current.is_empty():
@@ -2238,6 +2406,9 @@ static func _path_has_link_component(path: String) -> bool:
 	return false
 
 
+## 通过父目录查询目标段的链接标志；父目录存在却无法打开时按不安全返回 true，没有可查询的路径段时返回 false。
+## [br]
+## @api private
 static func _path_component_is_link(path: String) -> bool:
 	var normalized: String = _normalize_absolute_path(path)
 	var parent: String = normalized.get_base_dir()
@@ -2250,35 +2421,83 @@ static func _path_component_is_link(path: String) -> bool:
 	return directory.is_link(component_name)
 
 
+## 按两个文档 path 的 portable identity 进行字典序比较。
+## [br]
+## @api private
+## [br]
 static func _compare_documents(left: Dictionary, right: Dictionary) -> bool:
-	return _portable_path_identity(
-		GFVariantData.get_option_string(left, "path")
-	) < _portable_path_identity(GFVariantData.get_option_string(right, "path"))
+	return (_portable_path_identity(GFVariantData.get_option_string(left, "path")) < _portable_path_identity(GFVariantData.get_option_string(right, "path")))
 
 
+## 设置适配器在调用产物事务前消费的一次性测试回调。
+## [br]
+## @api private
+## [br]
 static func _configure_test_before_artifact_commit(callback: Callable) -> void:
 	_test_before_artifact_commit = callback
 
 
+## 切换行位置扫描计数，并清除此前记录。
+## [br]
+## @api private
+## [br]
 static func _configure_test_position_line_scan_tracking(enabled: bool) -> void:
 	_test_track_position_line_scans = enabled
 	_test_position_line_scan_counts.clear()
 
 
+## 返回指定行的位置边界表计算次数；尚无记录时返回 0。
+## [br]
+## @api private
+## [br]
 static func _get_test_position_line_scan_count(line: int) -> int:
-	return GFVariantData.get_option_int(_test_position_line_scan_counts, line, 0)
+	return GFVariantData.get_option_int(
+		_test_position_line_scan_counts,
+		line,
+		0
+	)
 
 
+## 仅在测试跟踪开启时递增指定行的位置边界表计算次数。
+## [br]
+## @api private
+## [br]
 static func _record_test_position_line_scan(line: int) -> void:
 	if not _test_track_position_line_scans:
 		return
 	_test_position_line_scan_counts[line] = (
-		GFVariantData.get_option_int(_test_position_line_scan_counts, line, 0)
-		+ 1
+		GFVariantData.get_option_int(
+			_test_position_line_scan_counts,
+			line,
+			0
+		) + 1
 	)
 
 
+## 重置提交回调、两个跟踪开关及其计数和读取大小列表。
+## [br]
+## @api private
+## [br]
 static func _reset_test_state() -> void:
 	_test_before_artifact_commit = Callable()
 	_test_track_position_line_scans = false
 	_test_position_line_scan_counts.clear()
+	_test_source_read_tracking = false
+	_test_source_read_sizes.clear()
+
+
+## 开启测试来源读取字节记录并清除此前列表。
+## [br]
+## @api private
+## [br]
+static func _configure_test_source_read_tracking() -> void:
+	_test_source_read_tracking = true
+	_test_source_read_sizes.clear()
+
+
+## 返回测试记录的来源读取字节数数组副本。
+## [br]
+## @api private
+## [br]
+static func _get_test_source_read_sizes() -> Array[int]:
+	return _test_source_read_sizes.duplicate()

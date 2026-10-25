@@ -19,12 +19,18 @@ extends GFUtility
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param level: LogLevel 枚举值。
 ## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param message: 日志内容。
-signal log_emitted(level: int, tag: String, message: String)
+signal log_emitted(
+	level: int,
+	tag: String,
+	message: String
+)
 
 ## 每次打印日志时发出完整结构化条目。
 ## [br]
@@ -66,11 +72,40 @@ enum LogLevel {
 
 # --- 常量 ---
 
+## 本地日志文件和运行中标记所在的目录。
+## [br]
+## @api private
+## [br]
 const _LOG_DIR: String = "user://logs/"
+
+## 用于判断上次运行是否干净关闭的标记文件路径。
+## [br]
+## @api private
+## [br]
 const _CRASH_MARKER_PATH: String = _LOG_DIR + "gf_log_running.marker"
+
+## 日志内容脱敏时允许的最大递归深度。
+## [br]
+## @api private
+## [br]
 const _MAX_SANITIZE_DEPTH: int = 8
+
+## 日志内容脱敏时允许的最大字符串长度。
+## [br]
+## @api private
+## [br]
 const _MAX_SANITIZE_STRING_LENGTH: int = 2048
+
+## 日志内容脱敏时单个集合允许的最大项数及 packed 长度。
+## [br]
+## @api private
+## [br]
 const _MAX_SANITIZE_COLLECTION_ITEMS: int = 256
+
+## 日志内容脱敏时允许累计的最大节点数。
+## [br]
+## @api private
+## [br]
 const _MAX_SANITIZE_TOTAL_NODES: int = 4096
 
 
@@ -125,31 +160,138 @@ var trace_id: String = ""
 
 # --- 私有变量 ---
 
+## 所有实例当前打开日志文件的弱引用，供清理流程排除活动文件。
+## [br]
+## @api private
+## [br]
+static var _active_files: Array[WeakRef] = []
+
+## max_log_files 公共属性的存储值，setter 至少保留一个文件。
+## [br]
+## @api private
+## [br]
 var _max_log_files: int = 10
+
+## max_memory_entries 公共属性的当前容量。
+## [br]
+## @api private
+## [br]
 var _max_memory_entries: int = 500
-static var _LEVEL_NAMES: PackedStringArray = PackedStringArray([
-	"DEBUG",
-	"INFO",
-	"WARN",
-	"ERROR",
-	"FATAL",
-])
+
+## LogLevel 数值到显示名称的顺序表。
+## [br]
+## @api private
+## [br]
+static var _LEVEL_NAMES: PackedStringArray = PackedStringArray(
+	[
+		"DEBUG",
+		"INFO",
+		"WARN",
+		"ERROR",
+		"FATAL",
+	]
+)
+
+## 当前本地日志文件句柄。
+## [br]
+## @api private
+## [br]
 var _file: FileAccess
+
+## 本次初始化创建的本地日志文件路径。
+## [br]
+## @api private
+## [br]
 var _log_file_path: String
+
+## 以日志标签为键记录的静音状态。
+## [br]
+## @api private
+## [br]
 var _muted_tags: Dictionary = {}
+
+## 最近一次文件 flush 的单调毫秒 tick。
+## [br]
+## @api private
+## [br]
 var _last_file_flush_msec: int = 0
+
+## 由 tick 累加的文件 flush 毫秒数。
+## [br]
+## @api private
+## [br]
 var _file_flush_elapsed_msec: float = 0.0
+
+## 日志文件是否有尚未 flush 的写入。
+## [br]
+## @api private
+## [br]
 var _file_has_unflushed_data: bool = false
+
+## 按环形布局保存的近期日志条目副本。
+## [br]
+## @api private
+## [br]
 var _memory_entries: Array[Dictionary] = []
+
+## 下一条覆盖写入位置，也是环形缓存的逻辑起点。
+## [br]
+## @api private
+## [br]
 var _memory_head: int = 0
+
+## 因内存容量限制被丢弃的日志累计数。
+## [br]
+## @api private
+## [br]
 var _memory_dropped_count: int = 0
+
+## 已进入内存日志序列的条目累计数，不因清空缓存而重置。
+## [br]
+## @api private
+## [br]
 var _memory_appended_total: int = 0
+
+## 按注册顺序写入日志的 sink 列表。
+## [br]
+## @api private
+## [br]
 var _sinks: Array[GFLogSink] = []
+
+## 日志文件、标记和 sink 初始化是否已完成。
+## [br]
+## @api private
+## [br]
 var _is_initialized: bool = false
+
+## 每条日志默认合并的全局上下文。
+## [br]
+## @api private
+## [br]
 var _global_context: Dictionary = {}
+
+## 每条日志调用一次以提供动态全局上下文的回调。
+## [br]
+## @api private
+## [br]
 var _global_context_provider: Callable = Callable()
+
+## 上次初始化时是否未发现运行中标记。
+## [br]
+## @api private
+## [br]
 var _last_shutdown_was_clean: bool = true
+
+## 从上次运行标记读取并脱敏的诊断数据。
+## [br]
+## @api private
+## [br]
 var _previous_crash_marker: Dictionary = {}
+
+## 防止 sink 写日志时递归进入 sink 分发循环。
+## [br]
+## @api private
+## [br]
 var _is_dispatching_sinks: bool = false
 
 
@@ -166,7 +308,10 @@ func init() -> void:
 	if not DirAccess.dir_exists_absolute(_LOG_DIR):
 		var make_log_dir_result: Error = DirAccess.make_dir_recursive_absolute(_LOG_DIR)
 		if make_log_dir_result != OK:
-			push_warning("[GFLogUtility] 无法创建日志目录：%s，错误码：%s" % [_LOG_DIR, make_log_dir_result])
+			push_warning(
+				"[GFLogUtility][log_utility.log_directory_failed] Cannot create the log directory: %s, error code: %s."
+				% [_LOG_DIR, make_log_dir_result]
+			)
 
 	if trace_id.is_empty():
 		trace_id = _generate_trace_id()
@@ -174,21 +319,28 @@ func init() -> void:
 	_write_crash_marker()
 
 	var datetime: Dictionary = Time.get_datetime_dict_from_system()
-	var file_name: String = "gf_log_%04d%02d%02d_%02d%02d%02d_%03d.log" % [
-		datetime.year,
-		datetime.month,
-		datetime.day,
-		datetime.hour,
-		datetime.minute,
-		datetime.second,
-		Time.get_ticks_msec() % 1000,
-	]
+	var file_name: String = (
+		"gf_log_%04d%02d%02d_%02d%02d%02d_%03d.log"
+		% [
+			datetime.year,
+			datetime.month,
+			datetime.day,
+			datetime.hour,
+			datetime.minute,
+			datetime.second,
+			Time.get_ticks_msec() % 1000,
+		]
+	)
 	_log_file_path = _LOG_DIR + file_name
 
 	_file = FileAccess.open(_log_file_path, FileAccess.WRITE)
 	if _file == null:
-		push_error("[GFLogUtility] 无法创建日志文件：%s，错误码：%s" % [_log_file_path, FileAccess.get_open_error()])
+		push_error(
+			"[GFLogUtility][log_utility.log_file_creation_failed] Cannot create the log file: %s, error code: %s."
+			% [_log_file_path, FileAccess.get_open_error()]
+		)
 	else:
+		_active_files.append(weakref(_file))
 		_last_file_flush_msec = Time.get_ticks_msec()
 		_file_flush_elapsed_msec = 0.0
 		_file_has_unflushed_data = false
@@ -215,6 +367,14 @@ func dispose() -> void:
 
 	if _file != null:
 		_flush_file()
+		for index: int in range(
+			_active_files.size() - 1,
+			-1,
+			-1
+		):
+			var active_file: Variant = _active_files[index].get_ref()
+			if active_file == null or active_file == _file:
+				_active_files.remove_at(index)
 		_file.close()
 		_file = null
 
@@ -230,7 +390,11 @@ func dispose() -> void:
 ## [br]
 ## @param delta: 本帧时间增量（秒）；非有限或非正数不会推进状态。
 func tick(delta: float) -> void:
-	if not _is_initialized or not is_finite(delta) or delta <= 0.0:
+	if (
+		not _is_initialized
+		or not is_finite(delta)
+		or delta <= 0.0
+	):
 		return
 	_file_flush_elapsed_msec += delta * 1000.0
 	if (
@@ -251,6 +415,8 @@ func tick(delta: float) -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签（如模块名）。
 ## [br]
 ## @param msg: 日志内容。
@@ -258,27 +424,49 @@ func tick(delta: float) -> void:
 ## @param context: 结构化上下文字典。
 ## [br]
 ## @schema context: Dictionary[String, Variant] structured context merged into the log entry.
-func debug(tag: String, msg: String, context: Dictionary = {}) -> void:
-	_log(LogLevel.DEBUG, tag, msg, context)
+func debug(
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
+	_log(
+		LogLevel.DEBUG,
+		tag,
+		msg,
+		context
+	)
 
 
 ## 延迟输出 DEBUG 级别日志。只有日志未被过滤时才调用 message_builder。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param message_builder: 延迟构造日志消息的回调。
 ## [br]
 ## @param context_builder: 延迟构造结构化上下文的回调。
-func debug_lazy(tag: String, message_builder: Callable, context_builder: Callable = Callable()) -> void:
-	_log_lazy(LogLevel.DEBUG, tag, message_builder, context_builder)
+func debug_lazy(
+	tag: String,
+	message_builder: Callable,
+	context_builder: Callable = Callable()
+) -> void:
+	_log_lazy(
+		LogLevel.DEBUG,
+		tag,
+		message_builder,
+		context_builder
+	)
 
 
 ## 输出 INFO 级别日志。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param msg: 日志内容。
@@ -286,27 +474,49 @@ func debug_lazy(tag: String, message_builder: Callable, context_builder: Callabl
 ## @param context: 结构化上下文字典。
 ## [br]
 ## @schema context: Dictionary[String, Variant] structured context merged into the log entry.
-func info(tag: String, msg: String, context: Dictionary = {}) -> void:
-	_log(LogLevel.INFO, tag, msg, context)
+func info(
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
+	_log(
+		LogLevel.INFO,
+		tag,
+		msg,
+		context
+	)
 
 
 ## 延迟输出 INFO 级别日志。只有日志未被过滤时才调用 message_builder。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param message_builder: 延迟构造日志消息的回调。
 ## [br]
 ## @param context_builder: 延迟构造结构化上下文的回调。
-func info_lazy(tag: String, message_builder: Callable, context_builder: Callable = Callable()) -> void:
-	_log_lazy(LogLevel.INFO, tag, message_builder, context_builder)
+func info_lazy(
+	tag: String,
+	message_builder: Callable,
+	context_builder: Callable = Callable()
+) -> void:
+	_log_lazy(
+		LogLevel.INFO,
+		tag,
+		message_builder,
+		context_builder
+	)
 
 
 ## 输出 WARN 级别日志。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param msg: 日志内容。
@@ -314,27 +524,49 @@ func info_lazy(tag: String, message_builder: Callable, context_builder: Callable
 ## @param context: 结构化上下文字典。
 ## [br]
 ## @schema context: Dictionary[String, Variant] structured context merged into the log entry.
-func warn(tag: String, msg: String, context: Dictionary = {}) -> void:
-	_log(LogLevel.WARN, tag, msg, context)
+func warn(
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
+	_log(
+		LogLevel.WARN,
+		tag,
+		msg,
+		context
+	)
 
 
 ## 延迟输出 WARN 级别日志。只有日志未被过滤时才调用 message_builder。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param message_builder: 延迟构造日志消息的回调。
 ## [br]
 ## @param context_builder: 延迟构造结构化上下文的回调。
-func warn_lazy(tag: String, message_builder: Callable, context_builder: Callable = Callable()) -> void:
-	_log_lazy(LogLevel.WARN, tag, message_builder, context_builder)
+func warn_lazy(
+	tag: String,
+	message_builder: Callable,
+	context_builder: Callable = Callable()
+) -> void:
+	_log_lazy(
+		LogLevel.WARN,
+		tag,
+		message_builder,
+		context_builder
+	)
 
 
 ## 输出 ERROR 级别日志。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param msg: 日志内容。
@@ -342,26 +574,48 @@ func warn_lazy(tag: String, message_builder: Callable, context_builder: Callable
 ## @param context: 结构化上下文字典。
 ## [br]
 ## @schema context: Dictionary[String, Variant] structured context merged into the log entry.
-func error(tag: String, msg: String, context: Dictionary = {}) -> void:
-	_log(LogLevel.ERROR, tag, msg, context)
+func error(
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
+	_log(
+		LogLevel.ERROR,
+		tag,
+		msg,
+		context
+	)
 
 
 ## 延迟输出 ERROR 级别日志。只有日志未被过滤时才调用 message_builder。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param message_builder: 延迟构造日志消息的回调。
 ## [br]
 ## @param context_builder: 延迟构造结构化上下文的回调。
-func error_lazy(tag: String, message_builder: Callable, context_builder: Callable = Callable()) -> void:
-	_log_lazy(LogLevel.ERROR, tag, message_builder, context_builder)
+func error_lazy(
+	tag: String,
+	message_builder: Callable,
+	context_builder: Callable = Callable()
+) -> void:
+	_log_lazy(
+		LogLevel.ERROR,
+		tag,
+		message_builder,
+		context_builder
+	)
 
 
 ## 输出 FATAL 级别日志。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param tag: 日志标签。
 ## [br]
@@ -370,26 +624,48 @@ func error_lazy(tag: String, message_builder: Callable, context_builder: Callabl
 ## @param context: 结构化上下文字典。
 ## [br]
 ## @schema context: Dictionary[String, Variant] structured context merged into the log entry.
-func fatal(tag: String, msg: String, context: Dictionary = {}) -> void:
-	_log(LogLevel.FATAL, tag, msg, context)
+func fatal(
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
+	_log(
+		LogLevel.FATAL,
+		tag,
+		msg,
+		context
+	)
 
 
 ## 延迟输出 FATAL 级别日志。只有日志未被过滤时才调用 message_builder。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param tag: 日志标签。
 ## [br]
 ## @param message_builder: 延迟构造日志消息的回调。
 ## [br]
 ## @param context_builder: 延迟构造结构化上下文的回调。
-func fatal_lazy(tag: String, message_builder: Callable, context_builder: Callable = Callable()) -> void:
-	_log_lazy(LogLevel.FATAL, tag, message_builder, context_builder)
+func fatal_lazy(
+	tag: String,
+	message_builder: Callable,
+	context_builder: Callable = Callable()
+) -> void:
+	_log_lazy(
+		LogLevel.FATAL,
+		tag,
+		message_builder,
+		context_builder
+	)
 
 
 ## 输出指定等级日志。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param level: LogLevel 枚举值。
 ## [br]
@@ -400,8 +676,18 @@ func fatal_lazy(tag: String, message_builder: Callable, context_builder: Callabl
 ## @param context: 结构化上下文字典。
 ## [br]
 ## @schema context: Dictionary[String, Variant] structured context merged into the log entry.
-func log(level: int, tag: String, msg: String, context: Dictionary = {}) -> void:
-	_log(level, tag, msg, context)
+func log(
+	level: int,
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
+	_log(
+		level,
+		tag,
+		msg,
+		context
+	)
 
 
 ## 设置当前 trace id。
@@ -588,7 +874,10 @@ func get_recent_entries(count: int = -1) -> Array[Dictionary]:
 	var size: int = _memory_entries.size()
 	if count < 0 or count >= size:
 		return get_entries(0, -1)
-	return get_entries(size - count, count)
+	return get_entries(
+		size - count,
+		count
+	)
 
 
 ## 按偏移读取内存日志条目。
@@ -603,8 +892,15 @@ func get_recent_entries(count: int = -1) -> Array[Dictionary]:
 ## [br]
 ## @schema return: Array[Dictionary] of log entries from oldest to newest.
 func get_entries(offset: int = 0, count: int = -1) -> Array[Dictionary]:
-	var safe_offset: int = clampi(offset, 0, _memory_entries.size())
-	var end: int = _memory_entries.size() if count < 0 else mini(safe_offset + count, _memory_entries.size())
+	var safe_offset: int = clampi(
+		offset,
+		0,
+		_memory_entries.size()
+	)
+	var end: int = _memory_entries.size() if count < 0 else mini(
+		safe_offset + count,
+		_memory_entries.size()
+	)
 	var result: Array[Dictionary] = []
 	for logical_index: int in range(safe_offset, end):
 		var physical_index: int = _memory_logical_to_physical(logical_index)
@@ -643,9 +939,16 @@ func get_entries_since(since_sequence: int, limit: int = -1) -> Dictionary:
 	var retained_count: int = _memory_entries.size()
 	var oldest_sequence: int = _memory_appended_total - retained_count
 	var requested_sequence: int = maxi(since_sequence, 0)
-	var start_sequence: int = clampi(requested_sequence, oldest_sequence, _memory_appended_total)
+	var start_sequence: int = clampi(
+		requested_sequence,
+		oldest_sequence,
+		_memory_appended_total
+	)
 	var start_offset: int = start_sequence - oldest_sequence
-	var available_count: int = maxi(retained_count - start_offset, 0)
+	var available_count: int = maxi(
+		retained_count - start_offset,
+		0
+	)
 	var read_count: int = available_count
 	if limit >= 0:
 		read_count = mini(available_count, limit)
@@ -663,7 +966,10 @@ func get_entries_since(since_sequence: int, limit: int = -1) -> Dictionary:
 		"entries": entries,
 		"truncated": requested_sequence < oldest_sequence,
 		"has_more": has_more,
-		"missed_count": maxi(oldest_sequence - requested_sequence, 0),
+		"missed_count": maxi(
+			oldest_sequence - requested_sequence,
+			0
+		),
 		"dropped_count": _memory_dropped_count,
 	}
 
@@ -727,20 +1033,32 @@ static func sanitize_log_value(value: Variant) -> Variant:
 
 # --- 私有/辅助方法 ---
 
-func _log(level: int, tag: String, msg: String, context: Dictionary = {}) -> void:
+## 过滤后合并上下文、构造脱敏条目，写入缓存与文件，再分发给 sink 和信号。
+## [br]
+## @api private
+## [br]
+func _log(
+	level: int,
+	tag: String,
+	msg: String,
+	context: Dictionary = {}
+) -> void:
 	if not _should_log(level, tag):
 		return
 
 	var level_str: String = _LEVEL_NAMES[level] if level < _LEVEL_NAMES.size() else "UNKNOWN"
 	var datetime: Dictionary = Time.get_datetime_dict_from_system()
-	var timestamp: String = "%04d-%02d-%02d %02d:%02d:%02d" % [
-		datetime.year,
-		datetime.month,
-		datetime.day,
-		datetime.hour,
-		datetime.minute,
-		datetime.second,
-	]
+	var timestamp: String = (
+		"%04d-%02d-%02d %02d:%02d:%02d"
+		% [
+			datetime.year,
+			datetime.month,
+			datetime.day,
+			datetime.hour,
+			datetime.minute,
+			datetime.second,
+		]
+	)
 	var merged_context: Dictionary = _merge_log_context(context)
 	var entry: Dictionary = _make_entry(
 		timestamp,
@@ -769,10 +1087,18 @@ func _log(level: int, tag: String, msg: String, context: Dictionary = {}) -> voi
 			print(formatted)
 
 	_write_sinks(entry, merged_context)
-	log_emitted.emit(level, entry_tag, entry_message)
+	log_emitted.emit(
+		level,
+		entry_tag,
+		entry_message
+	)
 	log_entry_emitted.emit(entry.duplicate(true))
 
 
+## 过滤通过后才调用消息与上下文构造器，并将结果交给普通日志流程。
+## [br]
+## @api private
+## [br]
 func _log_lazy(
 	level: int,
 	tag: String,
@@ -782,7 +1108,7 @@ func _log_lazy(
 	if not _should_log(level, tag):
 		return
 	if not message_builder.is_valid():
-		push_error("[GFLogUtility] lazy 日志收到无效 message_builder。")
+		push_error("[GFLogUtility][log_utility.message_builder_invalid] Lazy logging received an invalid message_builder.")
 		return
 
 	var context: Dictionary = {}
@@ -792,9 +1118,18 @@ func _log_lazy(
 			context = GFVariantData.to_dictionary(context_variant)
 
 	var message: String = _variant_to_log_string(message_builder.call())
-	_log(level, tag, message, context)
+	_log(
+		level,
+		tag,
+		message,
+		context
+	)
 
 
+## 拒绝低于 DEBUG、低于 min_level 或标签已静音的日志。
+## [br]
+## @api private
+## [br]
 func _should_log(level: int, tag: String) -> bool:
 	if level < LogLevel.DEBUG:
 		return false
@@ -805,6 +1140,10 @@ func _should_log(level: int, tag: String) -> bool:
 	return true
 
 
+## 按文件名排序清理超出上限的 gf_log_*.log，并跳过仍打开的活动文件。
+## [br]
+## @api private
+## [br]
 func _cleanup_old_logs() -> void:
 	var dir: DirAccess = DirAccess.open(_LOG_DIR)
 	if dir == null:
@@ -816,7 +1155,11 @@ func _cleanup_old_logs() -> void:
 		return
 	var file_name: String = dir.get_next()
 	while file_name != "":
-		if not dir.current_is_dir() and file_name.begins_with("gf_log_") and file_name.ends_with(".log"):
+		if (
+			not dir.current_is_dir()
+			and file_name.begins_with("gf_log_")
+			and file_name.ends_with(".log")
+		):
 			var _append_result: bool = files.append(file_name)
 		file_name = dir.get_next()
 	dir.list_dir_end()
@@ -826,11 +1169,33 @@ func _cleanup_old_logs() -> void:
 
 	files.sort()
 	var to_remove: int = files.size() - max_log_files
-	for i: int in range(to_remove):
-		var path: String = _LOG_DIR + files[i]
-		_remove_absolute(path)
+	var active_paths: Dictionary = {}
+	for index: int in range(
+		_active_files.size() - 1,
+		-1,
+		-1
+	):
+		var active_value: Variant = _active_files[index].get_ref()
+		if active_value is FileAccess:
+			var active_file: FileAccess = active_value
+			if active_file.is_open():
+				active_paths[active_file.get_path_absolute()] = true
+				continue
+		_active_files.remove_at(index)
+	for candidate: String in files:
+		if to_remove <= 0:
+			break
+		var candidate_path: String = _LOG_DIR + candidate
+		if active_paths.has(ProjectSettings.globalize_path(candidate_path)):
+			continue
+		_remove_absolute(candidate_path)
+		to_remove -= 1
 
 
+## 立即刷新、间隔关闭、ERROR/FATAL 或刷新间隔到期时刷新日志文件。
+## [br]
+## @api private
+## [br]
 func _flush_file_if_needed(level: int) -> void:
 	if _file == null:
 		return
@@ -845,6 +1210,10 @@ func _flush_file_if_needed(level: int) -> void:
 		_flush_file(now)
 
 
+## 刷新当前文件，并更新最近刷新 tick、清零时间累计和未刷新标记。
+## [br]
+## @api private
+## [br]
 func _flush_file(now_msec: int = -1) -> void:
 	if _file == null:
 		return
@@ -854,6 +1223,10 @@ func _flush_file(now_msec: int = -1) -> void:
 	_file_has_unflushed_data = false
 
 
+## 按指定脱敏 profile 清洗标签、消息和上下文，并构造带时间及 trace 信息的条目。
+## [br]
+## @api private
+## [br]
 func _make_entry(
 	timestamp: String,
 	level: int,
@@ -888,6 +1261,10 @@ func _make_entry(
 	}
 
 
+## 重入时跳过嵌套 sink 分发；否则对快照中的每个 sink 按其 profile 构造条目。
+## [br]
+## @api private
+## [br]
 func _write_sinks(entry: Dictionary, raw_context: Dictionary) -> void:
 	if _is_dispatching_sinks:
 		return
@@ -903,6 +1280,10 @@ func _write_sinks(entry: Dictionary, raw_context: Dictionary) -> void:
 	_is_dispatching_sinks = false
 
 
+## 为 debug sink 返回条目深副本；其他 profile 重清洗敏感字段并重建 text。
+## [br]
+## @api private
+## [br]
 func _make_entry_for_profile(
 	entry: Dictionary,
 	raw_context: Dictionary,
@@ -938,6 +1319,10 @@ func _make_entry_for_profile(
 	return result
 
 
+## 按时间、级别、标签和消息格式化文本，非空 context 作为 JSON 后缀追加。
+## [br]
+## @api private
+## [br]
 func _format_log_entry_text(
 	timestamp: String,
 	level_name: String,
@@ -945,12 +1330,24 @@ func _format_log_entry_text(
 	message: String,
 	context: Dictionary
 ) -> String:
-	var text: String = "[%s][%s][%s] %s" % [timestamp, level_name, tag, message]
+	var text: String = (
+		"[%s][%s][%s] %s"
+		% [
+			timestamp,
+			level_name,
+			tag,
+			message,
+		]
+	)
 	if not context.is_empty():
 		text += " " + JSON.stringify(context)
 	return text
 
 
+## 按注册顺序返回当前非空 sink 列表快照。
+## [br]
+## @api private
+## [br]
 func _get_sink_snapshot() -> Array[GFLogSink]:
 	var snapshot: Array[GFLogSink] = []
 	for sink: GFLogSink in _sinks:
@@ -959,6 +1356,11 @@ func _get_sink_snapshot() -> Array[GFLogSink]:
 	return snapshot
 
 
+## 增加序列计数并存入条目深副本；容量满时覆盖 head 指向的旧条目。
+## 容量为 0 时不保存条目并增加 dropped_count。
+## [br]
+## @api private
+## [br]
 func _append_memory_entry(entry: Dictionary) -> void:
 	_memory_appended_total += 1
 	if _max_memory_entries <= 0:
@@ -975,6 +1377,11 @@ func _append_memory_entry(entry: Dictionary) -> void:
 	_memory_dropped_count += 1
 
 
+## 按新容量裁剪缓存；容量为 0 时清空并将现有条目计入丢弃数。
+## 超限时仅保留最近条目并更新环形 head 与丢弃计数。
+## [br]
+## @api private
+## [br]
 func _trim_memory_entries() -> void:
 	if _max_memory_entries <= 0:
 		_memory_dropped_count += _memory_entries.size()
@@ -996,6 +1403,10 @@ func _trim_memory_entries() -> void:
 	_memory_dropped_count += dropped_count
 
 
+## 将环形缓存按旧到新顺序重排，并重置下一次覆盖位置。
+## [br]
+## @api private
+## [br]
 func _linearize_memory_entries() -> void:
 	if _memory_entries.is_empty():
 		return
@@ -1004,6 +1415,10 @@ func _linearize_memory_entries() -> void:
 	_memory_head = 0 if _max_memory_entries <= 0 else _memory_entries.size() % _max_memory_entries
 
 
+## 将旧到新的逻辑索引映射到环形数组位置；缓存为空时返回 -1。
+## [br]
+## @api private
+## [br]
 func _memory_logical_to_physical(logical_index: int) -> int:
 	if _memory_entries.is_empty():
 		return -1
@@ -1012,6 +1427,11 @@ func _memory_logical_to_physical(logical_index: int) -> int:
 	return (_memory_head + logical_index) % _memory_entries.size()
 
 
+## 依次合并全局副本、动态 provider 字典和单条上下文，并补入缺失 trace_id。
+## 后合并的字段覆盖先前同名字段。
+## [br]
+## @api private
+## [br]
 func _merge_log_context(context: Dictionary) -> Dictionary:
 	var merged: Dictionary = _global_context.duplicate(true)
 	if _global_context_provider.is_valid():
@@ -1028,23 +1448,35 @@ func _merge_log_context(context: Dictionary) -> Dictionary:
 	return merged
 
 
+## 向已打开日志文件写一行；写入成功后标记文件存在未刷新数据。
+## [br]
+## @api private
+## [br]
 func _store_log_line(line: String) -> void:
 	if _file == null:
 		return
 
 	var stored: bool = _file.store_line(line)
 	if not stored:
-		push_warning("[GFLogUtility] 无法写入日志文件：%s" % _log_file_path)
+		push_warning("[GFLogUtility][log_utility.log_file_write_failed] Cannot write the log file: %s." % _log_file_path)
 		return
 	_file_has_unflushed_data = true
 
 
+## 读取条目的 text 字段并转为日志字符串；字段缺失时返回空串。
+## [br]
+## @api private
+## [br]
 func _get_log_entry_text(entry: Dictionary) -> String:
 	if not entry.has("text"):
 		return ""
 	return _variant_to_log_string(entry["text"])
 
 
+## 删除绝对或 Godot 虚拟路径对应的文件/目录；不存在时不操作，可选发出失败警告。
+## [br]
+## @api private
+## [br]
 static func _remove_absolute(path: String, warn_on_failure: bool = false) -> void:
 	var remove_path: String = path.strip_edges()
 	if remove_path.is_empty():
@@ -1056,19 +1488,27 @@ static func _remove_absolute(path: String, warn_on_failure: bool = false) -> voi
 
 	var remove_result: Error = DirAccess.remove_absolute(remove_path)
 	if remove_result != OK and warn_on_failure:
-		push_warning("[GFLogUtility] 无法移除文件：%s，错误码：%s" % [remove_path, remove_result])
+		push_warning(
+			"[GFLogUtility][log_utility.file_remove_failed] Cannot remove file: %s, error code: %s."
+			% [remove_path, remove_result]
+		)
 
 
-static func _sanitize_log_dictionary(
-	source: Dictionary,
-	redaction_profile: String = GFReportValueCodec.REDACTION_PROFILE_DEBUG
-) -> Dictionary:
+## 使用指定报告脱敏 profile 和固定预算清洗字典。
+## [br]
+## @api private
+## [br]
+static func _sanitize_log_dictionary(source: Dictionary, redaction_profile: String = GFReportValueCodec.REDACTION_PROFILE_DEBUG) -> Dictionary:
 	return GFReportValueCodec.to_report_dictionary(
 		source,
 		_make_log_report_options(redaction_profile)
 	)
 
 
+## 以指定 profile 编码文本；编码结果不是 String 时序列化为 JSON 文本。
+## [br]
+## @api private
+## [br]
 static func _sanitize_log_text(value: String, redaction_profile: String) -> String:
 	var encoded: Variant = GFReportValueCodec.to_json_compatible(
 		value,
@@ -1080,6 +1520,10 @@ static func _sanitize_log_text(value: String, redaction_profile: String) -> Stri
 	return JSON.stringify(encoded)
 
 
+## 创建带固定深度、长度、集合、节点及字节预算的报告脱敏选项。
+## [br]
+## @api private
+## [br]
 static func _make_log_report_options(redaction_profile: String) -> Dictionary:
 	return GFReportValueCodec.make_redaction_options(
 		redaction_profile,
@@ -1095,10 +1539,18 @@ static func _make_log_report_options(redaction_profile: String) -> Dictionary:
 	)
 
 
+## 将 Variant 收窄为 Dictionary 后按默认 debug profile 清洗。
+## [br]
+## @api private
+## [br]
 static func _sanitize_dictionary_variant(value: Variant) -> Dictionary:
 	return _sanitize_log_dictionary(GFVariantData.as_dictionary(value))
 
 
+## 将 String、StringName 和 NodePath 保留为自然文本，其他值使用 str()。
+## [br]
+## @api private
+## [br]
 static func _variant_to_log_string(value: Variant) -> String:
 	if value is String:
 		return value
@@ -1111,6 +1563,10 @@ static func _variant_to_log_string(value: Variant) -> String:
 	return str(value)
 
 
+## 检查运行中标记；禁用或文件缺失时按干净关闭处理，否则解析并清洗字典内容。
+## [br]
+## @api private
+## [br]
 func _check_previous_crash_marker() -> void:
 	_previous_crash_marker.clear()
 	if not crash_marker_enabled:
@@ -1127,6 +1583,10 @@ func _check_previous_crash_marker() -> void:
 		_previous_crash_marker = _sanitize_dictionary_variant(parsed)
 
 
+## 启用标记时写入 trace_id、系统启动时间和单调 tick 的 JSON 文件。
+## [br]
+## @api private
+## [br]
 func _write_crash_marker() -> void:
 	if not crash_marker_enabled:
 		return
@@ -1134,25 +1594,40 @@ func _write_crash_marker() -> void:
 	var file: FileAccess = FileAccess.open(_CRASH_MARKER_PATH, FileAccess.WRITE)
 	if file == null:
 		return
-	var stored: bool = file.store_string(JSON.stringify({
-		"trace_id": get_trace_id(),
-		"started_at": Time.get_datetime_string_from_system(true, true),
-		"ticks_msec": Time.get_ticks_msec(),
-	}))
+	var stored: bool = file.store_string(
+		JSON.stringify(
+			{
+				"trace_id": get_trace_id(),
+				"started_at": Time.get_datetime_string_from_system(true, true),
+				"ticks_msec": Time.get_ticks_msec(),
+			}
+		)
+	)
 	if not stored:
-		push_warning("[GFLogUtility] 无法写入运行中标记：%s" % _CRASH_MARKER_PATH)
+		push_warning("[GFLogUtility][log_utility.running_marker_write_failed] Cannot write the running marker: %s." % _CRASH_MARKER_PATH)
 	file.close()
 
 
+## 若运行中标记文件存在则尝试删除，以记录本次正常关闭。
+## [br]
+## @api private
+## [br]
 func _mark_shutdown_clean() -> void:
 	if FileAccess.file_exists(_CRASH_MARKER_PATH):
 		_remove_absolute(_CRASH_MARKER_PATH)
 
 
+## 哈希 Unix 时间、单调微秒和随机整数，取前 16 个字符作为 trace id。
+## [br]
+## @api private
+## [br]
 func _generate_trace_id() -> String:
-	var source: String = "%s:%s:%s" % [
-		Time.get_unix_time_from_system(),
-		Time.get_ticks_usec(),
-		randi(),
-	]
+	var source: String = (
+		"%s:%s:%s"
+		% [
+			Time.get_unix_time_from_system(),
+			Time.get_ticks_usec(),
+			randi(),
+		]
+	)
 	return source.sha256_text().substr(0, 16)

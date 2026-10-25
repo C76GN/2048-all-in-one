@@ -52,16 +52,26 @@ signal action_enqueued(action: GFTurnAction)
 signal action_resolved(action: GFTurnAction)
 
 
-# --- 常量 ---
+# --- 枚举 ---
 
-const _GF_ASYNC_WAIT_SUPPORT = preload("res://addons/gf/standard/common/gf_async_wait_support.gd")
-
+## 流程启动、运行与停止的内部状态，控制回调期间是否允许重放启动请求。
+## [br]
+## @api private
 enum _LifecycleState {
 	STOPPED,
 	STARTING,
 	RUNNING,
 	STOPPING,
 }
+
+
+# --- 常量 ---
+
+## Signal 安全等待实现，用于阶段和行动回调的有限/受控等待。
+## [br]
+## @api private
+## [br]
+const _GF_ASYNC_WAIT_SUPPORT = preload("res://addons/gf/standard/common/gf_async_wait_support.gd")
 
 
 # --- 公共变量 ---
@@ -124,23 +134,112 @@ var signal_timeout_respects_time_scale: bool = true
 
 # --- 私有变量 ---
 
+## 当前 Flow generation 序号。
+## [br]
+## @api private
+## [br]
 var _flow_serial: int = 0
+
+## 阶段推进协程是否正在进行。
+## [br]
+## @api private
+## [br]
 var _is_advancing_phase: bool = false
+
+## 行动解析协程是否正在进行。
+## [br]
+## @api private
+## [br]
 var _is_resolving_actions: bool = false
+
+## 当前使用的上下文对象。
+## [br]
+## @api private
+## [br]
 var _context: GFTurnContext = GFTurnContext.new()
+
+## Flow 使用的阶段序列。
+## [br]
+## @api private
+## [br]
 var _phases: Array[GFTurnPhase] = []
+
+## 当前阶段索引；尚未进入阶段时为 -1。
+## [br]
+## @api private
+## [br]
 var _current_phase_index: int = -1
+
+## 对外运行状态属性的后备值。
+## [br]
+## @api private
+## [br]
 var _is_running: bool = false
+
+## 等待解析或消费的行动队列。
+## [br]
+## @api private
+## [br]
 var _actions: Array[GFTurnAction] = []
+
+## 分配给新入队行动的顺序号。
+## [br]
+## @api private
+## [br]
 var _next_action_order: int = 0
+
+## 以行动实例 ID 记录入队顺序，供默认比较器稳定排序。
+## [br]
+## @api private
+## [br]
 var _action_order_by_instance_id: Dictionary = {}
+
+## 取消正在解析的行动时，是否保留尚未处理的有效行动。
+## [br]
+## @api private
+## [br]
 var _restore_pending_actions_on_cancel: bool = false
+
+## _LifecycleState 当前取值。
+## [br]
+## @api private
+## [br]
 var _lifecycle_state: int = _LifecycleState.STOPPED
+
+## 请求停止后等待活动 operation 收尾的标志。
+## [br]
+## @api private
+## [br]
 var _active_operation_stop_requested: bool = false
+
+## 此 Flow System 当前持有、尚待释放的 Context 操作租约。
+## [br]
+## @api private
+## [br]
 var _active_context_operation_leases: Array[GFTurnContext.FlowOperationLease] = []
+
+## flow_started 信号通知期间的重入保护标志。
+## [br]
+## @api private
+## [br]
 var _is_notifying_flow_started: bool = false
+
+## 是否有等待生命周期安全点重放的 start 请求。
+## [br]
+## @api private
+## [br]
 var _has_pending_start_request: bool = false
+
+## 待重放 start 请求是否重置索引。
+## [br]
+## @api private
+## [br]
 var _pending_start_reset_indices: bool = true
+
+## 系统是否已经 dispose。
+## [br]
+## @api private
+## [br]
 var _is_disposed: bool = false
 
 
@@ -160,7 +259,7 @@ func set_context(p_context: GFTurnContext) -> void:
 		or _is_resolving_actions
 		or not _active_context_operation_leases.is_empty()
 	):
-		push_warning("[GFTurnFlowSystem] set_context 失败：存在活动 Context operation。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.context_operation_active] set_context failed: a Context operation is active.")
 		return
 	var next_context: GFTurnContext = p_context if p_context != null else GFTurnContext.new()
 	if _context == next_context:
@@ -178,12 +277,12 @@ func set_context(p_context: GFTurnContext) -> void:
 ## @param p_phases: 新阶段列表。
 func set_phases(p_phases: Array[GFTurnPhase]) -> void:
 	if _is_advancing_phase:
-		push_warning("[GFTurnFlowSystem] set_phases 失败：阶段正在推进中。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.set_phases_during_advance] set_phases failed: a phase is being advanced.")
 		return
 	_phases.clear()
 	for phase: GFTurnPhase in p_phases:
 		if phase == null:
-			push_warning("[GFTurnFlowSystem] set_phases 跳过空阶段。")
+			push_warning("[GFTurnFlowSystem][turn_flow_system.empty_set_phase] set_phases skipped a null phase.")
 			continue
 		_phases.append(phase)
 	_current_phase_index = -1
@@ -206,7 +305,7 @@ func start(reset_indices: bool = true) -> void:
 	if _lifecycle_state == _LifecycleState.STOPPING:
 		return
 	if _is_advancing_phase or _is_resolving_actions:
-		push_warning("[GFTurnFlowSystem] start 失败：流程正在推进或解析中。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.start_during_processing] start failed: the flow is advancing or resolving.")
 		return
 	if (
 		_lifecycle_state == _LifecycleState.STOPPED
@@ -219,18 +318,19 @@ func start(reset_indices: bool = true) -> void:
 		return
 	var active_context: GFTurnContext = _context
 	var next_flow_serial: int = _flow_serial + 1
-	var start_lease: GFTurnContext.FlowOperationLease = _acquire_context_operation_lease(
-		active_context,
-		next_flow_serial
-	)
+	var start_lease: GFTurnContext.FlowOperationLease = _acquire_context_operation_lease(active_context, next_flow_serial)
 	if start_lease == null:
-		push_warning("[GFTurnFlowSystem] start 失败：context 正由另一个 flow generation 持有。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.start_context_held] start failed: context is held by another flow generation.")
 		return
 	_lifecycle_state = _LifecycleState.STARTING
 	_flow_serial = next_flow_serial
 	if reset_indices:
 		_current_phase_index = -1
-		active_context.reset_round_from_flow(start_lease, self, _flow_serial)
+		active_context.reset_round_from_flow(
+			start_lease,
+			self,
+			_flow_serial
+		)
 	_restore_pending_actions_on_cancel = false
 	_active_operation_stop_requested = false
 	_is_running = true
@@ -259,7 +359,10 @@ func stop(should_clear_actions: bool = true) -> void:
 	if (
 		_lifecycle_state == _LifecycleState.STOPPED
 		and (
-			not (_is_advancing_phase or _is_resolving_actions)
+			not (
+				_is_advancing_phase
+				or _is_resolving_actions
+			)
 			or _active_operation_stop_requested
 		)
 	):
@@ -298,34 +401,41 @@ func advance_phase() -> void:
 	if _is_disposed:
 		return
 	if _is_advancing_phase:
-		push_warning("[GFTurnFlowSystem] advance_phase 失败：阶段正在推进中。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.advance_during_advance] advance_phase failed: a phase is being advanced.")
 		return
 	if _phases.is_empty():
 		return
 	if not _is_running:
 		start(false)
-	if not _is_running:
+	if not _is_running or _is_advancing_phase:
 		return
 	var flow_serial: int = _flow_serial
 	var active_context: GFTurnContext = _context
-	var phase_lease: GFTurnContext.FlowOperationLease = _acquire_context_operation_lease(
-		active_context,
-		flow_serial
-	)
+	var phase_lease: GFTurnContext.FlowOperationLease = _acquire_context_operation_lease(active_context, flow_serial)
 	if phase_lease == null:
-		push_warning("[GFTurnFlowSystem] advance_phase 失败：context 正由另一个 flow generation 持有。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.advance_context_held] advance_phase failed: context is held by another flow generation.")
 		return
 	_is_advancing_phase = true
 	_active_operation_stop_requested = false
 
 	var next_phase: Dictionary = _next_valid_phase()
 	if next_phase.is_empty():
-		_end_phase_advance(null, active_context, null, phase_lease)
+		_end_phase_advance(
+			null,
+			active_context,
+			null,
+			phase_lease
+		)
 		return
 	var next_phase_index: int = GFVariantData.get_option_int(next_phase, "index")
 	var phase: GFTurnPhase = _phases[next_phase_index]
 	if phase == null:
-		_end_phase_advance(null, active_context, null, phase_lease)
+		_end_phase_advance(
+			null,
+			active_context,
+			null,
+			phase_lease
+		)
 		return
 	var phase_runtime: GFTurnPhase.RuntimeState = phase.begin_runtime(
 		active_context,
@@ -334,7 +444,12 @@ func advance_phase() -> void:
 		flow_serial
 	)
 	if phase_runtime == null:
-		_end_phase_advance(null, active_context, null, phase_lease)
+		_end_phase_advance(
+			null,
+			active_context,
+			null,
+			phase_lease
+		)
 		return
 	var _cleanup_before_phase: int = active_context.cleanup_invalid_actors_from_flow(
 		phase_lease,
@@ -343,11 +458,24 @@ func advance_phase() -> void:
 	)
 	_current_phase_index = next_phase_index
 	if GFVariantData.get_option_bool(next_phase, "wrapped"):
-		active_context.advance_round_from_flow(phase_lease, self, flow_serial)
+		active_context.advance_round_from_flow(
+			phase_lease,
+			self,
+			flow_serial
+		)
 
 	phase_changed.emit(phase, _current_phase_index)
-	if not _is_active_context_operation_lease(phase_lease, flow_serial, active_context):
-		_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+	if not _is_active_context_operation_lease(
+		phase_lease,
+		flow_serial,
+		active_context
+	):
+		_end_phase_advance(
+			phase,
+			active_context,
+			phase_runtime,
+			phase_lease
+		)
 		return
 	var _cleanup_after_phase_signal: int = active_context.cleanup_invalid_actors_from_flow(
 		phase_lease,
@@ -355,16 +483,34 @@ func advance_phase() -> void:
 		flow_serial
 	)
 	phase._enter(active_context)
-	if not _is_active_context_operation_lease(phase_lease, flow_serial, active_context):
-		_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+	if not _is_active_context_operation_lease(
+		phase_lease,
+		flow_serial,
+		active_context
+	):
+		_end_phase_advance(
+			phase,
+			active_context,
+			phase_runtime,
+			phase_lease
+		)
 		return
 
 	var result: Variant = phase._execute(
 		active_context,
 		phase_runtime.get_completion_handle()
 	)
-	if not _is_active_context_operation_lease(phase_lease, flow_serial, active_context):
-		_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+	if not _is_active_context_operation_lease(
+		phase_lease,
+		flow_serial,
+		active_context
+	):
+		_end_phase_advance(
+			phase,
+			active_context,
+			phase_runtime,
+			phase_lease
+		)
 		return
 	if result is Signal:
 		var result_signal: Signal = result
@@ -375,18 +521,36 @@ func advance_phase() -> void:
 				flow_serial,
 				active_context
 			),
-			"[GFTurnFlowSystem] 等待阶段 Signal 超时，阶段推进已中止。"
+			"[GFTurnFlowSystem][turn_flow_system.phase_signal_timeout] Waiting for the phase Signal timed out; phase advancement was aborted."
 		)
 		if (
 			not completed
-			or not _is_active_context_operation_lease(phase_lease, flow_serial, active_context)
+			or not _is_active_context_operation_lease(
+				phase_lease,
+				flow_serial,
+				active_context
+			)
 		):
-			_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+			_end_phase_advance(
+				phase,
+				active_context,
+				phase_runtime,
+				phase_lease
+			)
 			return
 	if phase.auto_finish:
 		var _auto_completed: bool = phase_runtime.try_complete_from_flow()
-	if not _is_active_context_operation_lease(phase_lease, flow_serial, active_context):
-		_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+	if not _is_active_context_operation_lease(
+		phase_lease,
+		flow_serial,
+		active_context
+	):
+		_end_phase_advance(
+			phase,
+			active_context,
+			phase_runtime,
+			phase_lease
+		)
 		return
 	if not phase_runtime.is_finished:
 		var completed: bool = await _await_signal_safely(
@@ -396,16 +560,30 @@ func advance_phase() -> void:
 				flow_serial,
 				active_context
 			),
-			"[GFTurnFlowSystem] 等待阶段完成超时，阶段推进已中止。"
+			"[GFTurnFlowSystem][turn_flow_system.phase_completion_timeout] Waiting for phase completion timed out; phase advancement was aborted."
 		)
 		if (
 			not completed
-			or not _is_active_context_operation_lease(phase_lease, flow_serial, active_context)
+			or not _is_active_context_operation_lease(
+				phase_lease,
+				flow_serial,
+				active_context
+			)
 		):
-			_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+			_end_phase_advance(
+				phase,
+				active_context,
+				phase_runtime,
+				phase_lease
+			)
 			return
 	phase._exit(active_context)
-	_end_phase_advance(phase, active_context, phase_runtime, phase_lease)
+	_end_phase_advance(
+		phase,
+		active_context,
+		phase_runtime,
+		phase_lease
+	)
 
 
 ## 获取待处理行动的只读快照。
@@ -437,7 +615,7 @@ func get_action_count() -> int:
 ## @since 8.0.0
 func clear_actions() -> void:
 	if _is_resolving_actions:
-		push_warning("[GFTurnFlowSystem] clear_actions 失败：行动正在解析中；请调用 stop(true)。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.clear_during_resolution] clear_actions failed: actions are being resolved; call stop(true).")
 		return
 	_clear_actions_internal()
 
@@ -453,7 +631,7 @@ func enqueue_action(action: GFTurnAction) -> void:
 	if action == null:
 		return
 	if not action.claim_for_queue():
-		push_warning("[GFTurnFlowSystem] enqueue_action 失败：action 实例只能入队一次。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.action_already_enqueued] enqueue_action failed: an action instance can be enqueued only once.")
 		return
 	_ensure_action_order(action)
 	_actions.append(action)
@@ -472,17 +650,14 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 	if _is_disposed:
 		return
 	if _is_resolving_actions:
-		push_warning("[GFTurnFlowSystem] resolve_actions 失败：行动正在解析中。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.resolution_active] resolve_actions failed: actions are being resolved.")
 		return
 
 	var flow_serial: int = _flow_serial
 	var active_context: GFTurnContext = _context
-	var action_lease: GFTurnContext.FlowOperationLease = _acquire_context_operation_lease(
-		active_context,
-		flow_serial
-	)
+	var action_lease: GFTurnContext.FlowOperationLease = _acquire_context_operation_lease(active_context, flow_serial)
 	if action_lease == null:
-		push_warning("[GFTurnFlowSystem] resolve_actions 失败：context 正由另一个 flow generation 持有。")
+		push_warning("[GFTurnFlowSystem][turn_flow_system.resolve_context_held] resolve_actions failed: context is held by another flow generation.")
 		return
 	var pending_actions: Array[GFTurnAction] = _actions.duplicate()
 	var original_pending_actions: Array[GFTurnAction] = pending_actions.duplicate()
@@ -499,7 +674,7 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 
 	if sort_actions_before_resolve:
 		if order_resolver.is_valid():
-			var comparator_state: Dictionary = {"is_active": true}
+			var comparator_state: Dictionary = { "is_active": true }
 			pending_actions.sort_custom(
 				Callable(self, "_sort_action_with_operation_guard").bind(
 					order_resolver,
@@ -511,7 +686,11 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 			)
 		else:
 			pending_actions.sort_custom(_sort_action_desc)
-	if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+	if not _is_context_operation_lease_current(
+		action_lease,
+		flow_serial,
+		active_context
+	):
 		_restore_unresolved_actions(original_pending_actions, 0)
 		_finish_action_resolution(active_context, action_lease)
 		return
@@ -519,23 +698,43 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 	var action_index: int = 0
 	while action_index < pending_actions.size():
 		var action: GFTurnAction = pending_actions[action_index]
-		if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+		if not _is_context_operation_lease_current(
+			action_lease,
+			flow_serial,
+			active_context
+		):
 			_restore_unresolved_actions(pending_actions, action_index)
 			break
-		if action == null or action.is_cancelled or _action_has_invalid_actor(action):
+		if (
+			action == null
+			or action.is_cancelled
+			or _action_has_invalid_actor(action)
+		):
 			_consume_action(action)
 			action_index += 1
 			continue
 		_inject_action(action)
-		if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+		if not _is_context_operation_lease_current(
+			action_lease,
+			flow_serial,
+			active_context
+		):
 			_restore_unresolved_actions(pending_actions, action_index)
 			break
-		if action == null or action.is_cancelled or _action_has_invalid_actor(action):
+		if (
+			action == null
+			or action.is_cancelled
+			or _action_has_invalid_actor(action)
+		):
 			_consume_action(action)
 			action_index += 1
 			continue
 		action.replace_runtime_targets(action.targets)
-		if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+		if not _is_context_operation_lease_current(
+			action_lease,
+			flow_serial,
+			active_context
+		):
 			_restore_unresolved_actions(pending_actions, action_index)
 			break
 		active_context.set_current_actor_from_flow(
@@ -544,7 +743,11 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 			self,
 			flow_serial
 		)
-		if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+		if not _is_context_operation_lease_current(
+			action_lease,
+			flow_serial,
+			active_context
+		):
 			_restore_unresolved_actions(pending_actions, action_index)
 			break
 		var result: Variant = action._resolve(active_context)
@@ -557,20 +760,35 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 					flow_serial,
 					active_context
 				),
-				"[GFTurnFlowSystem] 等待行动 Signal 超时，当前行动已跳过。"
+				"[GFTurnFlowSystem][turn_flow_system.action_signal_timeout] Waiting for the action Signal timed out; the current action was skipped."
 			)
-			if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+			if not _is_context_operation_lease_current(
+				action_lease,
+				flow_serial,
+				active_context
+			):
 				_restore_unresolved_actions(pending_actions, action_index)
 				break
 			if not completed:
 				_consume_action(action)
 				action_index += 1
 				continue
-		if not _is_context_operation_lease_current(action_lease, flow_serial, active_context):
+		if not _is_context_operation_lease_current(
+			action_lease,
+			flow_serial,
+			active_context
+		):
 			_consume_action(action)
-			_restore_unresolved_actions(pending_actions, action_index + 1)
+			_restore_unresolved_actions(
+				pending_actions,
+				action_index + 1
+			)
 			break
-		if action == null or action.is_cancelled or _action_has_invalid_actor(action):
+		if (
+			action == null
+			or action.is_cancelled
+			or _action_has_invalid_actor(action)
+		):
 			_consume_action(action)
 			action_index += 1
 			continue
@@ -583,6 +801,10 @@ func resolve_actions(order_resolver: Callable = Callable()) -> void:
 
 # --- 私有/辅助方法 ---
 
+## 按优先级、规范化次排序值及首次入队顺序作降序比较。
+## [br]
+## @api private
+## [br]
 func _sort_action_desc(a: GFTurnAction, b: GFTurnAction) -> bool:
 	if a.priority != b.priority:
 		return a.priority > b.priority
@@ -593,6 +815,10 @@ func _sort_action_desc(a: GFTurnAction, b: GFTurnAction) -> bool:
 	return _get_action_order(a) < _get_action_order(b)
 
 
+## 只在 operation lease 有效前后调用自定义比较器，并停用失效的比较状态。
+## [br]
+## @api private
+## [br]
 func _sort_action_with_operation_guard(
 	a: GFTurnAction,
 	b: GFTurnAction,
@@ -604,17 +830,29 @@ func _sort_action_with_operation_guard(
 ) -> bool:
 	if (
 		not GFVariantData.get_option_bool(comparator_state, "is_active")
-		or not _is_context_operation_lease_current(lease, flow_serial, active_context)
+		or not _is_context_operation_lease_current(
+			lease,
+			flow_serial,
+			active_context
+		)
 	):
 		comparator_state["is_active"] = false
 		return false
 	var result: Variant = order_resolver.call(a, b)
-	if not _is_context_operation_lease_current(lease, flow_serial, active_context):
+	if not _is_context_operation_lease_current(
+		lease,
+		flow_serial,
+		active_context
+	):
 		comparator_state["is_active"] = false
 		return false
 	return result is bool and result
 
 
+## 从当前索引向前环绕查找下一项非 null 阶段，并返回索引与是否已环绕。
+## [br]
+## @api private
+## [br]
 func _next_valid_phase() -> Dictionary:
 	var next_index: int = _current_phase_index
 	var wrapped: bool = false
@@ -624,15 +862,16 @@ func _next_valid_phase() -> Dictionary:
 			wrapped = true
 		var phase: GFTurnPhase = _phases[next_index]
 		if phase == null:
-			push_warning("[GFTurnFlowSystem] advance_phase 跳过空阶段。")
+			push_warning("[GFTurnFlowSystem][turn_flow_system.empty_advance_phase] advance_phase skipped a null phase.")
 			continue
-		return {
-			"index": next_index,
-			"wrapped": wrapped,
-		}
+		return { "index": next_index, "wrapped": wrapped, }
 	return {}
 
 
+## 为尚无缓存顺序的行动分配下一个入队顺序号。
+## [br]
+## @api private
+## [br]
 func _ensure_action_order(action: GFTurnAction) -> void:
 	if action == null:
 		return
@@ -643,23 +882,43 @@ func _ensure_action_order(action: GFTurnAction) -> void:
 	_next_action_order += 1
 
 
+## 查询行动缓存的入队顺序；空行动或未登记时返回 0。
+## [br]
+## @api private
+## [br]
 func _get_action_order(action: GFTurnAction) -> int:
 	if action == null:
 		return 0
-	return GFVariantData.get_option_int(_action_order_by_instance_id, action.get_instance_id(), 0)
+	return GFVariantData.get_option_int(
+		_action_order_by_instance_id,
+		action.get_instance_id(),
+		0
+	)
 
 
+## 从入队顺序缓存移除行动实例。
+## [br]
+## @api private
+## [br]
 func _forget_action_order(action: GFTurnAction) -> void:
 	if action == null:
 		return
 	var _erased_order: bool = _action_order_by_instance_id.erase(action.get_instance_id())
 
 
+## 清空所有行动顺序记录并重置下一个顺序号。
+## [br]
+## @api private
+## [br]
 func _clear_action_order_cache() -> void:
 	_action_order_by_instance_id.clear()
 	_next_action_order = 0
 
 
+## 封存队列中的行动，清空队列和顺序缓存。
+## [br]
+## @api private
+## [br]
 func _clear_actions_internal() -> void:
 	for action: GFTurnAction in _actions:
 		_consume_action(action)
@@ -667,30 +926,56 @@ func _clear_actions_internal() -> void:
 	_clear_action_order_cache()
 
 
+## 移除行动的顺序缓存项，并在行动非空时将其封存。
+## [br]
+## @api private
+## [br]
 func _consume_action(action: GFTurnAction) -> void:
 	_forget_action_order(action)
 	if action != null:
 		action.seal_after_queue()
 
 
+## 按取消恢复开关处理 pending_actions 从 start_index 起的未解析后缀。
+## [br]
+## @api private
+## [br]
 func _restore_unresolved_actions(pending_actions: Array[GFTurnAction], start_index: int) -> void:
 	if not _restore_pending_actions_on_cancel:
-		for index: int in range(start_index, pending_actions.size()):
+		for index: int in range(
+			start_index,
+			pending_actions.size()
+		):
 			_consume_action(pending_actions[index])
 		return
 	var restored: Array[GFTurnAction] = []
-	for index: int in range(start_index, pending_actions.size()):
+	for index: int in range(
+		start_index,
+		pending_actions.size()
+	):
 		var action: GFTurnAction = pending_actions[index]
-		if action == null or action.is_cancelled or _action_has_invalid_actor(action):
+		if (
+			action == null
+			or action.is_cancelled
+			or _action_has_invalid_actor(action)
+		):
 			_consume_action(action)
 			continue
 		if _actions.has(action):
 			continue
 		restored.append(action)
-	for index: int in range(restored.size() - 1, -1, -1):
+	for index: int in range(
+		restored.size() - 1,
+		-1,
+		-1
+	):
 		_actions.push_front(restored[index])
 
 
+## 行动为空或其 actor 是已释放对象时返回 true；非 Object actor 不视为失效。
+## [br]
+## @api private
+## [br]
 func _action_has_invalid_actor(action: GFTurnAction) -> bool:
 	if action == null:
 		return true
@@ -700,6 +985,10 @@ func _action_has_invalid_actor(action: GFTurnAction) -> bool:
 	return not is_instance_valid(actor_value)
 
 
+## 仅将当前仍有效的 Object Variant 转为 Object，其余输入返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_valid_object(value: Variant) -> Object:
 	if typeof(value) != TYPE_OBJECT or not is_instance_valid(value):
 		return null
@@ -707,6 +996,10 @@ func _variant_to_valid_object(value: Variant) -> Object:
 	return object_value
 
 
+## 从系统取得架构，并在架构可用时向行动注入依赖。
+## [br]
+## @api private
+## [br]
 func _inject_action(action: GFTurnAction) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture == null:
@@ -714,6 +1007,10 @@ func _inject_action(action: GFTurnAction) -> void:
 	action.inject_dependencies_from_flow(architecture)
 
 
+## 空行动或非有限 sort_value 统一映射为 -INF。
+## [br]
+## @api private
+## [br]
 func _normalized_action_sort_value(action: GFTurnAction) -> float:
 	if action == null:
 		return -INF
@@ -723,17 +1020,31 @@ func _normalized_action_sort_value(action: GFTurnAction) -> float:
 	return value
 
 
-func _await_signal_safely(result_signal: Signal, should_continue: Callable, timeout_warning: String) -> bool:
-	return await _GF_ASYNC_WAIT_SUPPORT.await_signal_safely(
-		result_signal,
-		should_continue,
-		_get_time_utility(),
-		signal_timeout_seconds,
-		signal_timeout_respects_time_scale,
-		timeout_warning
+## 使用配置的 TimeUtility 和超时参数委托给安全 Signal 等待器。
+## [br]
+## @api private
+## [br]
+func _await_signal_safely(
+	result_signal: Signal,
+	should_continue: Callable,
+	timeout_warning: String
+) -> bool:
+	return await (
+		_GF_ASYNC_WAIT_SUPPORT.await_signal_safely(
+			result_signal,
+			should_continue,
+			_get_time_utility(),
+			signal_timeout_seconds,
+			signal_timeout_respects_time_scale,
+			timeout_warning
+		)
 	)
 
 
+## 从系统取得 GFTimeUtility；依赖缺失或类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_time_utility() -> GFTimeUtility:
 	var utility_value: Variant = get_utility(GFTimeUtility)
 	if utility_value is GFTimeUtility:
@@ -742,6 +1053,10 @@ func _get_time_utility() -> GFTimeUtility:
 	return null
 
 
+## 结束阶段运行态，更新推进/停止标志并释放阶段操作租约。
+## [br]
+## @api private
+## [br]
 func _end_phase_advance(
 	phase: GFTurnPhase,
 	active_context: GFTurnContext,
@@ -756,10 +1071,11 @@ func _end_phase_advance(
 	_release_context_operation_lease(active_context, phase_lease)
 
 
-func _finish_action_resolution(
-	active_context: GFTurnContext,
-	action_lease: GFTurnContext.FlowOperationLease
-) -> void:
+## 清除当前 actor，重置行动解析状态并释放行动操作租约。
+## [br]
+## @api private
+## [br]
+func _finish_action_resolution(active_context: GFTurnContext, action_lease: GFTurnContext.FlowOperationLease) -> void:
 	if active_context != null:
 		active_context.clear_current_actor_from_flow(action_lease, self)
 	_is_resolving_actions = false
@@ -769,20 +1085,23 @@ func _finish_action_resolution(
 	_release_context_operation_lease(active_context, action_lease)
 
 
-func _acquire_context_operation_lease(
-	active_context: GFTurnContext,
-	flow_serial: int
-) -> GFTurnContext.FlowOperationLease:
+## 向 Context 申请操作租约，并在成功后登记到本系统的活动租约列表。
+## [br]
+## @api private
+## [br]
+func _acquire_context_operation_lease(active_context: GFTurnContext, flow_serial: int) -> GFTurnContext.FlowOperationLease:
 	if active_context == null:
 		return null
-	var lease: GFTurnContext.FlowOperationLease = (
-		active_context.try_acquire_flow_operation_lease(self, flow_serial)
-	)
+	var lease: GFTurnContext.FlowOperationLease = active_context.try_acquire_flow_operation_lease(self, flow_serial)
 	if lease != null:
 		_active_context_operation_leases.append(lease)
 	return lease
 
 
+## 逐一请求 Context 撤销当前登记租约的正常写入权限。
+## [br]
+## @api private
+## [br]
 func _cancel_active_context_operation_leases() -> void:
 	for lease: GFTurnContext.FlowOperationLease in _active_context_operation_leases.duplicate():
 		if lease == null:
@@ -790,10 +1109,11 @@ func _cancel_active_context_operation_leases() -> void:
 		var _cancelled: bool = _context.cancel_flow_operation_lease(lease, self)
 
 
-func _release_context_operation_lease(
-	active_context: GFTurnContext,
-	lease: GFTurnContext.FlowOperationLease
-) -> void:
+## 向 Context 释放租约、移除本地登记，并尝试重放等待中的 start 请求。
+## [br]
+## @api private
+## [br]
+func _release_context_operation_lease(active_context: GFTurnContext, lease: GFTurnContext.FlowOperationLease) -> void:
 	if lease == null:
 		return
 	if active_context != null:
@@ -802,11 +1122,18 @@ func _release_context_operation_lease(
 	_try_replay_pending_start_request()
 
 
+## 清除待重放 start 请求，并恢复 reset_indices 的默认值。
+## [br]
+## @api private
+## [br]
 func _clear_pending_start_request() -> void:
 	_has_pending_start_request = false
 	_pending_start_reset_indices = true
 
 
+## 仅在流程完全停止、没有回调推进或未结算操作租约时重放待启动请求；调用 start 前先清除请求。
+## [br]
+## @api private
 func _try_replay_pending_start_request() -> void:
 	if (
 		not _has_pending_start_request
@@ -823,6 +1150,10 @@ func _try_replay_pending_start_request() -> void:
 	start(reset_indices)
 
 
+## 校验 generation、Context 身份及 Context 对该租约的活动状态。
+## [br]
+## @api private
+## [br]
 func _is_context_operation_lease_current(
 	lease: GFTurnContext.FlowOperationLease,
 	serial: int,
@@ -832,10 +1163,18 @@ func _is_context_operation_lease_current(
 		serial == _flow_serial
 		and active_context == _context
 		and active_context != null
-		and active_context.is_flow_operation_lease_active(lease, self, serial)
+		and active_context.is_flow_operation_lease_active(
+			lease,
+			self,
+			serial
+		)
 	)
 
 
+## 仅在系统未 dispose、仍运行且租约仍当前时返回 true。
+## [br]
+## @api private
+## [br]
 func _is_active_context_operation_lease(
 	lease: GFTurnContext.FlowOperationLease,
 	serial: int,
@@ -844,5 +1183,9 @@ func _is_active_context_operation_lease(
 	return (
 		not _is_disposed
 		and _is_running
-		and _is_context_operation_lease_current(lease, serial, active_context)
+		and _is_context_operation_lease_current(
+			lease,
+			serial,
+			active_context
+		)
 	)

@@ -29,6 +29,7 @@ enum SettlementKind {
 	CANCELLED,
 }
 
+
 ## 异步写入失败的稳定分类。
 ## [br]
 ## @api public
@@ -49,21 +50,77 @@ enum WriteFailureKind {
 	UNAVAILABLE,
 	## 目录、临时文件或事务提交 I/O 失败。
 	IO_FAILED,
+	## 完整明文字节或最终存档字节超过请求冻结的预算；未提交本次新保存。
+	LIMIT_EXCEEDED,
 }
 
 
 # --- 私有变量 ---
 
+## Utility 分配的物理请求 ID。
+## [br]
+## @api private
+## [br]
 var _request_id: int = 0
+
+## 该终态对应的 save、load、delete 或 reset 操作。
+## [br]
+## @api private
+## [br]
 var _operation: StringName = &""
+
+## 已验证的规范逻辑文件名；路径校验前失败时可为空。
+## [br]
+## @api private
+## [br]
 var _file_name: String = ""
+
+## 区分领域操作结果与 worker 接纳前取消的物理终态类型。
+## [br]
+## @api private
+## [br]
 var _settlement_kind: SettlementKind = SettlementKind.DOMAIN_RESULT
+
+## 当前领域请求是否成功；接纳前取消固定为 false。
+## [br]
+## @api private
+## [br]
 var _ok: bool = false
+
+## 当前终态对应的 Godot Error 码。
+## [br]
+## @api private
+## [br]
 var _error_code: Error = FAILED
+
+## load 请求的类型化结果；其他操作及取消终态为空。
+## [br]
+## @api private
+## [br]
 var _read_result: GFStorageReadResult = null
+
+## delete 请求的类型化结果；其他操作及取消终态为空。
+## [br]
+## @api private
+## [br]
 var _delete_result: GFStorageDeleteResult = null
+
+## reset 请求的类型化结果；其他操作及取消终态为空。
+## [br]
+## @api private
+## [br]
 var _reset_result: GFStorageFamilyResetResult = null
+
+## save 请求的稳定失败分类；非 save 或成功结果使用 NONE。
+## [br]
+## @api private
+## [br]
 var _write_failure_kind: WriteFailureKind = WriteFailureKind.NONE
+
+## save worker payload 预检报告的深拷贝；未执行预检时为空字典。
+## [br]
+## @api private
+## [br]
 var _write_validation_report: Dictionary = {}
 
 
@@ -255,6 +312,19 @@ func to_dict() -> Dictionary:
 
 # --- 框架内部方法 ---
 
+## 为脱敏结算诊断读取分类，避免仅查询标量时复制完整读载荷。
+## [br]
+## @api framework_internal
+## [br]
+## @layer standard/utilities/storage
+## [br]
+## @since unreleased
+## [br]
+## @return 读取结果的 FailureKind 整数；没有读取结果时返回 -1。
+func get_read_failure_kind_for_framework() -> int:
+	return int(_read_result.failure_kind) if _read_result != null else -1
+
+
 ## 由 Storage Utility 写入唯一终态。
 ## [br]
 ## @api framework_internal
@@ -367,6 +437,10 @@ func configure_cancelled_for_framework(
 
 # --- 私有/辅助方法 ---
 
+## 校验操作/终态类型、Error 与成功标记，以及对应领域结果和写入诊断字段组合。
+## [br]
+## @api private
+## [br]
 static func _is_valid_configuration(
 	operation: StringName,
 	ok: bool,
@@ -382,12 +456,15 @@ static func _is_valid_configuration(
 		return false
 	if not SettlementKind.values().has(int(settlement_kind)):
 		return false
-	if operation not in [
-		GFStorageAsyncOperation.OPERATION_SAVE,
-		GFStorageAsyncOperation.OPERATION_LOAD,
-		GFStorageAsyncOperation.OPERATION_DELETE,
-		GFStorageAsyncOperation.OPERATION_RESET,
-	]:
+	if (
+		operation
+		not in [
+			GFStorageAsyncOperation.OPERATION_SAVE,
+			GFStorageAsyncOperation.OPERATION_LOAD,
+			GFStorageAsyncOperation.OPERATION_DELETE,
+			GFStorageAsyncOperation.OPERATION_RESET,
+		]
+	):
 		return false
 	if settlement_kind == SettlementKind.CANCELLED:
 		return (
@@ -404,13 +481,13 @@ static func _is_valid_configuration(
 
 	match operation:
 		GFStorageAsyncOperation.OPERATION_SAVE:
-			if read_result != null or delete_result != null or reset_result != null:
+			if (
+				read_result != null
+				or delete_result != null
+				or reset_result != null
+			):
 				return false
-			return (
-				write_failure_kind == WriteFailureKind.NONE
-				if ok
-				else write_failure_kind != WriteFailureKind.NONE
-			)
+			return (write_failure_kind == WriteFailureKind.NONE if ok else write_failure_kind != WriteFailureKind.NONE)
 		GFStorageAsyncOperation.OPERATION_LOAD:
 			return (
 				read_result != null

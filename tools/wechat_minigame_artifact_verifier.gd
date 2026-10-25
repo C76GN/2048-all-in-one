@@ -223,7 +223,7 @@ const _SMOKE_FONT_SHA256: String = (
 const _SMOKE_FONT_PATH: String = "res://shared/assets/fonts/wechat_smoke_sans_subset.ttf"
 const _RELEASE_FONT_TOKEN: String = "wechat_release_sans_subset"
 const _RELEASE_FONT_SHA256: String = (
-	"b9bd519d1a5cee5647c976b21153726035adc848a563f0e8af2d612e56fd265f"
+	"d5bb7994271f3d018629d2d401b821ca9bf622bd6d3810cf8fec028f31120c46"
 )
 const _RELEASE_FONT_PATH: String = (
 	"res://shared/assets/fonts/wechat_release_sans_subset.ttf"
@@ -235,10 +235,10 @@ const _RELEASE_COVERAGE_MANIFEST_PATH: String = (
 	"res://shared/assets/fonts/wechat_release_font_coverage.json"
 )
 const _RELEASE_COVERAGE_SHA256: String = (
-	"aa0d06deafac5ccf7cccca1565d143b1b1478b1377170254161c44cab07ad157"
+	"d01ed2eb085b4d69c7e94cce0615f4ee5745d7fa4041d9a416a6817161cb4e16"
 )
-const _RELEASE_FONT_BYTES: int = 445_076
-const _RELEASE_CODEPOINT_COUNT: int = 810
+const _RELEASE_FONT_BYTES: int = 444_852
+const _RELEASE_CODEPOINT_COUNT: int = 809
 const _RELEASE_SOURCE_FONT_SHA256: String = (
 	"763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a"
 )

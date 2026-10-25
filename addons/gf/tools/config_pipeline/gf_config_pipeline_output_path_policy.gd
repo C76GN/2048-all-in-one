@@ -6,6 +6,10 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 提供 resource URI 规范化实现的路径工具脚本。
+## [br]
+## @api private
+## [br]
 const _GF_PATH_TOOLS = preload("res://addons/gf/kernel/core/gf_path_tools.gd")
 
 
@@ -35,25 +39,39 @@ static func resolve_output_path(
 ) -> Dictionary:
 	var raw_path: String = output_path.strip_edges().replace("\\", "/")
 	if raw_path.is_empty():
-		return _make_failure(output_path, "%s输出路径为空。" % artifact_label)
+		return _make_failure(
+			output_path,
+			"%s输出路径为空。" % artifact_label
+		)
 
 	var scheme: StringName = _resolve_supported_scheme(raw_path)
 	if scheme == &"":
 		return _make_failure(
 			output_path,
-			"%s输出路径必须使用 res:// 或 user://：%s。" % [artifact_label, output_path]
+			"%s输出路径必须使用 res:// 或 user://：%s。"
+			% [artifact_label, output_path]
 		)
 	var scheme_prefix: String = "%s://" % String(scheme)
 	var body: String = raw_path.substr(scheme_prefix.length())
-	if body.is_empty() or body.begins_with("/") or body.ends_with("/") or body.contains("://"):
+	if (
+		body.is_empty()
+		or body.begins_with("/")
+		or body.ends_with("/")
+		or body.contains("://")
+	):
 		return _make_failure(
 			output_path,
-			"%s输出路径必须是 res:// 或 user:// 下的文件 URI：%s。" % [artifact_label, output_path]
+			"%s输出路径必须是 res:// 或 user:// 下的文件 URI：%s。"
+			% [artifact_label, output_path]
 		)
 
 	var parent_error: String = _validate_parent_segments(
 		body,
-		GFVariantData.get_option_bool(options, "allow_parent_output_path", false),
+		GFVariantData.get_option_bool(
+			options,
+			"allow_parent_output_path",
+			false
+		),
 		artifact_label,
 		output_path
 	)
@@ -61,23 +79,25 @@ static func resolve_output_path(
 		return _make_failure(output_path, parent_error)
 
 	var canonical_path: String = _GF_PATH_TOOLS.normalize_resource_path(raw_path)
-	var canonical_body: String = (
-		canonical_path.substr(scheme_prefix.length())
-		if canonical_path.begins_with(scheme_prefix)
-		else ""
-	)
+	var canonical_body: String = (canonical_path.substr(scheme_prefix.length()) if canonical_path.begins_with(scheme_prefix) else "")
 	if canonical_body.is_empty():
 		return _make_failure(
 			output_path,
-			"%s输出路径规范化后必须仍指向 resource URI 根内的文件：%s。" % [artifact_label, output_path]
+			"%s输出路径规范化后必须仍指向 resource URI 根内的文件：%s。"
+			% [artifact_label, output_path]
 		)
 	if (
 		_is_gf_source_output_path(canonical_path)
-		and not GFVariantData.get_option_bool(options, "allow_gf_source_output", false)
+		and not GFVariantData.get_option_bool(
+			options,
+			"allow_gf_source_output",
+			false
+		)
 	):
 		return _make_failure(
 			output_path,
-			"%s输出路径不能写入 GF 框架源码目录：%s。" % [artifact_label, output_path]
+			"%s输出路径不能写入 GF 框架源码目录：%s。"
+			% [artifact_label, output_path]
 		)
 	return {
 		"success": true,
@@ -90,6 +110,10 @@ static func resolve_output_path(
 
 # --- 私有/辅助方法 ---
 
+## 识别以 res:// 或 user:// 开头的路径方案；其他输入返回空 StringName。
+## [br]
+## @api private
+## [br]
 static func _resolve_supported_scheme(path: String) -> StringName:
 	if path.begins_with("res://"):
 		return &"res"
@@ -98,6 +122,10 @@ static func _resolve_supported_scheme(path: String) -> StringName:
 	return &""
 
 
+## 按路径片段跟踪 resource 根下的深度，拒绝未允许的 .. 和越过根目录的路径。
+## [br]
+## @api private
+## [br]
 static func _validate_parent_segments(
 	body: String,
 	allow_parent_output_path: bool,
@@ -112,19 +140,33 @@ static func _validate_parent_segments(
 			depth += 1
 			continue
 		if not allow_parent_output_path:
-			return "%s输出路径不能包含父级片段：%s。" % [artifact_label, output_path]
+			return (
+				"%s输出路径不能包含父级片段：%s。"
+				% [artifact_label, output_path]
+			)
 		if depth <= 0:
-			return "%s输出路径不能越过 resource URI 根目录：%s。" % [artifact_label, output_path]
+			return (
+				"%s输出路径不能越过 resource URI 根目录：%s。"
+				% [artifact_label, output_path]
+			)
 		depth -= 1
 	return ""
 
 
+## 忽略大小写判断路径是否等于 res://addons/gf 或位于其子目录。
+## [br]
+## @api private
+## [br]
 static func _is_gf_source_output_path(path: String) -> bool:
 	var lower_path: String = path.to_lower()
 	const GF_SOURCE_ROOT: String = "res://addons/gf"
 	return lower_path == GF_SOURCE_ROOT or lower_path.begins_with(GF_SOURCE_ROOT + "/")
 
 
+## 生成参数无效的路径策略失败结果，并保留未经规范化的输入路径。
+## [br]
+## @api private
+## [br]
 static func _make_failure(output_path: String, message: String) -> Dictionary:
 	return {
 		"success": false,

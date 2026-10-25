@@ -26,6 +26,7 @@ enum Severity {
 	ERROR,
 }
 
+
 # --- 公共变量 ---
 
 ## 严重级别。
@@ -112,6 +113,10 @@ var extra_fields: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 保存源码定位范围自身的元数据，与问题的普通 metadata 分开。
+## [br]
+## @api private
+## [br]
 var _source_span_metadata: Dictionary = {}
 
 
@@ -212,15 +217,47 @@ func apply_dict(data: Dictionary) -> void:
 	if source_span_value is Dictionary:
 		var source_span_data: Dictionary = GFVariantData.as_dictionary(source_span_value)
 		_apply_source_span(source_span_data, true)
-	severity = normalize_severity(GFVariantData.get_option_value(data, "severity", severity))
-	kind = _read_string_name(data, "kind", kind)
-	key = GFVariantData.duplicate_variant(GFVariantData.get_option_value(data, "key", key))
-	path = GFVariantData.get_option_string(data, "path", path)
+	severity = normalize_severity(
+		GFVariantData.get_option_value(
+			data,
+			"severity",
+			severity
+		)
+	)
+	kind = _read_string_name(
+		data,
+		"kind",
+		kind
+	)
+	key = GFVariantData.duplicate_variant(
+		GFVariantData.get_option_value(
+			data,
+			"key",
+			key
+		)
+	)
+	path = GFVariantData.get_option_string(
+		data,
+		"path",
+		path
+	)
 	_apply_source_span(data)
-	subject = GFVariantData.get_option_string(data, "subject", subject)
-	message = GFVariantData.get_option_string(data, "message", message)
+	subject = GFVariantData.get_option_string(
+		data,
+		"subject",
+		subject
+	)
+	message = GFVariantData.get_option_string(
+		data,
+		"message",
+		message
+	)
 
-	var metadata_value: Variant = GFVariantData.get_option_value(data, "metadata", metadata)
+	var metadata_value: Variant = GFVariantData.get_option_value(
+		data,
+		"metadata",
+		metadata
+	)
 	metadata = GFVariantData.as_dictionary(metadata_value).duplicate(true)
 	extra_fields.clear()
 	for field_key: Variant in data.keys():
@@ -239,10 +276,7 @@ func apply_dict(data: Dictionary) -> void:
 ## [br]
 ## @schema return: Dictionary validation issue fields.
 func to_dict(include_empty_fields: bool = false) -> Dictionary:
-	var result: Dictionary = {
-		"severity": severity_to_string(severity),
-		"message": message,
-	}
+	var result: Dictionary = { "severity": severity_to_string(severity), "message": message, }
 	var kind_key: String = get_kind_key()
 	if include_empty_fields or not kind_key.is_empty():
 		result["kind"] = kind_key
@@ -287,7 +321,10 @@ func duplicate_issue() -> RefCounted:
 func set_source_span(source_span: Variant) -> RefCounted:
 	if source_span is GFSourceSpan:
 		var typed_span: GFSourceSpan = source_span
-		_apply_source_span(typed_span.to_dict(true), true)
+		_apply_source_span(
+			typed_span.to_dict(true),
+			true
+		)
 	elif source_span is Dictionary:
 		var source_span_data: Dictionary = source_span
 		_apply_source_span(source_span_data, true)
@@ -375,7 +412,11 @@ static func normalize_severity(value: Variant) -> Severity:
 		return Severity.ERROR
 	if typeof(value) == TYPE_INT:
 		var int_value: int = value
-		var severity_index: int = clampi(int_value, Severity.INFO, Severity.ERROR)
+		var severity_index: int = clampi(
+			int_value,
+			Severity.INFO,
+			Severity.ERROR
+		)
 		match severity_index:
 			Severity.INFO:
 				return Severity.INFO
@@ -432,28 +473,76 @@ static func from_dict(data: Dictionary) -> RefCounted:
 
 # --- 私有/辅助方法 ---
 
-static func _read_string_name(data: Dictionary, field_name: String, default_value: StringName = &"") -> StringName:
+## 读取指定字段并转换为 StringName；字段缺失或为 null 时保留默认值。
+## [br]
+## @api private
+## [br]
+static func _read_string_name(
+	data: Dictionary,
+	field_name: String,
+	default_value: StringName = &""
+) -> StringName:
 	if not data.has(field_name):
 		return default_value
-	var value: Variant = GFVariantData.get_option_value(data, field_name, "")
+	var value: Variant = GFVariantData.get_option_value(
+		data,
+		field_name,
+		""
+	)
 	if value == null:
 		return default_value
 	return GFVariantData.to_string_name(value)
 
 
+## 从字典更新源码定位字段，并可选复制嵌套定位元数据。
+## [br]
+## @api private
+## [br]
 func _apply_source_span(data: Dictionary, include_metadata: bool = false) -> void:
 	source_path = _read_source_path(data, source_path)
-	line = _read_non_negative_int(data, "line", line)
-	column = _read_non_negative_int(data, "column", column)
-	length = _read_non_negative_int(data, "length", length)
-	end_line = _read_non_negative_int(data, "end_line", end_line)
-	end_column = _read_non_negative_int(data, "end_column", end_column)
-	preview = GFVariantData.get_option_string(data, "preview", preview)
+	line = _read_non_negative_int(
+		data,
+		"line",
+		line
+	)
+	column = _read_non_negative_int(
+		data,
+		"column",
+		column
+	)
+	length = _read_non_negative_int(
+		data,
+		"length",
+		length
+	)
+	end_line = _read_non_negative_int(
+		data,
+		"end_line",
+		end_line
+	)
+	end_column = _read_non_negative_int(
+		data,
+		"end_column",
+		end_column
+	)
+	preview = GFVariantData.get_option_string(
+		data,
+		"preview",
+		preview
+	)
 	if include_metadata:
-		var metadata_value: Variant = GFVariantData.get_option_value(data, "metadata", {})
+		var metadata_value: Variant = GFVariantData.get_option_value(
+			data,
+			"metadata",
+			{}
+		)
 		_source_span_metadata = GFVariantData.as_dictionary(metadata_value).duplicate(true)
 
 
+## 把定位字段平铺到结果字典，并附加不含元数据的 source_span 字典。
+## [br]
+## @api private
+## [br]
 func _add_source_span_fields(result: Dictionary, include_empty_fields: bool) -> void:
 	var span: GFSourceSpan = _make_source_span()
 	var span_dict: Dictionary = span.to_dict(include_empty_fields, true)
@@ -465,6 +554,10 @@ func _add_source_span_fields(result: Dictionary, include_empty_fields: bool) -> 
 		result["source_span"] = span.to_dict(include_empty_fields, false)
 
 
+## 优先读取 source_path，缺失时兼容读取 source，再缺失时返回默认路径。
+## [br]
+## @api private
+## [br]
 static func _read_source_path(data: Dictionary, default_value: String = "") -> String:
 	if data.has("source_path"):
 		return GFVariantData.get_option_string(data, "source_path")
@@ -473,15 +566,42 @@ static func _read_source_path(data: Dictionary, default_value: String = "") -> S
 	return default_value
 
 
-static func _read_non_negative_int(data: Dictionary, field_name: String, default_value: int) -> int:
+## 读取指定数值字段，将浮点值四舍五入并把结果限制为非负整数。
+## [br]
+## @api private
+## [br]
+static func _read_non_negative_int(
+	data: Dictionary,
+	field_name: String,
+	default_value: int
+) -> int:
 	if not data.has(field_name):
 		return default_value
-	var value: Variant = GFVariantData.get_option_value(data, field_name, default_value)
+	var value: Variant = GFVariantData.get_option_value(
+		data,
+		field_name,
+		default_value
+	)
 	if value is float:
-		return maxi(roundi(GFVariantData.to_float(value, float(default_value))), 0)
-	return maxi(GFVariantData.to_int(value, default_value), 0)
+		return maxi(
+			roundi(
+				GFVariantData.to_float(
+					value,
+					float(default_value)
+				)
+			),
+			0
+		)
+	return maxi(
+		GFVariantData.to_int(value, default_value),
+		0
+	)
 
 
+## 按当前定位字段和私有定位元数据构造 GFSourceSpan。
+## [br]
+## @api private
+## [br]
 func _make_source_span() -> GFSourceSpan:
 	var span: GFSourceSpan = GFSourceSpan.new()
 	var _configured_span: RefCounted = span.configure(
@@ -497,6 +617,10 @@ func _make_source_span() -> GFSourceSpan:
 	return span
 
 
+## 检查字段名是否属于问题模型已占用的标准字段。
+## [br]
+## @api private
+## [br]
 static func _is_reserved_field(field_name: String) -> bool:
 	return (
 		field_name == "severity"

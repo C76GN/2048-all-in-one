@@ -13,6 +13,24 @@ const _TEST_PLATFORM_STUB_SCRIPT: GDScript = preload(
 
 # --- 测试用例 ---
 
+func test_invalid_save_metadata_never_becomes_a_default_empty_request() -> void:
+	var setup: Dictionary = await _create_persistence_architecture()
+	var save_graph: GameSaveGraphUtility = _get_save_graph(setup)
+	var profiles: GFSaveProfileUtility = _get_architecture(setup).get_utility(GFSaveProfileUtility)
+	var profile_id: StringName = save_graph.get_active_profile_id()
+	var before: Dictionary = profiles.get_profile_state_snapshot(profile_id)
+	var operation: GFSaveProfileOperation = save_graph.request_save_profile({&"invalid": RefCounted.new()})
+	assert_not_null(operation)
+	var result: GFSaveProfileResult = await operation.wait_result_async()
+	assert_false(result.is_successful())
+	var generation_unchanged: bool = (
+		profiles.get_profile_state_snapshot(profile_id).get("generation")
+		== before.get("generation")
+	)
+	assert_true(generation_unchanged)
+	_dispose_setup(setup)
+
+
 func test_profile_has_seven_typed_feature_sections() -> void:
 	var setup: Dictionary = await _create_persistence_architecture()
 	var save_graph: GameSaveGraphUtility = _get_save_graph(setup)

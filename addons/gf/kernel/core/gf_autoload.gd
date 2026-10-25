@@ -20,11 +20,17 @@ extends RefCounted
 ## @api framework_internal
 const AUTOLOAD_NAME: StringName = &"Gf"
 
+## 用于收窄 AutoLoad 动态方法返回值的 Variant 工具脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
 
 
 # --- 私有变量 ---
 
+## Gf 同步退出作用域的嵌套深度；结束时限制为不小于 0。
+## [br]
+## @api private
 static var _tree_exit_scope_depth: int = 0
 
 
@@ -42,7 +48,10 @@ static func begin_tree_exit_scope() -> void:
 ## [br]
 ## @api framework_internal
 static func end_tree_exit_scope() -> void:
-	_tree_exit_scope_depth = maxi(_tree_exit_scope_depth - 1, 0)
+	_tree_exit_scope_depth = maxi(
+		_tree_exit_scope_depth - 1,
+		0
+	)
 
 
 ## 重置 Gf AutoLoad 退出状态，供 AutoLoad 再次进入树或隔离测试使用。
@@ -59,6 +68,7 @@ static func reset_tree_exit_state() -> void:
 ## @return Gf AutoLoad 正在执行退出释放时返回 true。
 static func is_tree_exit_in_progress() -> bool:
 	return _tree_exit_scope_depth > 0
+
 
 ## 获取 Gf AutoLoad 节点；未注册或场景树不可用时返回 null。
 ## [br]
@@ -102,10 +112,7 @@ static func get_architecture_or_null() -> GFArchitecture:
 	var silent_architecture: Variant = singleton.get("_architecture")
 	if silent_architecture is GFArchitecture:
 		var typed_silent_architecture: GFArchitecture = silent_architecture
-		if (
-			typed_silent_architecture.is_disposing()
-			or typed_silent_architecture.is_disposed()
-		):
+		if (typed_silent_architecture.is_disposing() or typed_silent_architecture.is_disposed()):
 			return null
 		return typed_silent_architecture
 	if not singleton.has_method("has_architecture") or not singleton.has_method("get_architecture"):
@@ -139,7 +146,7 @@ static func get_ready_architecture_or_null() -> GFArchitecture:
 static func get_architecture() -> GFArchitecture:
 	var architecture: GFArchitecture = get_architecture_or_null()
 	if architecture == null:
-		push_error("[GFAutoload] Gf AutoLoad 未就绪或架构尚未初始化，请先启用 GF 插件并注册架构。")
+		push_error("[GFAutoload][autoload.architecture_unavailable] The Gf AutoLoad is not ready or the architecture is not initialized; enable the GF plugin and register an architecture first.")
 	return architecture
 
 
@@ -151,5 +158,5 @@ static func get_architecture() -> GFArchitecture:
 static func get_ready_architecture() -> GFArchitecture:
 	var architecture: GFArchitecture = get_ready_architecture_or_null()
 	if architecture == null:
-		push_error("[GFAutoload] Gf AutoLoad 未就绪或架构尚未完成初始化，请先完成 Gf.init() 或 Gf.set_architecture()。")
+		push_error("[GFAutoload][autoload.initialization_incomplete] The Gf AutoLoad is not ready or architecture initialization is incomplete; complete Gf.init() or Gf.set_architecture() first.")
 	return architecture

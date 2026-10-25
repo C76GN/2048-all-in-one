@@ -32,6 +32,8 @@ signal line_reached(line: GFDialogueLine)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param mutation_id: mutation ID。
 ## [br]
 ## @param payload: mutation 载荷。
@@ -39,7 +41,11 @@ signal line_reached(line: GFDialogueLine)
 ## @schema payload: mutation 处理器接收的任意项目载荷；框架只透传。
 ## [br]
 ## @param line: 当前行。
-signal mutation_requested(mutation_id: StringName, payload: Variant, line: GFDialogueLine)
+signal mutation_requested(
+	mutation_id: StringName,
+	payload: Variant,
+	line: GFDialogueLine
+)
 
 ## 对话结束时发出。
 ## [br]
@@ -83,23 +89,73 @@ var skip_blocked_lines: bool = true
 
 # --- 私有变量 ---
 
+## 当前执行的对话资源。
+## [br]
+## @api private
 var _resource: GFDialogueResource = null
+
+## 当前会话使用的运行上下文。
+## [br]
+## @api private
 var _context: GFDialogueContext = null
+
+## 当前待处理或正在展示的行 ID。
+## [br]
+## @api private
 var _current_line_id: StringName = &""
+
+## 当前可展示行；会话尚未到达展示行时为 null。
+## [br]
+## @api private
 var _current_line: GFDialogueLine = null
+
+## 指示 Runner 是否处于活动会话中。
+## [br]
+## @api private
 var _is_running: bool = false
+
+## 保存架构实例的弱引用，供上下文准备时使用。
+## [br]
+## @api private
 var _architecture_ref: WeakRef = null
+
+## 当前资源完整身份的 SHA-256 指纹。
+## [br]
+## @api private
 var _resource_fingerprint: String = ""
+
+## 保留快照对应资源的强引用，使对话结束后仍能校验结束态快照的资源身份。
+## [br]
+## @api private
 var _snapshot_resource: GFDialogueResource = null
+
+## 标识当前会话代次，用于拒绝过期的同步回调结果。
+## [br]
+## @api private
 var _session_serial: int = 0
+
+## 当前快照推进深度所对应的会话代次。
+## [br]
+## @api private
 var _snapshot_transition_serial: int = -1
+
+## 当前会话内尚未结束的快照推进层数。
+## [br]
+## @api private
 var _snapshot_transition_depth: int = 0
+
+## 当前快照发布状态所对应的会话代次。
+## [br]
+## @api private
 var _snapshot_publication_serial: int = -1
+
+## 嵌套快照发布开始时记录的推进深度栈。
+## [br]
+## @api private
 var _snapshot_publication_transition_depths: Array[int] = []
 
 
 # --- 公共方法 ---
-
 
 ## 开始对话。
 ## [br]
@@ -200,7 +256,17 @@ func get_current_line() -> GFDialogueLine:
 func get_available_responses() -> Array[GFDialogueResponse]:
 	if _current_line == null:
 		return []
-	return _current_line.get_available_responses(_context)
+	var lease: _DialogueSessionLease = _capture_session_lease()
+	var responses: Array[GFDialogueResponse] = []
+	for response: GFDialogueResponse in lease._line.responses:
+		if response == null:
+			continue
+		var available: bool = response.is_available(lease._context)
+		if not _is_session_lease_current(lease):
+			return []
+		if available:
+			responses.append(response)
+	return responses
 
 
 ## 检查是否正在运行。
@@ -230,12 +296,15 @@ func is_running() -> bool:
 func create_runtime_snapshot() -> Dictionary:
 	if not _can_create_runtime_snapshot():
 		return {}
+	var context_values: Dictionary = _context.serialize_values() if _context != null else {}
+	if _context != null and context_values.is_empty():
+		return {}
 	return {
 		"schema_version": SNAPSHOT_SCHEMA_VERSION,
 		"is_running": _is_running,
 		"current_line_id": _current_line_id,
 		"resource_fingerprint": _resource_fingerprint,
-		"context_values": _context.serialize_values() if _context != null else {},
+		"context_values": context_values,
 	}
 
 
@@ -243,6 +312,8 @@ func create_runtime_snapshot() -> Dictionary:
 ##
 ## 恢复不会重新触发 dialogue_started、line_reached 或 mutation_requested，
 ## 也不会重新执行 mutation。调用方可使用返回行刷新自己的 UI。
+## 必需字段、类型、运行状态与行身份全部通过校验后才调用上下文恢复；
+## 无效快照保留现有会话和上下文。合法停止快照同样恢复上下文，但返回 null。
 ## [br]
 ## @api public
 ## [br]
@@ -252,54 +323,81 @@ func create_runtime_snapshot() -> Dictionary:
 ## [br]
 ## @param snapshot: create_runtime_snapshot() 生成的快照。
 ## [br]
-## @param context: 可选上下文；为空时创建新上下文并恢复快照中的 context_values。
+## @param context: 可选上下文；全部快照及资源校验通过后调用其 deserialize_values()，保留子类恢复契约；为空时创建新上下文。
 ## [br]
 ## @return: 恢复后的当前可展示行；快照无效、已结束或资源不匹配时返回 null。
 ## [br]
-## @schema snapshot: 包含 schema_version、is_running、current_line_id、resource_fingerprint 和 context_values 字段的 Dictionary。
+## @schema snapshot: 必需 schema_version: int 或精确等于当前版本的 float（JSON 数字）、is_running: bool、current_line_id: String/StringName（运行时非空 TEXT 行，停止时为空）、resource_fingerprint: String、context_values: Dictionary。
 func restore_runtime_snapshot(
 	resource: GFDialogueResource,
 	snapshot: Dictionary,
 	context: GFDialogueContext = null
 ) -> GFDialogueLine:
-	if GFVariantData.get_option_int(snapshot, "schema_version", -1) != SNAPSHOT_SCHEMA_VERSION:
+	var schema_value: Variant = snapshot.get("schema_version")
+	if (
+		not (
+			schema_value is int
+			or schema_value is float
+		)
+		or schema_value != SNAPSHOT_SCHEMA_VERSION
+	):
+		return null
+	var running_value: Variant = snapshot.get("is_running")
+	if not running_value is bool:
+		return null
+	var running: bool = running_value
+	var line_id_value: Variant = snapshot.get("current_line_id")
+	if not (line_id_value is String or line_id_value is StringName):
+		return null
+	var line_id: StringName = GFVariantData.get_option_string_name(snapshot, "current_line_id")
+	if (
+		(
+			running
+			and line_id == &""
+		)
+		or (
+			not running
+			and line_id != &""
+		)
+	):
+		return null
+	var fingerprint_value: Variant = snapshot.get("resource_fingerprint")
+	if not fingerprint_value is String:
 		return null
 
-	var context_values: Dictionary = GFVariantData.get_option_dictionary(snapshot, "context_values", {})
+	var context_value: Variant = snapshot.get("context_values")
+	if not context_value is Dictionary:
+		return null
+	var context_values: Dictionary = context_value
 	if resource == null:
 		return null
-	var snapshot_fingerprint: String = GFVariantData.get_option_string(snapshot, "resource_fingerprint")
+	var snapshot_fingerprint: String = fingerprint_value
 	var resource_fingerprint: String = _get_resource_fingerprint(resource)
 	if resource_fingerprint.is_empty():
 		return null
 	if snapshot_fingerprint == "" or snapshot_fingerprint != resource_fingerprint:
 		return null
 
-	if not GFVariantData.get_option_bool(snapshot, "is_running", false):
-		_reset_runtime_state()
-		_resource_fingerprint = snapshot_fingerprint
-		_snapshot_resource = resource
-		_context = _prepare_context(context)
-		_context.deserialize_values(context_values)
-		return null
+	var line: GFDialogueLine = null
+	if running:
+		line = resource.get_line(line_id)
+		if line == null or line.kind != GFDialogueLine.LineKind.TEXT:
+			return null
 
-	var line_id: StringName = GFVariantData.get_option_string_name(snapshot, "current_line_id", &"")
-	if line_id == &"":
-		return null
-
-	var line: GFDialogueLine = resource.get_line(line_id)
-	if line == null or line.kind != GFDialogueLine.LineKind.TEXT:
+	# The context owns its decoding and atomic failure contract. No fallible runner
+	# validation may follow this call: a successful override has committed its state.
+	var restored_context: GFDialogueContext = (context if context != null else GFDialogueContext.new(_get_architecture_or_null()))
+	if not restored_context.deserialize_values(context_values):
 		return null
 
 	_reset_runtime_state()
-	_resource = resource
+	_resource = resource if running else null
 	_resource_fingerprint = snapshot_fingerprint
 	_snapshot_resource = resource
-	_context = _prepare_context(context)
-	_context.deserialize_values(context_values)
+	_context = _prepare_context(restored_context)
 	_current_line_id = line_id
 	_current_line = line
-	_is_running = true
+	_is_running = running
 	return line
 
 
@@ -332,13 +430,19 @@ func inject_dependencies(architecture: GFArchitecture) -> void:
 
 # --- 私有/辅助方法 ---
 
+## 选择或创建运行上下文，并在其尚无架构时注入当前架构。
+## [br]
+## @api private
 func _prepare_context(context: GFDialogueContext = null) -> GFDialogueContext:
-	var resolved_context: GFDialogueContext = context if context != null else GFDialogueContext.new(_get_architecture_or_null())
+	var resolved_context: GFDialogueContext = (context if context != null else GFDialogueContext.new(_get_architecture_or_null()))
 	if resolved_context.get_architecture() == null:
 		var _set_architecture_result_258: Variant = resolved_context.set_architecture(_get_architecture_or_null())
 	return resolved_context
 
 
+## 使旧会话租约失效并清除当前会话的资源、行和运行标志。
+## [br]
+## @api private
 func _reset_runtime_state() -> void:
 	_session_serial += 1
 	_resource = null
@@ -348,6 +452,9 @@ func _reset_runtime_state() -> void:
 	_is_running = false
 
 
+## 处理可选响应或当前行的默认后继，再推进到下一条展示行。
+## [br]
+## @api private
 func _advance_for_current_session(response_id: StringName) -> GFDialogueLine:
 	if response_id != &"":
 		var session_lease: _DialogueSessionLease = _capture_session_lease()
@@ -358,12 +465,10 @@ func _advance_for_current_session(response_id: StringName) -> GFDialogueLine:
 	elif _current_line != null:
 		if _current_line.has_responses():
 			var session_lease: _DialogueSessionLease = _capture_session_lease()
-			var available_responses: Array[GFDialogueResponse] = (
-				session_lease._line.get_available_responses(session_lease._context)
-			)
+			var available_responses: Array[GFDialogueResponse] = session_lease._line.get_available_responses(session_lease._context)
 			if not _is_session_lease_current(session_lease):
 				return null
-			var reason: StringName = &"response_required" if not available_responses.is_empty() else &"no_available_response"
+			var reason: StringName = (&"response_required" if not available_responses.is_empty() else &"no_available_response")
 			if not _emit_line_blocked_for_lease(
 				session_lease,
 				session_lease._line.line_id,
@@ -379,6 +484,9 @@ func _advance_for_current_session(response_id: StringName) -> GFDialogueLine:
 	return _advance_to_next_text()
 
 
+## 跳过条件阻止的行并执行非展示行，直到到达文本行或会话结束。
+## [br]
+## @api private
 func _advance_to_next_text() -> GFDialogueLine:
 	var steps: int = 0
 	var visited_line_ids: Dictionary = {}
@@ -396,7 +504,11 @@ func _advance_to_next_text() -> GFDialogueLine:
 		if not _is_session_lease_current(session_lease):
 			return null
 		if not can_enter:
-			if not _try_begin_non_display_step(steps, session_lease, line.line_id):
+			if not _try_begin_non_display_step(
+				steps,
+				session_lease,
+				line.line_id
+			):
 				return null
 			steps += 1
 			if not _move_after_blocked_line(line, session_lease):
@@ -419,15 +531,16 @@ func _advance_to_next_text() -> GFDialogueLine:
 				var publication_serial: int = _session_serial
 				var publication_transition_depth: int = _begin_snapshot_publication()
 				line_reached.emit(line)
-				_end_snapshot_publication(
-					publication_serial,
-					publication_transition_depth
-				)
+				_end_snapshot_publication(publication_serial, publication_transition_depth)
 				if not _is_session_lease_current(reached_lease):
 					return null
 				return line
 			GFDialogueLine.LineKind.MUTATION:
-				if not _try_begin_non_display_step(steps, session_lease, line.line_id):
+				if not _try_begin_non_display_step(
+					steps,
+					session_lease,
+					line.line_id
+				):
 					return null
 				steps += 1
 				if not _apply_line_mutation(line):
@@ -441,7 +554,11 @@ func _advance_to_next_text() -> GFDialogueLine:
 					return null
 				_current_line_id = line.get_default_next_line_id()
 			GFDialogueLine.LineKind.JUMP:
-				if not _try_begin_non_display_step(steps, session_lease, line.line_id):
+				if not _try_begin_non_display_step(
+					steps,
+					session_lease,
+					line.line_id
+				):
 					return null
 				steps += 1
 				_current_line_id = line.get_default_next_line_id()
@@ -462,6 +579,9 @@ func _advance_to_next_text() -> GFDialogueLine:
 	return null
 
 
+## 校验并应用当前行响应，执行其 mutation 后切换到后继行。
+## [br]
+## @api private
 func _apply_response(response_id: StringName) -> bool:
 	var session_lease: _DialogueSessionLease = _capture_session_lease()
 	if session_lease._line == null:
@@ -492,7 +612,11 @@ func _apply_response(response_id: StringName) -> bool:
 		return false
 
 	if response.mutation_id != &"":
-		mutation_requested.emit(response.mutation_id, response.mutation_payload, session_lease._line)
+		mutation_requested.emit(
+			response.mutation_id,
+			response.mutation_payload,
+			session_lease._line
+		)
 		if not _is_session_lease_current(session_lease):
 			return false
 		var mutation_result: Dictionary = session_lease._context.apply_mutation(
@@ -502,18 +626,18 @@ func _apply_response(response_id: StringName) -> bool:
 		)
 		if not _is_session_lease_current(session_lease):
 			return false
-		if not GFVariantData.get_option_bool(mutation_result, "ok", false):
+		if not GFVariantData.get_option_bool(
+			mutation_result,
+			"ok",
+			false
+		):
 			var _current_after_response_mutation: bool = _emit_line_blocked_for_lease(
 				session_lease,
 				session_lease._line.line_id,
 				&"response_mutation_failed"
 			)
 			return false
-	var next_id: StringName = (
-		response.next_line_id
-		if response.next_line_id != &""
-		else session_lease._line.get_default_next_line_id()
-	)
+	var next_id: StringName = (response.next_line_id if response.next_line_id != &"" else session_lease._line.get_default_next_line_id())
 	_current_line_id = next_id
 	_current_line = null
 	if _current_line_id == &"":
@@ -522,11 +646,18 @@ func _apply_response(response_id: StringName) -> bool:
 	return true
 
 
+## 发出行 mutation 请求并委托上下文执行，返回处理结果。
+## [br]
+## @api private
 func _apply_line_mutation(line: GFDialogueLine) -> bool:
 	if line.mutation_id == &"":
 		return true
 	var session_lease: _DialogueSessionLease = _capture_session_lease()
-	mutation_requested.emit(line.mutation_id, line.mutation_payload, line)
+	mutation_requested.emit(
+		line.mutation_id,
+		line.mutation_payload,
+		line
+	)
 	if not _is_session_lease_current(session_lease):
 		return false
 	var mutation_result: Dictionary = session_lease._context.apply_mutation(
@@ -536,20 +667,28 @@ func _apply_line_mutation(line: GFDialogueLine) -> bool:
 	)
 	if not _is_session_lease_current(session_lease):
 		return false
-	return GFVariantData.get_option_bool(mutation_result, "ok", false)
+	return GFVariantData.get_option_bool(
+		mutation_result,
+		"ok",
+		false
+	)
 
 
-func _move_after_blocked_line(
-	line: GFDialogueLine,
-	session_lease: _DialogueSessionLease
-) -> bool:
-	if not _emit_line_blocked_for_lease(session_lease, line.line_id, &"line_condition_failed"):
+## 发出阻止事件后尝试 fallback、默认跳过或结束当前会话。
+## [br]
+## @api private
+func _move_after_blocked_line(line: GFDialogueLine, session_lease: _DialogueSessionLease) -> bool:
+	if not _emit_line_blocked_for_lease(
+		session_lease,
+		line.line_id,
+		&"line_condition_failed"
+	):
 		return false
 	if line.fallback_line_id != &"":
 		_current_line_id = line.fallback_line_id
 		return true
 	if skip_blocked_lines:
-		var continuation_id: StringName = line.next_line_id if line.kind == GFDialogueLine.LineKind.JUMP else line.get_default_next_line_id()
+		var continuation_id: StringName = (line.next_line_id if line.kind == GFDialogueLine.LineKind.JUMP else line.get_default_next_line_id())
 		if continuation_id != &"":
 			_current_line_id = continuation_id
 			return true
@@ -557,6 +696,9 @@ func _move_after_blocked_line(
 	return false
 
 
+## 捕获当前会话字段，用于同步回调前后的代次校验。
+## [br]
+## @api private
 func _capture_session_lease() -> _DialogueSessionLease:
 	var lease: _DialogueSessionLease = _DialogueSessionLease.new()
 	lease._session_serial = _session_serial
@@ -567,6 +709,12 @@ func _capture_session_lease() -> _DialogueSessionLease:
 	return lease
 
 
+## 仅在租约有效时发送阻塞信号，并在同步信号回调后重新校验会话。
+## 回调可能结束或替换会话；调用方只能在返回 true 时继续修改原会话。
+## [br]
+## @api private
+## [br]
+## @return: 原会话租约仍有效；返回 false 不代表信号一定未发出。
 func _emit_line_blocked_for_lease(
 	session_lease: _DialogueSessionLease,
 	line_id: StringName,
@@ -578,15 +726,25 @@ func _emit_line_blocked_for_lease(
 	return _is_session_lease_current(session_lease)
 
 
+## 在会话租约仍有效时发送阻止事件并结束会话。
+## [br]
+## @api private
 func _end_session_after_block(
 	session_lease: _DialogueSessionLease,
 	line_id: StringName,
 	reason: StringName
 ) -> void:
-	if _emit_line_blocked_for_lease(session_lease, line_id, reason):
+	if _emit_line_blocked_for_lease(
+		session_lease,
+		line_id,
+		reason
+	):
 		_end_dialogue()
 
 
+## 在非展示步骤尚未达到推进上限时允许继续，否则结束会话。
+## [br]
+## @api private
 func _try_begin_non_display_step(
 	steps: int,
 	session_lease: _DialogueSessionLease,
@@ -594,10 +752,17 @@ func _try_begin_non_display_step(
 ) -> bool:
 	if max_steps_per_advance <= 0 or steps < max_steps_per_advance:
 		return true
-	_end_session_after_block(session_lease, line_id, &"max_steps_reached")
+	_end_session_after_block(
+		session_lease,
+		line_id,
+		&"max_steps_reached"
+	)
 	return false
 
 
+## 清除运行会话、保留结束快照的资源引用并发出结束信号。
+## [br]
+## @api private
 func _end_dialogue() -> void:
 	var ended_resource: GFDialogueResource = _resource
 	_session_serial += 1
@@ -610,6 +775,9 @@ func _end_dialogue() -> void:
 		dialogue_ended.emit(ended_resource)
 
 
+## 检查租约记录的会话代次、资源、上下文和当前行是否仍匹配。
+## [br]
+## @api private
 func _is_session_lease_current(session_lease: _DialogueSessionLease) -> bool:
 	return (
 		_is_running
@@ -622,18 +790,22 @@ func _is_session_lease_current(session_lease: _DialogueSessionLease) -> bool:
 	)
 
 
+## 判断当前状态、推进窗口及资源身份是否允许生成运行快照。
+## [br]
+## @api private
 func _can_create_runtime_snapshot() -> bool:
-	if (
-		_resource_fingerprint.is_empty()
-		or _context == null
-	):
+	if (_resource_fingerprint.is_empty() or _context == null):
 		return false
 	var state_is_restorable: bool = (
-		_resource == null
-		and _current_line == null
-		and _current_line_id == &""
-		and not _is_running
-	) if not _is_running else _is_current_text_checkpoint_consistent()
+		(
+			_resource == null
+			and _current_line == null
+			and _current_line_id == &""
+			and not _is_running
+		)
+		if not _is_running
+		else _is_current_text_checkpoint_consistent()
+	)
 	if not state_is_restorable:
 		return false
 	if _is_snapshot_transition_active() and not _is_snapshot_publication_active():
@@ -641,6 +813,9 @@ func _can_create_runtime_snapshot() -> bool:
 	return _snapshot_resource_identity_is_current()
 
 
+## 验证当前状态指向资源中同一实例的文本检查点。
+## [br]
+## @api private
 func _is_current_text_checkpoint_consistent() -> bool:
 	if (
 		not _is_running
@@ -654,6 +829,9 @@ func _is_current_text_checkpoint_consistent() -> bool:
 	return _resource.get_line(_current_line_id) == _current_line
 
 
+## 重新计算快照资源指纹并与会话保存的指纹比较。
+## [br]
+## @api private
 func _snapshot_resource_identity_is_current() -> bool:
 	var snapshot_resource: GFDialogueResource = _get_snapshot_resource_or_null()
 	if snapshot_resource == null:
@@ -662,12 +840,18 @@ func _snapshot_resource_identity_is_current() -> bool:
 	return not current_fingerprint.is_empty() and current_fingerprint == _resource_fingerprint
 
 
+## 返回活动会话资源；会话结束后返回保留的快照资源。
+## [br]
+## @api private
 func _get_snapshot_resource_or_null() -> GFDialogueResource:
 	if _resource != null:
 		return _resource
 	return _snapshot_resource
 
 
+## 开始当前会话的一层快照推进并返回会话代次。
+## [br]
+## @api private
 func _begin_snapshot_transition() -> int:
 	if _snapshot_transition_serial != _session_serial:
 		_snapshot_transition_serial = _session_serial
@@ -676,15 +860,18 @@ func _begin_snapshot_transition() -> int:
 	return _session_serial
 
 
+## 仅在代次匹配且深度有效时结束一层快照推进。
+## [br]
+## @api private
 func _end_snapshot_transition(transition_serial: int) -> void:
-	if (
-		_snapshot_transition_serial != transition_serial
-		or _snapshot_transition_depth <= 0
-	):
+	if (_snapshot_transition_serial != transition_serial or _snapshot_transition_depth <= 0):
 		return
 	_snapshot_transition_depth -= 1
 
 
+## 记录当前推进深度并开始一层快照发布窗口。
+## [br]
+## @api private
 func _begin_snapshot_publication() -> int:
 	if _snapshot_publication_serial != _session_serial:
 		_snapshot_publication_serial = _session_serial
@@ -693,10 +880,10 @@ func _begin_snapshot_publication() -> int:
 	return _snapshot_transition_depth
 
 
-func _end_snapshot_publication(
-	publication_serial: int,
-	publication_transition_depth: int
-) -> void:
+## 在会话代次和发布栈顶深度仍匹配时结束发布窗口。
+## [br]
+## @api private
+func _end_snapshot_publication(publication_serial: int, publication_transition_depth: int) -> void:
 	if (
 		_snapshot_publication_serial != publication_serial
 		or _snapshot_publication_transition_depths.is_empty()
@@ -706,13 +893,16 @@ func _end_snapshot_publication(
 	_snapshot_publication_transition_depths.pop_back()
 
 
+## 判断当前会话是否处于快照推进窗口。
+## [br]
+## @api private
 func _is_snapshot_transition_active() -> bool:
-	return (
-		_snapshot_transition_serial == _session_serial
-		and _snapshot_transition_depth > 0
-	)
+	return (_snapshot_transition_serial == _session_serial and _snapshot_transition_depth > 0)
 
 
+## 判断当前会话是否处于与当前推进深度匹配的发布窗口。
+## [br]
+## @api private
 func _is_snapshot_publication_active() -> bool:
 	return (
 		_snapshot_publication_serial == _session_serial
@@ -721,6 +911,9 @@ func _is_snapshot_publication_active() -> bool:
 	)
 
 
+## 优先从弱引用获取架构，失效时回退到全局架构访问器。
+## [br]
+## @api private
 func _get_architecture_or_null() -> GFArchitecture:
 	if _architecture_ref != null:
 		var architecture: GFArchitecture = _get_architecture_value(_architecture_ref.get_ref())
@@ -729,6 +922,9 @@ func _get_architecture_or_null() -> GFArchitecture:
 	return GFAutoload.get_architecture_or_null()
 
 
+## 将任意值收窄为 GFArchitecture 实例，否则返回 null。
+## [br]
+## @api private
 func _get_architecture_value(value: Variant) -> GFArchitecture:
 	if value is GFArchitecture:
 		var architecture: GFArchitecture = value
@@ -736,19 +932,33 @@ func _get_architecture_value(value: Variant) -> GFArchitecture:
 	return null
 
 
-func _get_resource_fingerprint(
-	resource: GFDialogueResource,
-	report_errors: bool = true
-) -> String:
+## 生成资源完整身份的规范化 JSON SHA-256 指纹。
+## 身份无法完整编码时返回空字符串，并可选择输出诊断。
+## [br]
+## @api private
+func _get_resource_fingerprint(resource: GFDialogueResource, report_errors: bool = true) -> String:
 	if resource == null:
 		return ""
 	var identity_report: Dictionary = resource.build_identity_report()
-	if not GFVariantData.get_option_bool(identity_report, "ok", false):
+	if not GFVariantData.get_option_bool(
+		identity_report,
+		"ok",
+		false
+	):
 		if report_errors:
 			push_error(
-				"GFDialogueRunner refused an incomplete resource identity (%s at %s)." % [
-					GFVariantData.get_option_string(identity_report, "error", "unknown_error"),
-					GFVariantData.get_option_string(identity_report, "path", "$"),
+				"[GFDialogueRunner][dialogue_runner.incomplete_resource_identity] Refused an incomplete resource identity (%s at %s)."
+				% [
+					GFVariantData.get_option_string(
+						identity_report,
+						"error",
+						"unknown_error"
+					),
+					GFVariantData.get_option_string(
+						identity_report,
+						"path",
+						"$"
+					),
 				]
 			)
 		return ""
@@ -764,14 +974,21 @@ func _get_resource_fingerprint(
 		}
 	)
 	var canonical_identity: Variant = _canonicalize_identity_json(encoded_identity_value)
-	var encoded_identity: String = JSON.stringify(canonical_identity, "", true)
+	var encoded_identity: String = JSON.stringify(
+		canonical_identity,
+		"",
+		true
+	)
 	if encoded_identity.is_empty():
 		if report_errors:
-			push_error("GFDialogueRunner could not encode the complete resource identity.")
+			push_error("[GFDialogueRunner][dialogue_runner.resource_identity_encoding_failed] Could not encode the complete resource identity.")
 		return ""
 	return encoded_identity.sha256_text()
 
 
+## 递归规范化身份 JSON，并对编码后的字典条目进行排序。
+## [br]
+## @api private
 func _canonicalize_identity_json(value: Variant) -> Variant:
 	if value is Array:
 		var source_array: Array = value
@@ -790,51 +1007,99 @@ func _canonicalize_identity_json(value: Variant) -> Variant:
 	return value
 
 
+## 检查字典是否符合当前 JSON Codec 的编码字典标记结构。
+## [br]
+## @api private
 func _is_encoded_dictionary_marker(value: Dictionary) -> bool:
 	if value.size() != 1 or not value.has(GFVariantJsonCodec.JSON_MARKER_KEY):
 		return false
-	var marker: Dictionary = GFVariantData.as_dictionary(
-		value.get(GFVariantJsonCodec.JSON_MARKER_KEY)
-	)
+	var marker: Dictionary = GFVariantData.as_dictionary(value.get(GFVariantJsonCodec.JSON_MARKER_KEY))
 	return (
-		GFVariantData.get_option_int(marker, GFVariantJsonCodec.JSON_VERSION_KEY, 0)
+		(
+			GFVariantData.get_option_int(
+				marker,
+				GFVariantJsonCodec.JSON_VERSION_KEY,
+				0
+			)
 			== GFVariantJsonCodec.JSON_SCHEMA_VERSION
-		and GFVariantData.get_option_string(marker, GFVariantJsonCodec.JSON_CODEC_KEY)
-			== GFVariantJsonCodec.JSON_CODEC_ID
-		and GFVariantData.get_option_string(marker, GFVariantJsonCodec.JSON_TYPE_KEY)
-			== "Dictionary"
+		)
+		and (GFVariantData.get_option_string(marker, GFVariantJsonCodec.JSON_CODEC_KEY) == GFVariantJsonCodec.JSON_CODEC_ID)
+		and GFVariantData.get_option_string(marker, GFVariantJsonCodec.JSON_TYPE_KEY) == "Dictionary"
 		and marker.get(GFVariantJsonCodec.JSON_VALUE_KEY) is Array
 	)
 
 
+## 按规范比较器排序编码字典条目并写回标记值。
+## [br]
+## @api private
 func _sort_encoded_dictionary_entries(value: Dictionary) -> void:
-	var marker: Dictionary = GFVariantData.as_dictionary(
-		value.get(GFVariantJsonCodec.JSON_MARKER_KEY)
-	)
-	var entries: Array = GFVariantData.get_option_array(
-		marker,
-		GFVariantJsonCodec.JSON_VALUE_KEY
-	)
+	var marker: Dictionary = GFVariantData.as_dictionary(value.get(GFVariantJsonCodec.JSON_MARKER_KEY))
+	var entries: Array = GFVariantData.get_option_array(marker, GFVariantJsonCodec.JSON_VALUE_KEY)
 	entries.sort_custom(_encoded_dictionary_entry_less)
 	marker[GFVariantJsonCodec.JSON_VALUE_KEY] = entries
 	value[GFVariantJsonCodec.JSON_MARKER_KEY] = marker
 
 
+## 先比较编码键，再比较完整条目的 JSON 文本以确定稳定顺序。
+## [br]
+## @api private
 func _encoded_dictionary_entry_less(first_value: Variant, second_value: Variant) -> bool:
 	var first: Dictionary = GFVariantData.as_dictionary(first_value)
 	var second: Dictionary = GFVariantData.as_dictionary(second_value)
-	var first_key: String = JSON.stringify(first.get("key"), "", true)
-	var second_key: String = JSON.stringify(second.get("key"), "", true)
+	var first_key: String = JSON.stringify(
+		first.get("key"),
+		"",
+		true
+	)
+	var second_key: String = JSON.stringify(
+		second.get("key"),
+		"",
+		true
+	)
 	if first_key != second_key:
 		return first_key < second_key
-	return JSON.stringify(first, "", true) < JSON.stringify(second, "", true)
+	return JSON.stringify(
+		first,
+		"",
+		true
+	) < JSON.stringify(
+		second,
+		"",
+		true
+	)
 
 
 # --- 内部类 ---
 
+## 记录一次回调前捕获的会话代次及资源、上下文和行状态。
+## [br]
+## @api private
 class _DialogueSessionLease extends RefCounted:
+
+
+	# --- 私有变量 ---
+
+	## 回调前捕获的会话代次，用于拒绝旧会话继续写回。
+	## [br]
+	## @api private
 	var _session_serial: int = 0
+
+	## 捕获时的对话资源引用，用于回调后身份复核。
+	## [br]
+	## @api private
 	var _resource: GFDialogueResource = null
+
+	## 捕获时的上下文引用，用于确认会话仍使用同一上下文。
+	## [br]
+	## @api private
 	var _context: GFDialogueContext = null
+
+	## 捕获时的行标识，供回调后当前行资格检查。
+	## [br]
+	## @api private
 	var _line_id: StringName = &""
+
+	## 捕获时的行资源引用；与行标识一起校验当前行身份。
+	## [br]
+	## @api private
 	var _line: GFDialogueLine = null

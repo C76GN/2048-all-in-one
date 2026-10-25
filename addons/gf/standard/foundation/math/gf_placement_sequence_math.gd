@@ -221,21 +221,33 @@ static func predict_next_position_3d(
 ## @return 预测报告。
 ## [br]
 ## @schema return: Dictionary，包含 ok、mode、cell、step、source_count、valid_count、ignored_invalid_count 和 error。
-static func predict_next_cell_2d(
-	cells: Array[Vector2i],
-	fallback_cell: Vector2i = Vector2i.ZERO
-) -> Dictionary:
+static func predict_next_cell_2d(cells: Array[Vector2i], fallback_cell: Vector2i = Vector2i.ZERO) -> Dictionary:
 	var source_count: int = cells.size()
 	if source_count <= 0:
-		return _make_cell_2d_report(MODE_FALLBACK, fallback_cell, Vector2i.ZERO, source_count)
+		return _make_cell_2d_report(
+			MODE_FALLBACK,
+			fallback_cell,
+			Vector2i.ZERO,
+			source_count
+		)
 
 	var last_cell: Vector2i = cells[source_count - 1]
 	if source_count == 1:
-		return _make_cell_2d_report(MODE_REPEAT_LAST, last_cell, Vector2i.ZERO, source_count)
+		return _make_cell_2d_report(
+			MODE_REPEAT_LAST,
+			last_cell,
+			Vector2i.ZERO,
+			source_count
+		)
 
 	var previous_cell: Vector2i = cells[source_count - 2]
 	var step: Vector2i = last_cell - previous_cell
-	return _make_cell_2d_report(MODE_EXTRAPOLATED, last_cell + step, step, source_count)
+	return _make_cell_2d_report(
+		MODE_EXTRAPOLATED,
+		last_cell + step,
+		step,
+		source_count
+	)
 
 
 ## 预测下一次 3D 离散格子。
@@ -251,25 +263,41 @@ static func predict_next_cell_2d(
 ## @return 预测报告。
 ## [br]
 ## @schema return: Dictionary，包含 ok、mode、cell、step、source_count、valid_count、ignored_invalid_count 和 error。
-static func predict_next_cell_3d(
-	cells: Array[Vector3i],
-	fallback_cell: Vector3i = Vector3i.ZERO
-) -> Dictionary:
+static func predict_next_cell_3d(cells: Array[Vector3i], fallback_cell: Vector3i = Vector3i.ZERO) -> Dictionary:
 	var source_count: int = cells.size()
 	if source_count <= 0:
-		return _make_cell_3d_report(MODE_FALLBACK, fallback_cell, Vector3i.ZERO, source_count)
+		return _make_cell_3d_report(
+			MODE_FALLBACK,
+			fallback_cell,
+			Vector3i.ZERO,
+			source_count
+		)
 
 	var last_cell: Vector3i = cells[source_count - 1]
 	if source_count == 1:
-		return _make_cell_3d_report(MODE_REPEAT_LAST, last_cell, Vector3i.ZERO, source_count)
+		return _make_cell_3d_report(
+			MODE_REPEAT_LAST,
+			last_cell,
+			Vector3i.ZERO,
+			source_count
+		)
 
 	var previous_cell: Vector3i = cells[source_count - 2]
 	var step: Vector3i = last_cell - previous_cell
-	return _make_cell_3d_report(MODE_EXTRAPOLATED, last_cell + step, step, source_count)
+	return _make_cell_3d_report(
+		MODE_EXTRAPOLATED,
+		last_cell + step,
+		step,
+		source_count
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 返回仅包含有限二维坐标的新数组，忽略含非有限分量的输入点。
+## [br]
+## @api private
+## [br]
 static func _filter_finite_positions_2d(positions: Array[Vector2]) -> Array[Vector2]:
 	var result: Array[Vector2] = []
 	for position: Vector2 in positions:
@@ -278,6 +306,10 @@ static func _filter_finite_positions_2d(positions: Array[Vector2]) -> Array[Vect
 	return result
 
 
+## 返回仅包含有限三维坐标的新数组，忽略含非有限分量的输入点。
+## [br]
+## @api private
+## [br]
 static func _filter_finite_positions_3d(positions: Array[Vector3]) -> Array[Vector3]:
 	var result: Array[Vector3] = []
 	for position: Vector3 in positions:
@@ -286,53 +318,91 @@ static func _filter_finite_positions_3d(positions: Array[Vector3]) -> Array[Vect
 	return result
 
 
+## 将超过正长度上限的二维步长按方向缩短，并报告是否发生夹取。
+## [br]
+## @api private
+## [br]
 static func _clamp_step_2d(step: Vector2, max_step_length: float) -> Dictionary:
 	if max_step_length <= 0.0:
 		return { "step": step, "clamped": false }
 	var length: float = step.length()
-	if not _is_finite_float(length) or length <= max_step_length or length <= 0.0:
+	if (
+		not _is_finite_float(length)
+		or length <= max_step_length
+		or length <= 0.0
+	):
 		return { "step": step, "clamped": false }
-	return {
-		"step": step.normalized() * max_step_length,
-		"clamped": true,
-	}
+	return { "step": step.normalized() * max_step_length, "clamped": true, }
 
 
+## 将超过正长度上限的三维步长按方向缩短，并报告是否发生夹取。
+## [br]
+## @api private
+## [br]
 static func _clamp_step_3d(step: Vector3, max_step_length: float) -> Dictionary:
 	if max_step_length <= 0.0:
 		return { "step": step, "clamped": false }
 	var length: float = step.length()
-	if not _is_finite_float(length) or length <= max_step_length or length <= 0.0:
+	if (
+		not _is_finite_float(length)
+		or length <= max_step_length
+		or length <= 0.0
+	):
 		return { "step": step, "clamped": false }
-	return {
-		"step": step.normalized() * max_step_length,
-		"clamped": true,
-	}
+	return { "step": step.normalized() * max_step_length, "clamped": true, }
 
 
+## 从报告读取 Vector2 步长；字段缺失或类型不符时返回零向量。
+## [br]
+## @api private
+## [br]
 static func _get_step_2d(report: Dictionary) -> Vector2:
-	var value: Variant = GFVariantData.get_option_value(report, "step", Vector2.ZERO)
+	var value: Variant = GFVariantData.get_option_value(
+		report,
+		"step",
+		Vector2.ZERO
+	)
 	if value is Vector2:
 		var step: Vector2 = value
 		return step
 	return Vector2.ZERO
 
 
+## 从报告读取 Vector3 步长；字段缺失或类型不符时返回零向量。
+## [br]
+## @api private
+## [br]
 static func _get_step_3d(report: Dictionary) -> Vector3:
-	var value: Variant = GFVariantData.get_option_value(report, "step", Vector3.ZERO)
+	var value: Variant = GFVariantData.get_option_value(
+		report,
+		"step",
+		Vector3.ZERO
+	)
 	if value is Vector3:
 		var step: Vector3 = value
 		return step
 	return Vector3.ZERO
 
 
+## 读取有限正的最大步长；缺失、非有限或非正选项均返回零。
+## [br]
+## @api private
+## [br]
 static func _get_max_step_length(options: Dictionary) -> float:
-	var value: float = GFVariantData.get_option_float(options, "max_step_length", 0.0)
+	var value: float = GFVariantData.get_option_float(
+		options,
+		"max_step_length",
+		0.0
+	)
 	if not _is_finite_float(value) or value <= 0.0:
 		return 0.0
 	return value
 
 
+## 组装二维位置预测报告，并从源数量与有效数量计算忽略项数量。
+## [br]
+## @api private
+## [br]
 static func _make_position_2d_report(
 	ok: bool,
 	mode: StringName,
@@ -351,13 +421,20 @@ static func _make_position_2d_report(
 		"step": step,
 		"source_count": source_count,
 		"valid_count": valid_count,
-		"ignored_invalid_count": maxi(source_count - valid_count, 0),
+		"ignored_invalid_count": maxi(
+			source_count - valid_count,
+			0
+		),
 		"clamped": clamped,
 		"max_step_length": max_step_length,
 		"error": error,
 	}
 
 
+## 组装三维位置预测报告，并从源数量与有效数量计算忽略项数量。
+## [br]
+## @api private
+## [br]
 static func _make_position_3d_report(
 	ok: bool,
 	mode: StringName,
@@ -376,13 +453,20 @@ static func _make_position_3d_report(
 		"step": step,
 		"source_count": source_count,
 		"valid_count": valid_count,
-		"ignored_invalid_count": maxi(source_count - valid_count, 0),
+		"ignored_invalid_count": maxi(
+			source_count - valid_count,
+			0
+		),
 		"clamped": clamped,
 		"max_step_length": max_step_length,
 		"error": error,
 	}
 
 
+## 组装整数二维格子预测报告；所有输入格子按有效项计数。
+## [br]
+## @api private
+## [br]
 static func _make_cell_2d_report(
 	mode: StringName,
 	cell: Vector2i,
@@ -401,6 +485,10 @@ static func _make_cell_2d_report(
 	}
 
 
+## 组装整数三维格子预测报告；所有输入格子按有效项计数。
+## [br]
+## @api private
+## [br]
 static func _make_cell_3d_report(
 	mode: StringName,
 	cell: Vector3i,
@@ -419,13 +507,29 @@ static func _make_cell_3d_report(
 	}
 
 
+## 判断二维向量的两个分量是否均为有限浮点值。
+## [br]
+## @api private
+## [br]
 static func _is_finite_vector2(value: Vector2) -> bool:
 	return _is_finite_float(value.x) and _is_finite_float(value.y)
 
 
+## 判断三维向量的三个分量是否均为有限浮点值。
+## [br]
+## @api private
+## [br]
 static func _is_finite_vector3(value: Vector3) -> bool:
-	return _is_finite_float(value.x) and _is_finite_float(value.y) and _is_finite_float(value.z)
+	return (
+		_is_finite_float(value.x)
+		and _is_finite_float(value.y)
+		and _is_finite_float(value.z)
+	)
 
 
+## 判断浮点值既不是 NaN 也不是正负无穷。
+## [br]
+## @api private
+## [br]
 static func _is_finite_float(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)

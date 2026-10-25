@@ -73,14 +73,8 @@ static func make_range(
 	end_character: int
 ) -> Dictionary:
 	return {
-		"start": {
-			"line": start_line,
-			"character": start_character,
-		},
-		"end": {
-			"line": end_line,
-			"character": end_character,
-		},
+		"start": { "line": start_line, "character": start_character, },
+		"end": { "line": end_line, "character": end_character, },
 	}
 
 
@@ -116,7 +110,12 @@ static func make_replacement_edit(
 	metadata: Dictionary = {}
 ) -> Dictionary:
 	return {
-		"range": make_range(start_line, start_character, end_line, end_character),
+		"range": make_range(
+			start_line,
+			start_character,
+			end_line,
+			end_character
+		),
 		"text": text,
 		"metadata": metadata.duplicate(true),
 	}
@@ -146,8 +145,16 @@ static func make_replacement_edit(
 ## @schema options: Dictionary，可包含 include_edits 和 metadata。
 ## [br]
 ## @schema return: Dictionary，包含 ok、error、edit_count、valid_edit_count、line_count、issues、issue_count、source_sha256、metadata 和可选 edits。
-static func validate_text_edits(source_text: String, edits: Array, options: Dictionary = {}) -> Dictionary:
-	var normalized: Dictionary = _normalize_text_edits(source_text, edits, options)
+static func validate_text_edits(
+	source_text: String,
+	edits: Array,
+	options: Dictionary = {}
+) -> Dictionary:
+	var normalized: Dictionary = _normalize_text_edits(
+		source_text,
+		edits,
+		options
+	)
 	var issues: Array[Dictionary] = _get_issue_array(normalized)
 	var result: Dictionary = {
 		"ok": issues.is_empty(),
@@ -160,7 +167,11 @@ static func validate_text_edits(source_text: String, edits: Array, options: Dict
 		"source_sha256": source_text.sha256_text(),
 		"metadata": GFVariantData.get_option_dictionary(options, "metadata").duplicate(true),
 	}
-	if GFVariantData.get_option_bool(options, "include_edits", true):
+	if GFVariantData.get_option_bool(
+		options,
+		"include_edits",
+		true
+	):
 		result["edits"] = _get_edit_array(normalized)
 	return result
 
@@ -188,12 +199,28 @@ static func validate_text_edits(source_text: String, edits: Array, options: Dict
 ## @schema options: Dictionary，可包含 include_edits 和 metadata。
 ## [br]
 ## @schema return: Dictionary，包含 ok、error、text、changed、edit_count、applied_count、line_count、issues、issue_count、source_sha256、result_sha256、metadata 和可选 edits。
-static func apply_text_edits(source_text: String, edits: Array, options: Dictionary = {}) -> Dictionary:
-	var normalized: Dictionary = _normalize_text_edits(source_text, edits, options)
+static func apply_text_edits(
+	source_text: String,
+	edits: Array,
+	options: Dictionary = {}
+) -> Dictionary:
+	var normalized: Dictionary = _normalize_text_edits(
+		source_text,
+		edits,
+		options
+	)
 	var issues: Array[Dictionary] = _get_issue_array(normalized)
 	var normalized_edits: Array[Dictionary] = _get_edit_array(normalized)
 	if not issues.is_empty():
-		return _make_apply_report(source_text, source_text, edits.size(), 0, normalized_edits, normalized, options)
+		return _make_apply_report(
+			source_text,
+			source_text,
+			edits.size(),
+			0,
+			normalized_edits,
+			normalized,
+			options
+		)
 
 	var sorted_edits: Array[Dictionary] = normalized_edits.duplicate(true)
 	sorted_edits.sort_custom(Callable(GFSourceTextPatchTools, "_compare_edits_ascending"))
@@ -204,7 +231,10 @@ static func apply_text_edits(source_text: String, edits: Array, options: Diction
 		var end_offset: int = GFVariantData.get_option_int(edit, "end_offset")
 		var replacement_text: String = GFVariantData.get_option_string(edit, "text")
 		var _prefix_appended: bool = fragments.append(
-			source_text.substr(source_cursor, start_offset - source_cursor)
+			source_text.substr(
+				source_cursor,
+				start_offset - source_cursor
+			)
 		)
 		var _replacement_appended: bool = fragments.append(replacement_text)
 		source_cursor = end_offset
@@ -224,7 +254,15 @@ static func apply_text_edits(source_text: String, edits: Array, options: Diction
 
 # --- 私有/辅助方法 ---
 
-static func _normalize_text_edits(source_text: String, edits: Array, _options: Dictionary) -> Dictionary:
+## 校验并规范化 edit 字典，解析位置、计算字符偏移，并收集范围及重叠问题。
+## [br]
+## @api private
+## [br]
+static func _normalize_text_edits(
+	source_text: String,
+	edits: Array,
+	_options: Dictionary
+) -> Dictionary:
 	var issues: Array[Dictionary] = []
 	var normalized_edits: Array[Dictionary] = []
 	var line_map: Array[Dictionary] = _build_line_map(source_text)
@@ -232,30 +270,36 @@ static func _normalize_text_edits(source_text: String, edits: Array, _options: D
 	for index: int in range(edits.size()):
 		var raw_edit: Variant = edits[index]
 		if not raw_edit is Dictionary:
-			issues.append(_make_issue(
-				ERROR_INVALID_EDIT,
-				index,
-				"Edit must be a Dictionary.",
-				{ "field": "edit" }
-			))
+			issues.append(
+				_make_issue(
+					ERROR_INVALID_EDIT,
+					index,
+					"Edit must be a Dictionary.",
+					{ "field": "edit" }
+				)
+			)
 			continue
 
 		var edit: Dictionary = raw_edit
 		if not _edit_has_range(edit):
-			issues.append(_make_issue(
-				ERROR_INVALID_EDIT,
-				index,
-				"Edit is missing a range.",
-				{ "field": "range" }
-			))
+			issues.append(
+				_make_issue(
+					ERROR_INVALID_EDIT,
+					index,
+					"Edit is missing a range.",
+					{ "field": "range" }
+				)
+			)
 			continue
 		if not _edit_has_text(edit):
-			issues.append(_make_issue(
-				ERROR_INVALID_EDIT,
-				index,
-				"Edit is missing replacement text.",
-				{ "field": "text" }
-			))
+			issues.append(
+				_make_issue(
+					ERROR_INVALID_EDIT,
+					index,
+					"Edit is missing replacement text.",
+					{ "field": "text" }
+				)
+			)
 			continue
 
 		var start_position: Dictionary = _read_position(edit, true)
@@ -263,37 +307,52 @@ static func _normalize_text_edits(source_text: String, edits: Array, _options: D
 		var start_offset_report: Dictionary = _position_to_offset(line_map, start_position)
 		var end_offset_report: Dictionary = _position_to_offset(line_map, end_position)
 		if not GFVariantData.get_option_bool(start_offset_report, "ok"):
-			issues.append(_make_range_issue(index, "start", start_position, start_offset_report))
+			issues.append(
+				_make_range_issue(
+					index,
+					"start",
+					start_position,
+					start_offset_report
+				)
+			)
 			continue
 		if not GFVariantData.get_option_bool(end_offset_report, "ok"):
-			issues.append(_make_range_issue(index, "end", end_position, end_offset_report))
+			issues.append(
+				_make_range_issue(
+					index,
+					"end",
+					end_position,
+					end_offset_report
+				)
+			)
 			continue
 
 		var start_offset: int = GFVariantData.get_option_int(start_offset_report, "offset")
 		var end_offset: int = GFVariantData.get_option_int(end_offset_report, "offset")
 		if start_offset > end_offset:
-			issues.append(_make_issue(
-				ERROR_INVALID_RANGE,
-				index,
-				"Edit start must not be after end.",
-				{
-					"start_offset": start_offset,
-					"end_offset": end_offset,
-				}
-			))
+			issues.append(
+				_make_issue(
+					ERROR_INVALID_RANGE,
+					index,
+					"Edit start must not be after end.",
+					{ "start_offset": start_offset, "end_offset": end_offset, }
+				)
+			)
 			continue
 
-		normalized_edits.append({
-			"index": index,
-			"start_line": GFVariantData.get_option_int(start_position, "line"),
-			"start_character": GFVariantData.get_option_int(start_position, "character"),
-			"end_line": GFVariantData.get_option_int(end_position, "line"),
-			"end_character": GFVariantData.get_option_int(end_position, "character"),
-			"start_offset": start_offset,
-			"end_offset": end_offset,
-			"text": _read_edit_text(edit),
-			"metadata": GFVariantData.get_option_dictionary(edit, "metadata").duplicate(true),
-		})
+		normalized_edits.append(
+			{
+				"index": index,
+				"start_line": GFVariantData.get_option_int(start_position, "line"),
+				"start_character": GFVariantData.get_option_int(start_position, "character"),
+				"end_line": GFVariantData.get_option_int(end_position, "line"),
+				"end_character": GFVariantData.get_option_int(end_position, "character"),
+				"start_offset": start_offset,
+				"end_offset": end_offset,
+				"text": _read_edit_text(edit),
+				"metadata": GFVariantData.get_option_dictionary(edit, "metadata").duplicate(true),
+			}
+		)
 
 	_append_overlap_issues(normalized_edits, issues)
 
@@ -304,6 +363,10 @@ static func _normalize_text_edits(source_text: String, edits: Array, _options: D
 	}
 
 
+## 将 CRLF、CR 或 LF 文本切分为每行起止字符偏移记录。
+## [br]
+## @api private
+## [br]
 static func _build_line_map(source_text: String) -> Array[Dictionary]:
 	var lines: Array[Dictionary] = []
 	var line_start: int = 0
@@ -312,7 +375,10 @@ static func _build_line_map(source_text: String) -> Array[Dictionary]:
 		var character: String = source_text.substr(index, 1)
 		if character == "\r":
 			lines.append({ "start": line_start, "end": index })
-			if index + 1 < source_text.length() and source_text.substr(index + 1, 1) == "\n":
+			if index + 1 < source_text.length() and source_text.substr(
+				index + 1,
+				1
+			) == "\n":
 				index += 2
 			else:
 				index += 1
@@ -328,9 +394,21 @@ static func _build_line_map(source_text: String) -> Array[Dictionary]:
 	return lines
 
 
+## 把零起始行和字符位置校验并转换为源文本字符偏移。
+## [br]
+## @api private
+## [br]
 static func _position_to_offset(line_map: Array[Dictionary], position: Dictionary) -> Dictionary:
-	var line: int = GFVariantData.get_option_int(position, "line", -1)
-	var character: int = GFVariantData.get_option_int(position, "character", -1)
+	var line: int = GFVariantData.get_option_int(
+		position,
+		"line",
+		-1
+	)
+	var character: int = GFVariantData.get_option_int(
+		position,
+		"character",
+		-1
+	)
 	if line < 0 or line >= line_map.size():
 		return {
 			"ok": false,
@@ -362,17 +440,36 @@ static func _position_to_offset(line_map: Array[Dictionary], position: Dictionar
 	}
 
 
+## 检查 edit 是否提供嵌套 range、start/end 或行列缩写范围字段。
+## [br]
+## @api private
+## [br]
 static func _edit_has_range(edit: Dictionary) -> bool:
 	if edit.has("range") or edit.has(&"range"):
 		return true
-	if edit.has("start") or edit.has(&"start") or edit.has("end") or edit.has(&"end"):
+	if (
+		edit.has("start")
+		or edit.has(&"start")
+		or edit.has("end")
+		or edit.has(&"end")
+	):
 		return true
 	return (
-		_has_any_key(edit, PackedStringArray(["start_line", "start_row"]))
-		and _has_any_key(edit, PackedStringArray(["end_line", "end_row"]))
+		_has_any_key(
+			edit,
+			PackedStringArray(["start_line", "start_row"])
+		)
+		and _has_any_key(
+			edit,
+			PackedStringArray(["end_line", "end_row"])
+		)
 	)
 
 
+## 检查 edit 是否提供受支持的替换文本字段。
+## [br]
+## @api private
+## [br]
 static func _edit_has_text(edit: Dictionary) -> bool:
 	return (
 		edit.has("text")
@@ -386,6 +483,10 @@ static func _edit_has_text(edit: Dictionary) -> bool:
 	)
 
 
+## 按 text、newText、new_text、replacement 的优先级读取替换文本。
+## [br]
+## @api private
+## [br]
 static func _read_edit_text(edit: Dictionary) -> String:
 	if edit.has("text") or edit.has(&"text"):
 		return GFVariantData.get_option_string(edit, "text")
@@ -396,45 +497,87 @@ static func _read_edit_text(edit: Dictionary) -> String:
 	return GFVariantData.get_option_string(edit, "replacement")
 
 
+## 按嵌套 range、平面 start/end 或行列缩写读取指定端点位置。
+## [br]
+## @api private
+## [br]
 static func _read_position(edit: Dictionary, is_start: bool) -> Dictionary:
 	var key: String = "start" if is_start else "end"
 	var edit_range: Dictionary = GFVariantData.get_option_dictionary(edit, "range")
 	if not edit_range.is_empty():
-		return _normalize_position(GFVariantData.get_option_value(edit_range, key, {}))
+		return _normalize_position(
+			GFVariantData.get_option_value(
+				edit_range,
+				key,
+				{}
+			)
+		)
 	if edit.has(key) or edit.has(StringName(key)):
-		return _normalize_position(GFVariantData.get_option_value(edit, key, {}))
+		return _normalize_position(
+			GFVariantData.get_option_value(
+				edit,
+				key,
+				{}
+			)
+		)
 
 	var line_key: String = "%s_line" % key
 	var character_key: String = "%s_character" % key
 	return {
-		"line": _read_first_int(edit, PackedStringArray([line_key, "%s_row" % key]), -1),
+		"line": _read_first_int(
+			edit,
+			PackedStringArray([line_key, "%s_row" % key]),
+			-1
+		),
 		"character": _read_first_int(
 			edit,
-			PackedStringArray([character_key, "%s_column" % key, "%s_col" % key]),
+			PackedStringArray(
+				[
+					character_key,
+					"%s_column" % key,
+					"%s_col" % key,
+				]
+			),
 			-1
 		),
 	}
 
 
+## 把 Vector2i 或带有行列别名的字典规范化为 line/character；无效输入使用 -1。
+## [br]
+## @api private
+## [br]
 static func _normalize_position(value: Variant) -> Dictionary:
 	if value is Vector2i:
 		var vector: Vector2i = value
-		return {
-			"line": vector.x,
-			"character": vector.y,
-		}
+		return { "line": vector.x, "character": vector.y, }
 	if value is Dictionary:
 		var data: Dictionary = value
 		return {
-			"line": _read_first_int(data, PackedStringArray(["line", "row"]), -1),
-			"character": _read_first_int(data, PackedStringArray(["character", "column", "col"]), -1),
+			"line": _read_first_int(
+				data,
+				PackedStringArray(["line", "row"]),
+				-1
+			),
+			"character": _read_first_int(
+				data,
+				PackedStringArray(
+					[
+						"character",
+						"column",
+						"col",
+					]
+				),
+				-1
+			),
 		}
-	return {
-		"line": -1,
-		"character": -1,
-	}
+	return { "line": -1, "character": -1, }
 
 
+## 按起始偏移和原始索引检查编辑区间重叠，并将重叠问题追加到报告。
+## [br]
+## @api private
+## [br]
 static func _append_overlap_issues(edits: Array[Dictionary], issues: Array[Dictionary]) -> void:
 	var sorted_edits: Array[Dictionary] = edits.duplicate(true)
 	sorted_edits.sort_custom(Callable(GFSourceTextPatchTools, "_compare_edits_ascending"))
@@ -451,22 +594,28 @@ static func _append_overlap_issues(edits: Array[Dictionary], issues: Array[Dicti
 		var is_same_start: bool = start_offset == previous_start
 		var overlaps_previous: bool = start_offset < previous_end or is_same_start
 		if overlaps_previous:
-			issues.append(_make_issue(
-				ERROR_OVERLAPPING_EDITS,
-				GFVariantData.get_option_int(edit, "index"),
-				"Edit overlaps another edit.",
-				{
-					"start_offset": start_offset,
-					"end_offset": end_offset,
-					"previous_index": GFVariantData.get_option_int(previous, "index"),
-					"previous_start_offset": previous_start,
-					"previous_end_offset": previous_end,
-				}
-			))
+			issues.append(
+				_make_issue(
+					ERROR_OVERLAPPING_EDITS,
+					GFVariantData.get_option_int(edit, "index"),
+					"Edit overlaps another edit.",
+					{
+						"start_offset": start_offset,
+						"end_offset": end_offset,
+						"previous_index": GFVariantData.get_option_int(previous, "index"),
+						"previous_start_offset": previous_start,
+						"previous_end_offset": previous_end,
+					}
+				)
+			)
 		if end_offset > previous_end:
 			previous = edit
 
 
+## 构造应用报告，包含文本变更、哈希、诊断、元数据和可选规范化编辑。
+## [br]
+## @api private
+## [br]
 static func _make_apply_report(
 	source_text: String,
 	result_text: String,
@@ -491,11 +640,19 @@ static func _make_apply_report(
 		"result_sha256": result_text.sha256_text(),
 		"metadata": GFVariantData.get_option_dictionary(options, "metadata").duplicate(true),
 	}
-	if GFVariantData.get_option_bool(options, "include_edits", true):
+	if GFVariantData.get_option_bool(
+		options,
+		"include_edits",
+		true
+	):
 		result["edits"] = edits.duplicate(true)
 	return result
 
 
+## 把位置越界结果转成含端点和范围信息的编辑问题。
+## [br]
+## @api private
+## [br]
 static func _make_range_issue(
 	index: int,
 	field: String,
@@ -503,30 +660,66 @@ static func _make_range_issue(
 	offset_report: Dictionary
 ) -> Dictionary:
 	return _make_issue(
-		GFVariantData.get_option_string_name(offset_report, "reason", ERROR_RANGE_OUT_OF_BOUNDS),
+		GFVariantData.get_option_string_name(
+			offset_report,
+			"reason",
+			ERROR_RANGE_OUT_OF_BOUNDS
+		),
 		index,
 		"Edit range position is outside source text.",
 		{
 			"field": field,
-			"line": GFVariantData.get_option_int(position, "line", -1),
-			"character": GFVariantData.get_option_int(position, "character", -1),
-			"line_count": GFVariantData.get_option_int(offset_report, "line_count", -1),
-			"line_length": GFVariantData.get_option_int(offset_report, "line_length", -1),
+			"line": GFVariantData.get_option_int(
+				position,
+				"line",
+				-1
+			),
+			"character": GFVariantData.get_option_int(
+				position,
+				"character",
+				-1
+			),
+			"line_count": GFVariantData.get_option_int(
+				offset_report,
+				"line_count",
+				-1
+			),
+			"line_length": GFVariantData.get_option_int(
+				offset_report,
+				"line_length",
+				-1
+			),
 		}
 	)
 
 
-static func _make_issue(kind: StringName, index: int, message: String, fields: Dictionary = {}) -> Dictionary:
+## 创建基础问题字典，并深拷贝附加字段中的 Variant 值。
+## [br]
+## @api private
+## [br]
+static func _make_issue(
+	kind: StringName,
+	index: int,
+	message: String,
+	fields: Dictionary = {}
+) -> Dictionary:
 	var issue: Dictionary = {
 		"kind": kind,
 		"index": index,
 		"message": message,
 	}
 	for key: Variant in fields.keys():
-		issue[key] = GFVariantData.duplicate_variant(fields[key], true)
+		issue[key] = GFVariantData.duplicate_variant(
+			fields[key],
+			true
+		)
 	return issue
 
 
+## 从报告中筛出问题字典，并逐项返回深拷贝。
+## [br]
+## @api private
+## [br]
 static func _get_issue_array(report: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var raw_issues: Array = GFVariantData.get_option_array(report, "issues")
@@ -537,6 +730,10 @@ static func _get_issue_array(report: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+## 从规范化报告中筛出 edit 字典，并逐项返回深拷贝。
+## [br]
+## @api private
+## [br]
 static func _get_edit_array(report: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var raw_edits: Array = GFVariantData.get_option_array(report, "edits")
@@ -547,12 +744,23 @@ static func _get_edit_array(report: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+## 读取首个问题的 kind；没有问题时返回空 StringName。
+## [br]
+## @api private
+## [br]
 static func _first_issue_kind(issues: Array[Dictionary]) -> StringName:
 	if issues.is_empty():
 		return &""
-	return GFVariantData.get_option_string_name(issues[0], "kind")
+	return GFVariantData.get_option_string_name(
+		issues[0],
+		"kind"
+	)
 
 
+## 检查字典是否包含候选字符串键或对应 StringName 键。
+## [br]
+## @api private
+## [br]
 static func _has_any_key(data: Dictionary, keys: PackedStringArray) -> bool:
 	for key: String in keys:
 		if data.has(key) or data.has(StringName(key)):
@@ -560,13 +768,29 @@ static func _has_any_key(data: Dictionary, keys: PackedStringArray) -> bool:
 	return false
 
 
-static func _read_first_int(data: Dictionary, keys: PackedStringArray, default_value: int = 0) -> int:
+## 按给定键优先级读取首个存在的整数值，均缺失时返回默认值。
+## [br]
+## @api private
+## [br]
+static func _read_first_int(
+	data: Dictionary,
+	keys: PackedStringArray,
+	default_value: int = 0
+) -> int:
 	for key: String in keys:
 		if data.has(key) or data.has(StringName(key)):
-			return GFVariantData.get_option_int(data, key, default_value)
+			return GFVariantData.get_option_int(
+				data,
+				key,
+				default_value
+			)
 	return default_value
 
 
+## 按起始文本偏移升序比较 edit，同起点时按输入索引排序。
+## [br]
+## @api private
+## [br]
 static func _compare_edits_ascending(left: Dictionary, right: Dictionary) -> bool:
 	var left_start: int = GFVariantData.get_option_int(left, "start_offset")
 	var right_start: int = GFVariantData.get_option_int(right, "start_offset")

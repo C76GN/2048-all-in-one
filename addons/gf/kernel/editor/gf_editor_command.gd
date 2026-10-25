@@ -51,11 +51,34 @@ var metadata: Dictionary:
 
 # --- 私有变量 ---
 
+## 保存 public command_name 属性对应的默认显示名。
+## [br]
+## @api private
 var _command_name: String = "GF Editor Command"
+
+## 保存 public metadata 属性的内部字典值。
+## [br]
+## @api private
 var _metadata: Dictionary = {}
+
+## 记录 execute() 是否成功完成过，用于控制后续撤销与重复执行流程。
+## [br]
+## @api private
 var _executed: bool = false
+
+## 缓存最近一次 execute() 返回的 Godot 错误码。
+## [br]
+## @api private
 var _last_execute_error: Error = OK
+
+## 缓存最近一次 revert() 返回的 Godot 错误码。
+## [br]
+## @api private
 var _last_revert_error: Error = OK
+
+## 标记命令配置是否已冻结，公开属性的 setter 在该状态下拒绝修改。
+## [br]
+## @api private
 var _configuration_sealed: bool = false
 
 
@@ -129,30 +152,37 @@ func add_to_undo_manager(undo_manager: Object, execute_immediately: bool = true)
 
 	var undo_context: Object = _get_undo_context()
 	if undo_context != null and undo_manager.has_method("get_object_history_id"):
-		var context_history_value: Variant = undo_manager.call(
-			"get_object_history_id",
-			undo_context
-		)
+		var context_history_value: Variant = undo_manager.call("get_object_history_id", undo_context)
 		if not context_history_value is int:
 			return ERR_INVALID_DATA
 		var context_history_id: int = context_history_value
 		for target: Object in _get_undo_targets():
 			if target == null:
 				continue
-			var target_history_value: Variant = undo_manager.call(
-				"get_object_history_id",
-				target
-			)
+			var target_history_value: Variant = undo_manager.call("get_object_history_id", target)
 			if not target_history_value is int:
 				return ERR_INVALID_DATA
 			var target_history_id: int = target_history_value
 			if target_history_id != context_history_id:
 				return ERR_INVALID_PARAMETER
-		undo_manager.call("create_action", command_name, 0, undo_context)
+		undo_manager.call(
+			"create_action",
+			command_name,
+			0,
+			undo_context
+		)
 	else:
 		undo_manager.call("create_action", command_name)
-	undo_manager.call("add_do_method", self, "execute")
-	undo_manager.call("add_undo_method", self, "revert")
+	undo_manager.call(
+		"add_do_method",
+		self,
+		"execute"
+	)
+	undo_manager.call(
+		"add_undo_method",
+		self,
+		"revert"
+	)
 	if undo_manager.has_method("add_do_reference"):
 		undo_manager.call("add_do_reference", self)
 	if undo_manager.has_method("add_undo_reference"):
@@ -309,7 +339,7 @@ func _get_undo_targets() -> Array[Object]:
 func _can_change_configuration(field_name: String) -> bool:
 	if not _configuration_sealed:
 		return true
-	push_error("[GFEditorCommand] 命令配置已冻结，不能修改：%s。" % field_name)
+	push_error("[GFEditorCommand][editor_command.configuration_frozen] Command configuration is frozen and cannot be modified: %s." % field_name)
 	return false
 
 

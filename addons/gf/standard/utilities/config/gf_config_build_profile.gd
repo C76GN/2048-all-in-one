@@ -17,51 +17,71 @@ extends Resource
 ## Profile 稳定标识。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var profile_id: StringName = &""
 
 ## 为空时不限制包含分组；非空时 metadata 至少命中一个分组才通过。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var include_groups: PackedStringArray = PackedStringArray()
 
 ## 命中任意排除分组时过滤。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var exclude_groups: PackedStringArray = PackedStringArray()
 
 ## 为空时不限制包含标签；非空时 metadata 至少命中一个标签才通过。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var include_tags: PackedStringArray = PackedStringArray()
 
 ## 命中任意排除标签时过滤。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var exclude_tags: PackedStringArray = PackedStringArray()
 
 ## metadata 缺少 groups/tags 时是否默认保留。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var default_include: bool = true
 
 ## 记录中存放元数据的字段名。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var record_metadata_field: StringName = &"_metadata"
 
 ## metadata 中表示分组的键。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var groups_key: StringName = &"groups"
 
 ## metadata 中表示标签的键。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var tags_key: StringName = &"tags"
 
 ## 可选元数据，供项目工具扩展使用。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @schema metadata: Dictionary，保存项目工具附加到当前构建 Profile 的元数据。
 @export var metadata: Dictionary = {}
@@ -73,6 +93,8 @@ extends Resource
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param source_metadata: 待检查元数据。
 ## [br]
 ## @return 通过时返回 true。
@@ -80,10 +102,18 @@ extends Resource
 ## @schema source_metadata: Dictionary，包含可选 groups_key / tags_key 条目，值可为字符串或字符串数组。
 func allows_metadata(source_metadata: Dictionary) -> bool:
 	var groups: PackedStringArray = _to_packed_string_array(
-		GFVariantData.get_option_value(source_metadata, groups_key, PackedStringArray())
+		GFVariantData.get_option_value(
+			source_metadata,
+			groups_key,
+			PackedStringArray()
+		)
 	)
 	var tags: PackedStringArray = _to_packed_string_array(
-		GFVariantData.get_option_value(source_metadata, tags_key, PackedStringArray())
+		GFVariantData.get_option_value(
+			source_metadata,
+			tags_key,
+			PackedStringArray()
+		)
 	)
 	if groups.is_empty() and tags.is_empty():
 		return default_include
@@ -100,6 +130,8 @@ func allows_metadata(source_metadata: Dictionary) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param schema: 原 schema。
 ## [br]
 ## @return 过滤后的 schema；schema 为空时返回 null。
@@ -108,9 +140,17 @@ func filter_schema(schema: GFConfigTableSchema) -> GFConfigTableSchema:
 		return null
 
 	var result: GFConfigTableSchema = schema.duplicate_schema()
+	if result == null:
+		return null
 	result.columns = _filter_columns(result.columns)
-	result.indexes = _filter_indexes(result.indexes, result.get_column_names())
-	result.references = _filter_references(result.references, result.get_column_names())
+	result.indexes = _filter_indexes(
+		result.indexes,
+		result.get_column_names()
+	)
+	result.references = _filter_references(
+		result.references,
+		result.get_column_names()
+	)
 	result.record_validation_rules = _filter_validation_rules(result.record_validation_rules)
 	result.table_validation_rules = _filter_validation_rules(result.table_validation_rules)
 	return result
@@ -119,6 +159,8 @@ func filter_schema(schema: GFConfigTableSchema) -> GFConfigTableSchema:
 ## 过滤表记录。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param table_data: Array[Dictionary] 或 Dictionary 表。
 ## [br]
@@ -156,6 +198,8 @@ func filter_records(table_data: Variant) -> Variant:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @return 新 Profile。
 func duplicate_profile() -> GFConfigBuildProfile:
 	return _variant_to_build_profile(duplicate(true))
@@ -164,6 +208,8 @@ func duplicate_profile() -> GFConfigBuildProfile:
 ## 导出 Profile 摘要。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @return Profile 摘要字典。
 ## [br]
@@ -185,19 +231,25 @@ func describe() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 按当前构建配置筛选允许保留的列定义。
+## [br]
+## @api private
+## [br]
 func _filter_columns(columns: Array[GFConfigTableColumn]) -> Array[GFConfigTableColumn]:
 	var result: Array[GFConfigTableColumn] = []
 	for column: GFConfigTableColumn in columns:
 		if column != null and allows_metadata(column.metadata):
 			column.validation_rules = _filter_validation_rules(column.validation_rules)
+			column.element_validation_rules = _filter_validation_rules(column.element_validation_rules)
 			result.append(column)
 	return result
 
 
-func _filter_indexes(
-	indexes: Array[GFConfigTableIndexDefinition],
-	column_names: PackedStringArray
-) -> Array[GFConfigTableIndexDefinition]:
+## 按当前构建配置和列名筛选索引定义。
+## [br]
+## @api private
+## [br]
+func _filter_indexes(indexes: Array[GFConfigTableIndexDefinition], column_names: PackedStringArray) -> Array[GFConfigTableIndexDefinition]:
 	var result: Array[GFConfigTableIndexDefinition] = []
 	for index: GFConfigTableIndexDefinition in indexes:
 		if index == null:
@@ -209,10 +261,11 @@ func _filter_indexes(
 	return result
 
 
-func _filter_references(
-	references: Array[GFConfigTableReference],
-	column_names: PackedStringArray
-) -> Array[GFConfigTableReference]:
+## 按当前构建配置和列名筛选引用定义。
+## [br]
+## @api private
+## [br]
+func _filter_references(references: Array[GFConfigTableReference], column_names: PackedStringArray) -> Array[GFConfigTableReference]:
 	var result: Array[GFConfigTableReference] = []
 	for reference_definition: GFConfigTableReference in references:
 		if reference_definition == null:
@@ -224,6 +277,10 @@ func _filter_references(
 	return result
 
 
+## 按当前构建配置筛选启用的校验规则。
+## [br]
+## @api private
+## [br]
 func _filter_validation_rules(rules: Array[GFConfigValidationRule]) -> Array[GFConfigValidationRule]:
 	var result: Array[GFConfigValidationRule] = []
 	for rule: GFConfigValidationRule in rules:
@@ -235,6 +292,10 @@ func _filter_validation_rules(rules: Array[GFConfigValidationRule]) -> Array[GFC
 	return result
 
 
+## 检查给定字段名是否全部存在于列名集合中。
+## [br]
+## @api private
+## [br]
 func _all_fields_exist(fields: PackedStringArray, column_names: PackedStringArray) -> bool:
 	for field_name: String in fields:
 		if not column_names.has(field_name):
@@ -242,11 +303,23 @@ func _all_fields_exist(fields: PackedStringArray, column_names: PackedStringArra
 	return true
 
 
+## 从记录指定的 metadata 字段读取字典值。
+## [br]
+## @api private
+## [br]
 func _get_record_metadata(record: Dictionary) -> Dictionary:
-	var value: Variant = GFVariantData.get_option_value(record, record_metadata_field, {})
+	var value: Variant = GFVariantData.get_option_value(
+		record,
+		record_metadata_field,
+		{}
+	)
 	return GFVariantData.as_dictionary(value)
 
 
+## 检查两个字符串数组是否至少包含一个相同元素。
+## [br]
+## @api private
+## [br]
 func _intersects(left: PackedStringArray, right: PackedStringArray) -> bool:
 	for item: String in left:
 		if right.has(item):
@@ -254,6 +327,10 @@ func _intersects(left: PackedStringArray, right: PackedStringArray) -> bool:
 	return false
 
 
+## 将 Variant 值规范化为 PackedStringArray。
+## [br]
+## @api private
+## [br]
 func _to_packed_string_array(value: Variant) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	if value is PackedStringArray:
@@ -267,6 +344,10 @@ func _to_packed_string_array(value: Variant) -> PackedStringArray:
 	return result
 
 
+## 仅当 Variant 值为 GFConfigBuildProfile 时返回该构建配置。
+## [br]
+## @api private
+## [br]
 func _variant_to_build_profile(value: Variant) -> GFConfigBuildProfile:
 	if value is GFConfigBuildProfile:
 		var profile: GFConfigBuildProfile = value

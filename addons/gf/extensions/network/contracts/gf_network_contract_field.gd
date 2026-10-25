@@ -53,7 +53,16 @@ enum ValueType {
 
 # --- 常量 ---
 
+## 生成统一验证报告字典的脚本资源。
+## [br]
+## @api private
+## [br]
 const _GF_VALIDATION_REPORT_DICTIONARY = preload("res://addons/gf/standard/foundation/validation/gf_validation_report_dictionary.gd")
+
+## 检查 Variant 值是否可安全传输的验证器脚本资源。
+## [br]
+## @api private
+## [br]
 const _TRANSPORT_VALUE_VALIDATOR = preload("res://addons/gf/extensions/network/runtime/gf_network_transport_value_validator.gd")
 
 
@@ -173,9 +182,21 @@ func normalize_value(value: Variant) -> Variant:
 func validate_definition() -> Dictionary:
 	var issues: Array[Dictionary] = []
 	if field_name == &"":
-		issues.append(_make_issue("error", "empty_field_name", "Network contract field name is empty."))
+		issues.append(
+			_make_issue(
+				"error",
+				"empty_field_name",
+				"Network contract field name is empty."
+			)
+		)
 	if value_type == ValueType.OBJECT:
-		issues.append(_make_issue("error", "object_value_type_not_transport_safe", "Network contract fields must not use Object values across the transport boundary."))
+		issues.append(
+			_make_issue(
+				"error",
+				"object_value_type_not_transport_safe",
+				"Network contract fields must not use Object values across the transport boundary."
+			)
+		)
 	elif default_value != null:
 		var default_issue: Dictionary = _get_default_value_issue()
 		if not default_issue.is_empty():
@@ -196,8 +217,16 @@ func validate_definition() -> Dictionary:
 ## @schema return: Dictionary，GFValidationReportDictionary 格式，包含 ok、issues、issue_count 和 next_actions。
 func validate_value(value: Variant) -> Dictionary:
 	if value == null:
-		if required and not allow_null:
-			return _finalize_report([_make_issue("error", "null_not_allowed", "Network contract field does not allow null.")])
+		if not allow_null:
+			return _finalize_report(
+				[
+					_make_issue(
+						"error",
+						"null_not_allowed",
+						"Network contract field does not allow null."
+					),
+				]
+			)
 		return _finalize_report([])
 
 	var issue: Dictionary = _get_value_type_issue(value)
@@ -205,14 +234,27 @@ func validate_value(value: Variant) -> Dictionary:
 		return _finalize_report([issue])
 	var transport_report: Dictionary = _TRANSPORT_VALUE_VALIDATOR.validate(value)
 	if not GFVariantData.get_option_bool(transport_report, "ok"):
-		return _finalize_report([_make_issue(
-			"error",
-			"value_not_transport_safe",
-			"Network contract field contains a transport-unsafe value at %s (%s)." % [
-				GFVariantData.get_option_string(transport_report, "path", "$"),
-				GFVariantData.get_option_string(transport_report, "error", "invalid_value"),
+		return _finalize_report(
+			[
+				_make_issue(
+					"error",
+					"value_not_transport_safe",
+					"Network contract field contains a transport-unsafe value at %s (%s)."
+					% [
+						GFVariantData.get_option_string(
+							transport_report,
+							"path",
+							"$"
+						),
+						GFVariantData.get_option_string(
+							transport_report,
+							"error",
+							"invalid_value"
+						),
+					]
+				),
 			]
-		)])
+		)
 	return _finalize_report([])
 
 
@@ -238,6 +280,10 @@ func describe() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 校验默认值的声明类型和传输安全性，返回首个问题或空字典。
+## [br]
+## @api private
+## [br]
 func _get_default_value_issue() -> Dictionary:
 	var type_issue: Dictionary = _get_value_type_issue(default_value)
 	if value_type == ValueType.FLOAT and typeof(default_value) != TYPE_FLOAT:
@@ -253,13 +299,27 @@ func _get_default_value_issue() -> Dictionary:
 		return _make_issue(
 			"error",
 			"default_value_not_transport_safe",
-			"Network contract field default_value is not transport-safe at %s (%s)." % [
-				GFVariantData.get_option_string(transport_report, "path", "$"),
-				GFVariantData.get_option_string(transport_report, "error", "invalid_value"),
+			"Network contract field default_value is not transport-safe at %s (%s)."
+			% [
+				GFVariantData.get_option_string(
+					transport_report,
+					"path",
+					"$"
+				),
+				GFVariantData.get_option_string(
+					transport_report,
+					"error",
+					"invalid_value"
+				),
 			]
 		)
 	return {}
 
+
+## 按声明的 ValueType 检查 Variant 类型并返回不匹配问题。
+## [br]
+## @api private
+## [br]
 func _get_value_type_issue(value: Variant) -> Dictionary:
 	match value_type:
 		ValueType.BOOL:
@@ -302,12 +362,20 @@ func _get_value_type_issue(value: Variant) -> Dictionary:
 			if not (value is NodePath):
 				return _make_type_issue("NodePath")
 		ValueType.OBJECT:
-			return _make_issue("error", "object_value_type_not_transport_safe", "Network contract fields must not use Object values across the transport boundary.")
+			return _make_issue(
+				"error",
+				"object_value_type_not_transport_safe",
+				"Network contract fields must not use Object values across the transport boundary."
+			)
 		_:
 			pass
 	return {}
 
 
+## 沿对象类名和脚本继承链检查其是否匹配 class_name_hint。
+## [br]
+## @api private
+## [br]
 func _object_matches_class_hint(value: Object) -> bool:
 	if value == null or class_name_hint == &"":
 		return true
@@ -324,11 +392,27 @@ func _object_matches_class_hint(value: Object) -> bool:
 	return false
 
 
+## 构造字段值类型不匹配问题。
+## [br]
+## @api private
+## [br]
 func _make_type_issue(expected_type: String) -> Dictionary:
-	return _make_issue("error", "type_mismatch", "Network contract field expected %s." % expected_type)
+	return _make_issue(
+		"error",
+		"type_mismatch",
+		"Network contract field expected %s." % expected_type
+	)
 
 
-func _make_issue(severity: String, kind: String, message: String) -> Dictionary:
+## 构造包含字段名及字段路径的验证问题字典。
+## [br]
+## @api private
+## [br]
+func _make_issue(
+	severity: String,
+	kind: String,
+	message: String
+) -> Dictionary:
 	var issue: Dictionary = {
 		"severity": severity,
 		"kind": kind,
@@ -340,18 +424,27 @@ func _make_issue(severity: String, kind: String, message: String) -> Dictionary:
 	return issue
 
 
+## 补齐字段修复建议并统一封装验证报告。
+## [br]
+## @api private
+## [br]
 func _finalize_report(issues: Array[Dictionary]) -> Dictionary:
 	var report: Dictionary = {
 		"subject": "Network contract field",
 		"field_name": field_name,
 		"issues": issues,
 	}
-	return _GF_VALIDATION_REPORT_DICTIONARY.finalize_report(report, "Network contract field", {
-		"include_issue_count": true,
-		"next_actions": _get_validation_next_actions(),
-	})
+	return _GF_VALIDATION_REPORT_DICTIONARY.finalize_report(
+		report,
+		"Network contract field",
+		{ "include_issue_count": true, "next_actions": _get_validation_next_actions(), }
+	)
 
 
+## 按字段默认值、类型及传输安全错误提供修复建议。
+## [br]
+## @api private
+## [br]
 func _get_validation_next_actions() -> Dictionary:
 	return {
 		"empty_field_name": "Assign every network contract field a stable field_name.",
@@ -365,6 +458,10 @@ func _get_validation_next_actions() -> Dictionary:
 	}
 
 
+## 深复制容器和 Packed 数组默认值，其他值按原值返回。
+## [br]
+## @api private
+## [br]
 func _duplicate_value(value: Variant) -> Variant:
 	if value is Dictionary:
 		return GFVariantData.as_dictionary(value).duplicate(true)
@@ -391,6 +488,10 @@ func _duplicate_value(value: Variant) -> Variant:
 	return value
 
 
+## 仅当 Variant 为 Object 时返回对象实例。
+## [br]
+## @api private
+## [br]
 func _get_object_value(value: Variant) -> Object:
 	if value is Object:
 		var object_value: Object = value
@@ -398,6 +499,10 @@ func _get_object_value(value: Variant) -> Object:
 	return null
 
 
+## 仅当 Variant 为 Script 时返回脚本实例。
+## [br]
+## @api private
+## [br]
 func _get_script_value(value: Variant) -> Script:
 	if value is Script:
 		var script: Script = value

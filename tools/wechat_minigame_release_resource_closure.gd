@@ -34,7 +34,7 @@ func _init() -> void:
 	if arguments.has("--identity-only"):
 		print(IDENTITY_OUTPUT_PREFIX + JSON.stringify(make_identity_evidence(report)))
 	elif arguments.has("--print-export-files"):
-		print(make_export_files_literal(_string_array(report.get("roots", PackedStringArray()))))
+		print(make_export_files_literal(_string_array(report.get("closure", PackedStringArray()))))
 	elif arguments.has("--summary-only"):
 		print(JSON.stringify({
 			"ok": report.get("ok", false),
@@ -45,6 +45,8 @@ func _init() -> void:
 		}, "", true))
 	else:
 		print(JSON.stringify(report, "", true))
+		if _bool_value(report.get("ok", false)):
+			print("WeChat release resource closure: PASS")
 	quit(0 if _bool_value(report.get("ok", false)) else 1)
 
 

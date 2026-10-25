@@ -13,7 +13,14 @@ extends Resource
 
 # --- 常量 ---
 
+## 校验报告整理工具脚本。
+## [br]
+## @api private
 const _GF_VALIDATION_REPORT_DICTIONARY_SCRIPT: Script = preload("res://addons/gf/standard/foundation/validation/gf_validation_report_dictionary.gd")
+
+## 图论计算工具脚本。
+## [br]
+## @api private
 const _GF_GRAPH_MATH_SCRIPT: Script = preload("res://addons/gf/standard/foundation/math/gf_graph_math.gd")
 
 
@@ -155,7 +162,11 @@ func has_node(node_id: StringName) -> bool:
 ## [br]
 ## @param node_id: 节点标识。
 func remove_node(node_id: StringName) -> void:
-	for index: int in range(nodes.size() - 1, -1, -1):
+	for index: int in range(
+		nodes.size() - 1,
+		-1,
+		-1
+	):
 		if nodes[index] != null and nodes[index].node_id == node_id:
 			nodes.remove_at(index)
 	remove_connections_for_node(node_id)
@@ -190,12 +201,30 @@ func add_connection(
 ) -> bool:
 	if from_node_id == &"" or to_node_id == &"":
 		return false
-	if has_connection(from_node_id, from_port_id, to_node_id, to_port_id):
+	if has_connection(
+		from_node_id,
+		from_port_id,
+		to_node_id,
+		to_port_id
+	):
 		return false
-	if not _can_append_connection(from_node_id, from_port_id, to_node_id, to_port_id):
+	if not _can_append_connection(
+		from_node_id,
+		from_port_id,
+		to_node_id,
+		to_port_id
+	):
 		return false
 
-	connections.append(_make_connection(from_node_id, from_port_id, to_node_id, to_port_id, metadata))
+	connections.append(
+		_make_connection(
+			from_node_id,
+			from_port_id,
+			to_node_id,
+			to_port_id,
+			metadata
+		)
+	)
 	return true
 
 
@@ -220,8 +249,18 @@ func remove_connection(
 	to_node_id: StringName,
 	to_port_id: StringName
 ) -> bool:
-	for index: int in range(connections.size() - 1, -1, -1):
-		if _connection_matches(connections[index], from_node_id, from_port_id, to_node_id, to_port_id):
+	for index: int in range(
+		connections.size() - 1,
+		-1,
+		-1
+	):
+		if _connection_matches(
+			connections[index],
+			from_node_id,
+			from_port_id,
+			to_node_id,
+			to_port_id
+		):
 			connections.remove_at(index)
 			return true
 	return false
@@ -235,7 +274,11 @@ func remove_connection(
 ## [br]
 ## @param node_id: 节点标识。
 func remove_connections_for_node(node_id: StringName) -> void:
-	for index: int in range(connections.size() - 1, -1, -1):
+	for index: int in range(
+		connections.size() - 1,
+		-1,
+		-1
+	):
 		var connection: Dictionary = connections[index]
 		if _get_connection_from_node_id(connection) == node_id or _get_connection_to_node_id(connection) == node_id:
 			connections.remove_at(index)
@@ -263,7 +306,13 @@ func has_connection(
 	to_port_id: StringName
 ) -> bool:
 	for connection: Dictionary in connections:
-		if _connection_matches(connection, from_node_id, from_port_id, to_node_id, to_port_id):
+		if _connection_matches(
+			connection,
+			from_node_id,
+			from_port_id,
+			to_node_id,
+			to_port_id
+		):
 			return true
 	return false
 
@@ -363,20 +412,44 @@ func check_connection_compatibility(
 	var from_node: GFFlowNode = _find_node_by_id(from_node_id)
 	var to_node: GFFlowNode = _find_node_by_id(to_node_id)
 	if from_node == null:
-		return _make_connection_compatibility_report(false, "missing_from_node", "Connection source node does not exist.")
+		return _make_connection_compatibility_report(
+			false,
+			"missing_from_node",
+			"Connection source node does not exist."
+		)
 	if to_node == null:
-		return _make_connection_compatibility_report(false, "missing_to_node", "Connection target node does not exist.")
+		return _make_connection_compatibility_report(
+			false,
+			"missing_to_node",
+			"Connection target node does not exist."
+		)
 	if _has_mixed_connection_ports(from_port_id, to_port_id):
-		return _make_connection_compatibility_report(false, "invalid_mixed_connection_ports", "Connection must use either two node-level endpoints or two explicit ports.")
+		return _make_connection_compatibility_report(
+			false,
+			"invalid_mixed_connection_ports",
+			"Connection must use either two node-level endpoints or two explicit ports."
+		)
 	if from_port_id == &"" or to_port_id == &"":
-		return _make_connection_compatibility_report(true, "", "")
+		return _make_connection_compatibility_report(
+			true,
+			"",
+			""
+		)
 
 	var output_port: GFFlowPort = _find_output_port(from_node, from_port_id)
 	var input_port: GFFlowPort = _find_input_port(to_node, to_port_id)
 	if output_port == null:
-		return _make_connection_compatibility_report(false, "missing_output_port", "Connection output port does not exist.")
+		return _make_connection_compatibility_report(
+			false,
+			"missing_output_port",
+			"Connection output port does not exist."
+		)
 	if input_port == null:
-		return _make_connection_compatibility_report(false, "missing_input_port", "Connection input port does not exist.")
+		return _make_connection_compatibility_report(
+			false,
+			"missing_input_port",
+			"Connection input port does not exist."
+		)
 
 	var report: Dictionary = _get_port_compatibility_report(output_port, input_port)
 	report["from_node_id"] = from_node_id
@@ -398,12 +471,14 @@ func check_connection_compatibility(
 func get_connection_compatibility_report() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for connection: Dictionary in connections:
-		result.append(check_connection_compatibility(
-			_get_connection_from_node_id(connection),
-			_get_connection_from_port_id(connection),
-			_get_connection_to_node_id(connection),
-			_get_connection_to_port_id(connection)
-		))
+		result.append(
+			check_connection_compatibility(
+				_get_connection_from_node_id(connection),
+				_get_connection_from_port_id(connection),
+				_get_connection_to_node_id(connection),
+				_get_connection_to_port_id(connection)
+			)
+		)
 	return result
 
 
@@ -484,14 +559,38 @@ func get_editor_catalog() -> Dictionary:
 			"metadata": node.metadata.duplicate(true),
 		}
 		node_entries.append(entry)
-		_append_dictionary_array_field(categories, category, entry)
+		_append_dictionary_array_field(
+			categories,
+			category,
+			entry
+		)
 
-	node_entries.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
-		var left_category: String = GFVariantData.get_option_string(left, "category", "")
-		var right_category: String = GFVariantData.get_option_string(right, "category", "")
-		if left_category != right_category:
-			return left_category < right_category
-		return GFVariantData.get_option_string(left, "display_name", "") < GFVariantData.get_option_string(right, "display_name", "")
+	node_entries.sort_custom(
+		func(left: Dictionary, right: Dictionary) -> bool:
+			var left_category: String = GFVariantData.get_option_string(
+				left,
+				"category",
+				""
+			)
+			var right_category: String = GFVariantData.get_option_string(
+				right,
+				"category",
+				""
+			)
+			if left_category != right_category:
+				return left_category < right_category
+			return (
+				GFVariantData.get_option_string(
+					left,
+					"display_name",
+					""
+				)
+				< GFVariantData.get_option_string(
+					right,
+					"display_name",
+					""
+				)
+			)
 	)
 	return {
 		"node_count": node_entries.size(),
@@ -547,7 +646,11 @@ func describe_graph() -> Dictionary:
 ## @schema options: 可选项 Dictionary；支持 clear_runtime_state: bool。
 func instantiate_graph(options: Dictionary = {}) -> GFFlowGraph:
 	var graph: GFFlowGraph = _get_flow_graph_value(duplicate(true))
-	if graph != null and GFVariantData.get_option_bool(options, "clear_runtime_state", true):
+	if graph != null and GFVariantData.get_option_bool(
+		options,
+		"clear_runtime_state",
+		true
+	):
 		graph.clear_runtime_state()
 	return graph
 
@@ -574,9 +677,7 @@ func serialize_runtime_state(json_compatible: bool = false) -> Dictionary:
 			if json_compatible:
 				state_key = String(node.node_id)
 			node_states[state_key] = state
-	var snapshot: Dictionary = {
-		"nodes": node_states,
-	}
+	var snapshot: Dictionary = { "nodes": node_states, }
 	return snapshot
 
 
@@ -591,24 +692,21 @@ func serialize_runtime_state(json_compatible: bool = false) -> Dictionary:
 ## @schema data: serialize_runtime_state() 返回的运行态快照 Dictionary。
 func deserialize_runtime_state(data: Dictionary) -> void:
 	if not data.has("nodes"):
-		push_error("[GFFlowGraph] deserialize_runtime_state 失败：缺少 nodes 字段。")
+		push_error("[GFFlowGraph][flow_graph.missing_runtime_nodes] deserialize_runtime_state failed: the nodes field is missing.")
 		return
 	var node_states_value: Variant = data["nodes"]
 	if not (node_states_value is Dictionary):
-		push_error("[GFFlowGraph] deserialize_runtime_state 失败：nodes 必须是 Dictionary。")
+		push_error("[GFFlowGraph][flow_graph.invalid_runtime_nodes] deserialize_runtime_state failed: nodes must be a Dictionary.")
 		return
 
 	var node_states: Dictionary = node_states_value
 	for state_value: Variant in node_states.values():
 		if not (state_value is Dictionary):
-			push_error("[GFFlowGraph] deserialize_runtime_state 失败：每个节点状态必须是 Dictionary。")
+			push_error("[GFFlowGraph][flow_graph.invalid_node_runtime_state] deserialize_runtime_state failed: each node state must be a Dictionary.")
 			return
 	var leased_node_id: StringName = _get_leased_runtime_state_node_id()
 	if leased_node_id != &"":
-		push_error(
-			"[GFFlowGraph] deserialize_runtime_state 失败：节点运行态正被执行租约占用：%s。"
-			% String(leased_node_id)
-		)
+		push_error("[GFFlowGraph][flow_graph.deserialize_runtime_lease_active] deserialize_runtime_state failed: node runtime state is held by an execution lease: %s." % String(leased_node_id))
 		return
 	_clear_runtime_state_unchecked()
 	for node_id_variant: Variant in node_states.keys():
@@ -627,10 +725,7 @@ func deserialize_runtime_state(data: Dictionary) -> void:
 func clear_runtime_state() -> void:
 	var leased_node_id: StringName = _get_leased_runtime_state_node_id()
 	if leased_node_id != &"":
-		push_error(
-			"[GFFlowGraph] clear_runtime_state 失败：节点运行态正被执行租约占用：%s。"
-			% String(leased_node_id)
-		)
+		push_error("[GFFlowGraph][flow_graph.clear_runtime_lease_active] clear_runtime_state failed: node runtime state is held by an execution lease: %s." % String(leased_node_id))
 		return
 	_clear_runtime_state_unchecked()
 
@@ -664,11 +759,17 @@ func validate_metadata(target_metadata: Dictionary, schema: Dictionary = {}) -> 
 		"next_action": "",
 		"issues": [],
 	}
-	_validate_metadata_against_schema(report, target_metadata, active_schema, "metadata")
-	return _finalize_validation_report(report, "Flow metadata", {
-		"next_actions": _get_metadata_validation_next_actions(),
-		"fallback_action": "Review the reported metadata issue before saving or running this graph.",
-	})
+	_validate_metadata_against_schema(
+		report,
+		target_metadata,
+		active_schema,
+		"metadata"
+	)
+	return _finalize_validation_report(
+		report,
+		"Flow metadata",
+		{ "next_actions": _get_metadata_validation_next_actions(), "fallback_action": "Review the reported metadata issue before saving or running this graph.", }
+	)
 
 
 ## 校验当前图编辑器元数据。
@@ -710,20 +811,44 @@ func validate_graph() -> Dictionary:
 	for index: int in range(nodes.size()):
 		var node: GFFlowNode = nodes[index]
 		if node == null:
-			_append_validation_issue(report, "warning", "null_node", "", "Node at index %d is null." % index)
+			_append_validation_issue(
+				report,
+				"warning",
+				"null_node",
+				"",
+				"Node at index %d is null." % index
+			)
 			continue
 
 		var node_id: StringName = node.node_id
 		if node_id == &"":
-			_append_validation_issue(report, "error", "empty_node_id", "", "Flow node id is empty.")
+			_append_validation_issue(
+				report,
+				"error",
+				"empty_node_id",
+				"",
+				"Flow node id is empty."
+			)
 			continue
 		if node_ids.has(node_id):
-			_append_validation_issue(report, "error", "duplicate_node_id", String(node_id), "Duplicate flow node id.")
+			_append_validation_issue(
+				report,
+				"error",
+				"duplicate_node_id",
+				String(node_id),
+				"Duplicate flow node id."
+			)
 		node_ids[node_id] = true
 		_validate_node_ports(node, report)
 
 	if start_node_id != &"" and not node_ids.has(start_node_id):
-		_append_validation_issue(report, "error", "missing_start_node", String(start_node_id), "Start node does not exist.")
+		_append_validation_issue(
+			report,
+			"error",
+			"missing_start_node",
+			String(start_node_id),
+			"Start node does not exist."
+		)
 
 	for node: GFFlowNode in nodes:
 		if node == null:
@@ -732,16 +857,28 @@ func validate_graph() -> Dictionary:
 			if StringName(next_id) == &"":
 				continue
 			if not node_ids.has(StringName(next_id)):
-				_append_validation_issue(report, "error", "missing_next_node", String(node.node_id), "Next node does not exist: %s" % next_id)
+				_append_validation_issue(
+					report,
+					"error",
+					"missing_next_node",
+					String(node.node_id),
+					"Next node does not exist: %s" % next_id
+				)
 
 	_validate_connections(report, node_ids)
 	_validate_topology_diagnostics(report, node_ids)
 	if not metadata_schema.is_empty():
-		_validate_metadata_against_schema(report, editor_metadata, metadata_schema, "editor_metadata")
-	return _finalize_validation_report(report, "Flow graph", {
-		"next_actions": _get_validation_next_actions(),
-		"fallback_action": "Review the first reported flow graph issue before using this graph.",
-	})
+		_validate_metadata_against_schema(
+			report,
+			editor_metadata,
+			metadata_schema,
+			"editor_metadata"
+		)
+	return _finalize_validation_report(
+		report,
+		"Flow graph",
+		{ "next_actions": _get_validation_next_actions(), "fallback_action": "Review the first reported flow graph issue before using this graph.", }
+	)
 
 
 ## 构建面向编辑器和可视化工具的流程图报告。
@@ -756,10 +893,26 @@ func validate_graph() -> Dictionary:
 func build_editor_report() -> Dictionary:
 	var validation: Dictionary = validate_graph()
 	return {
-		"ok": GFVariantData.get_option_bool(validation, "ok", false),
-		"healthy": GFVariantData.get_option_bool(validation, "healthy", false),
-		"summary": GFVariantData.get_option_string(validation, "summary", ""),
-		"next_action": GFVariantData.get_option_string(validation, "next_action", ""),
+		"ok": GFVariantData.get_option_bool(
+			validation,
+			"ok",
+			false
+		),
+		"healthy": GFVariantData.get_option_bool(
+			validation,
+			"healthy",
+			false
+		),
+		"summary": GFVariantData.get_option_string(
+			validation,
+			"summary",
+			""
+		),
+		"next_action": GFVariantData.get_option_string(
+			validation,
+			"next_action",
+			""
+		),
 		"validation": validation,
 		"catalog": get_editor_catalog(),
 		"editor": {
@@ -773,6 +926,9 @@ func build_editor_report() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 将文本值规范化为非空 StringName。
+## [br]
+## @api private
 func _get_string_name_value(value: Variant, default_value: StringName = &"") -> StringName:
 	if value is StringName:
 		var string_name_value: StringName = value
@@ -784,6 +940,9 @@ func _get_string_name_value(value: Variant, default_value: StringName = &"") -> 
 	return default_value
 
 
+## 将 Variant 转换为仍有效的 Object。
+## [br]
+## @api private
 func _get_object_value(value: Variant) -> Object:
 	if typeof(value) != TYPE_OBJECT or not is_instance_valid(value):
 		return null
@@ -793,60 +952,135 @@ func _get_object_value(value: Variant) -> Object:
 	return null
 
 
+## 将 Variant 转换为 GFFlowGraph，类型不符时返回 null。
+## [br]
+## @api private
 func _get_flow_graph_value(value: Variant) -> GFFlowGraph:
 	if value is GFFlowGraph:
 		return value
 	return null
 
 
+## 将 Variant 转换为 GFFlowPort，类型不符时返回 null。
+## [br]
+## @api private
 func _get_flow_port_value(value: Variant) -> GFFlowPort:
 	if value is GFFlowPort:
 		return value
 	return null
 
 
-func _append_dictionary_array_field(target: Dictionary, field_name: Variant, value: Variant) -> void:
-	var values: Array = GFVariantData.as_array(GFVariantData.get_option_value(target, field_name, []))
+## 向字典中的数组字段追加值。
+## [br]
+## @api private
+func _append_dictionary_array_field(
+	target: Dictionary,
+	field_name: Variant,
+	value: Variant
+) -> void:
+	var values: Array = GFVariantData.as_array(
+		GFVariantData.get_option_value(
+			target,
+			field_name,
+			[]
+		)
+	)
 	values.append(value)
 	target[field_name] = values
 
 
+## 读取连接记录的源节点 ID。
+## [br]
+## @api private
 func _get_connection_from_node_id(connection: Dictionary) -> StringName:
-	return GFVariantData.get_option_string_name(connection, "from_node_id", &"")
+	return GFVariantData.get_option_string_name(
+		connection,
+		"from_node_id",
+		&""
+	)
 
 
+## 读取连接记录的源端口 ID。
+## [br]
+## @api private
 func _get_connection_from_port_id(connection: Dictionary) -> StringName:
-	return GFVariantData.get_option_string_name(connection, "from_port_id", &"")
+	return GFVariantData.get_option_string_name(
+		connection,
+		"from_port_id",
+		&""
+	)
 
 
+## 读取连接记录的目标节点 ID。
+## [br]
+## @api private
 func _get_connection_to_node_id(connection: Dictionary) -> StringName:
-	return GFVariantData.get_option_string_name(connection, "to_node_id", &"")
+	return GFVariantData.get_option_string_name(
+		connection,
+		"to_node_id",
+		&""
+	)
 
 
+## 读取连接记录的目标端口 ID。
+## [br]
+## @api private
 func _get_connection_to_port_id(connection: Dictionary) -> StringName:
-	return GFVariantData.get_option_string_name(connection, "to_port_id", &"")
+	return GFVariantData.get_option_string_name(
+		connection,
+		"to_port_id",
+		&""
+	)
 
 
+## 向 PackedStringArray 追加文本。
+## [br]
+## @api private
 func _append_packed_string(target: PackedStringArray, value: String) -> void:
 	var appended: bool = target.append(value)
 	if appended:
 		return
 
 
-func _finalize_validation_report(report: Dictionary, subject: String, options: Dictionary) -> Dictionary:
-	return GFVariantData.as_dictionary(_GF_VALIDATION_REPORT_DICTIONARY_SCRIPT.call("finalize_report", report, subject, options))
+## 使用报告工具整理校验结果并补充主题和选项。
+## [br]
+## @api private
+func _finalize_validation_report(
+	report: Dictionary,
+	subject: String,
+	options: Dictionary
+) -> Dictionary:
+	return GFVariantData.as_dictionary(
+		_GF_VALIDATION_REPORT_DICTIONARY_SCRIPT.call(
+			"finalize_report",
+			report,
+			subject,
+			options
+		)
+	)
 
 
+## 从根节点沿默认后继关系查找可达节点。
+## [br]
+## @api private
 func _find_reachable_nodes(root_node_id: StringName, node_ids: Dictionary) -> Dictionary:
-	return GFVariantData.as_dictionary(_GF_GRAPH_MATH_SCRIPT.call(
-		"find_reachable",
-		root_node_id,
-		INF,
-		func(node_id: Variant) -> Array:
-			return _get_successor_node_ids(_get_string_name_value(node_id), node_ids)
-	))
+	return GFVariantData.as_dictionary(
+		_GF_GRAPH_MATH_SCRIPT.call(
+			"find_reachable",
+			root_node_id,
+			INF,
+			func(node_id: Variant) -> Array:
+				return _get_successor_node_ids(
+					_get_string_name_value(node_id),
+					node_ids
+				),
+		)
+	)
 
 
+## 按节点 ID 查找流程图中的节点资源。
+## [br]
+## @api private
 func _find_node_by_id(node_id: StringName) -> GFFlowNode:
 	for node: GFFlowNode in nodes:
 		if node != null and node.node_id == node_id:
@@ -854,6 +1088,9 @@ func _find_node_by_id(node_id: StringName) -> GFFlowNode:
 	return null
 
 
+## 读取节点显示名，缺省时回退到 ID 或通用名称。
+## [br]
+## @api private
 func _get_node_display_name(node: GFFlowNode) -> String:
 	if node == null:
 		return "Flow Node"
@@ -864,6 +1101,9 @@ func _get_node_display_name(node: GFFlowNode) -> String:
 	return "Flow Node"
 
 
+## 构造节点的校验与目录描述。
+## [br]
+## @api private
 func _describe_node(node: GFFlowNode) -> Dictionary:
 	return {
 		"node_id": node.node_id,
@@ -877,13 +1117,16 @@ func _describe_node(node: GFFlowNode) -> Dictionary:
 	}
 
 
+## 构造节点输入和输出端口的描述。
+## [br]
+## @api private
 func _describe_node_ports(node: GFFlowNode) -> Dictionary:
-	return {
-		"inputs": _describe_ports(node.input_ports),
-		"outputs": _describe_ports(node.output_ports),
-	}
+	return { "inputs": _describe_ports(node.input_ports), "outputs": _describe_ports(node.output_ports), }
 
 
+## 提取节点编辑器位置、尺寸、折叠状态和分组信息。
+## [br]
+## @api private
 func _describe_node_editor(node: GFFlowNode) -> Dictionary:
 	return {
 		"display_name": _get_node_display_name(node),
@@ -894,6 +1137,9 @@ func _describe_node_editor(node: GFFlowNode) -> Dictionary:
 	}
 
 
+## 将非空端口资源转换为描述字典数组。
+## [br]
+## @api private
 func _describe_ports(ports: Array) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for port_variant: Variant in ports:
@@ -903,6 +1149,9 @@ func _describe_ports(ports: Array) -> Array[Dictionary]:
 	return result
 
 
+## 提取端口属性并构造描述字典。
+## [br]
+## @api private
 func _describe_port(port: GFFlowPort) -> Dictionary:
 	var port_id: StringName = _get_port_id(port)
 	return {
@@ -919,6 +1168,9 @@ func _describe_port(port: GFFlowPort) -> Dictionary:
 	}
 
 
+## 读取端口稳定 ID。
+## [br]
+## @api private
 func _get_port_id(port: GFFlowPort) -> StringName:
 	if port == null:
 		return &""
@@ -927,6 +1179,9 @@ func _get_port_id(port: GFFlowPort) -> StringName:
 	return &""
 
 
+## 读取端口显示名，缺省时回退到端口 ID、资源名或通用名称。
+## [br]
+## @api private
 func _get_port_display_name(port: GFFlowPort, port_id: StringName) -> String:
 	if port == null:
 		return "Flow Port"
@@ -939,14 +1194,23 @@ func _get_port_display_name(port: GFFlowPort, port_id: StringName) -> String:
 	return "Flow Port"
 
 
+## 按 ID 在节点输入端口中查找端口。
+## [br]
+## @api private
 func _find_input_port(node: GFFlowNode, port_id: StringName) -> GFFlowPort:
 	return _find_port(node.input_ports, port_id) if node != null else null
 
 
+## 按 ID 在节点输出端口中查找端口。
+## [br]
+## @api private
 func _find_output_port(node: GFFlowNode, port_id: StringName) -> GFFlowPort:
 	return _find_port(node.output_ports, port_id) if node != null else null
 
 
+## 按端口 ID 在指定端口数组中查找端口。
+## [br]
+## @api private
 func _find_port(ports: Array, port_id: StringName) -> GFFlowPort:
 	for port_variant: Variant in ports:
 		var port: GFFlowPort = _get_flow_port_value(port_variant)
@@ -955,40 +1219,82 @@ func _find_port(ports: Array, port_id: StringName) -> GFFlowPort:
 	return null
 
 
+## 检查源和目标端口兼容性并返回报告。
+## [br]
+## @api private
 func _get_port_compatibility_report(source_port: GFFlowPort, target_port: GFFlowPort) -> Dictionary:
 	if target_port == null:
-		return _make_port_compatibility_report(source_port, null, false, "missing_target_port", "Target port is null.")
+		return _make_port_compatibility_report(
+			source_port,
+			null,
+			false,
+			"missing_target_port",
+			"Target port is null."
+		)
 
 	var output_port: GFFlowPort = source_port
 	var input_port: GFFlowPort = target_port
-	if source_port != null and source_port.direction == GFFlowPort.Direction.INPUT and target_port.direction == GFFlowPort.Direction.OUTPUT:
-		output_port = target_port
-		input_port = source_port
-
-	if output_port == null or output_port.direction != GFFlowPort.Direction.OUTPUT or input_port.direction != GFFlowPort.Direction.INPUT:
-		return _make_port_compatibility_report(output_port, input_port, false, "invalid_direction", "Connections require an output port and an input port.")
+	if (
+		output_port == null
+		or output_port.direction != GFFlowPort.Direction.OUTPUT
+		or input_port.direction != GFFlowPort.Direction.INPUT
+	):
+		return _make_port_compatibility_report(
+			output_port,
+			input_port,
+			false,
+			"invalid_direction",
+			"Connections require an output port and an input port."
+		)
 	if not _value_types_are_compatible(output_port.value_type, input_port.value_type):
-		return _make_port_compatibility_report(output_port, input_port, false, "value_type_mismatch", "Port value types are not compatible.")
+		return _make_port_compatibility_report(
+			output_port,
+			input_port,
+			false,
+			"value_type_mismatch",
+			"Port value types are not compatible."
+		)
 	if not _class_hints_are_compatible(output_port, input_port):
-		return _make_port_compatibility_report(output_port, input_port, false, "class_hint_mismatch", "Port class hints are not compatible.")
+		return _make_port_compatibility_report(
+			output_port,
+			input_port,
+			false,
+			"class_hint_mismatch",
+			"Port class hints are not compatible."
+		)
 
-	return _make_port_compatibility_report(output_port, input_port, true, "", "")
+	return _make_port_compatibility_report(
+		output_port,
+		input_port,
+		true,
+		"",
+		""
+	)
 
 
+## 值类型相同或至少一方为 ANY 时视为兼容。
+## [br]
+## @api private
 func _value_types_are_compatible(source_type: GFFlowPort.ValueType, target_type: GFFlowPort.ValueType) -> bool:
 	if source_type == GFFlowPort.ValueType.ANY or target_type == GFFlowPort.ValueType.ANY:
 		return true
 	return source_type == target_type
 
 
+## 对象端口的类提示缺省或相同时视为兼容。
+## [br]
+## @api private
 func _class_hints_are_compatible(source_port: GFFlowPort, target_port: GFFlowPort) -> bool:
-	if source_port.value_type != GFFlowPort.ValueType.OBJECT or target_port.value_type != GFFlowPort.ValueType.OBJECT:
+	if (source_port.value_type != GFFlowPort.ValueType.OBJECT or target_port.value_type != GFFlowPort.ValueType.OBJECT):
 		return true
 	if source_port.class_name_hint == &"" or target_port.class_name_hint == &"":
 		return true
 	return source_port.class_name_hint == target_port.class_name_hint
 
 
+## 构造包含成功状态、原因码和说明的端口兼容性报告。
+## [br]
+## @api private
 func _make_port_compatibility_report(
 	source_port: GFFlowPort,
 	target_port: GFFlowPort,
@@ -1006,6 +1312,10 @@ func _make_port_compatibility_report(
 		"target_value_type": target_port.value_type if target_port != null else GFFlowPort.ValueType.ANY,
 	}
 
+
+## 返回流程图校验问题对应的修复建议。
+## [br]
+## @api private
 func _get_validation_next_actions() -> Dictionary:
 	return {
 		"null_node": "Remove the null entry or replace it with a valid GFFlowNode resource.",
@@ -1036,6 +1346,9 @@ func _get_validation_next_actions() -> Dictionary:
 	}
 
 
+## 返回元数据校验问题对应的修复建议。
+## [br]
+## @api private
 func _get_metadata_validation_next_actions() -> Dictionary:
 	return {
 		"metadata_missing_required": "Add the required metadata key or relax the metadata schema.",
@@ -1048,28 +1361,71 @@ func _get_metadata_validation_next_actions() -> Dictionary:
 	}
 
 
+## 分别校验节点输入端口和输出端口。
+## [br]
+## @api private
 func _validate_node_ports(node: GFFlowNode, report: Dictionary) -> void:
-	_validate_ports(node.node_id, "input", node.input_ports, report)
-	_validate_ports(node.node_id, "output", node.output_ports, report)
+	_validate_ports(
+		node.node_id,
+		"input",
+		node.input_ports,
+		report
+	)
+	_validate_ports(
+		node.node_id,
+		"output",
+		node.output_ports,
+		report
+	)
 
 
-func _validate_ports(node_id: StringName, label: String, ports: Array, report: Dictionary) -> void:
+## 检查空端口、空端口 ID 和重复端口 ID。
+## [br]
+## @api private
+func _validate_ports(
+	node_id: StringName,
+	label: String,
+	ports: Array,
+	report: Dictionary
+) -> void:
 	var port_ids: Dictionary = {}
 	for port_variant: Variant in ports:
 		var port: GFFlowPort = _get_flow_port_value(port_variant)
 		if port == null:
-			_append_validation_issue(report, "warning", "null_%s_port" % label, String(node_id), "Flow node contains a null %s port." % label)
+			_append_validation_issue(
+				report,
+				"warning",
+				"null_%s_port" % label,
+				String(node_id),
+				"Flow node contains a null %s port." % label
+			)
 			continue
 
 		var port_id: StringName = _get_port_id(port)
 		if port_id == &"":
-			_append_validation_issue(report, "error", "empty_%s_port_id" % label, String(node_id), "Flow node contains an empty %s port id." % label)
+			_append_validation_issue(
+				report,
+				"error",
+				"empty_%s_port_id" % label,
+				String(node_id),
+				"Flow node contains an empty %s port id." % label
+			)
 			continue
 		if port_ids.has(port_id):
-			_append_validation_issue(report, "error", "duplicate_%s_port_id" % label, String(node_id), "Duplicate %s port id: %s" % [label, String(port_id)])
+			_append_validation_issue(
+				report,
+				"error",
+				"duplicate_%s_port_id" % label,
+				String(node_id),
+				"Duplicate %s port id: %s"
+				% [label, String(port_id)]
+			)
 		port_ids[port_id] = true
 
 
+## 检查连接端点、重复项、端口存在性、数量限制及兼容性。
+## [br]
+## @api private
 func _validate_connections(report: Dictionary, node_ids: Dictionary) -> void:
 	var connection_keys: Dictionary = {}
 	var input_counts: Dictionary = {}
@@ -1080,35 +1436,115 @@ func _validate_connections(report: Dictionary, node_ids: Dictionary) -> void:
 		var from_port_id: StringName = _get_connection_from_port_id(connection)
 		var to_node_id: StringName = _get_connection_to_node_id(connection)
 		var to_port_id: StringName = _get_connection_to_port_id(connection)
-		var connection_key: String = _get_connection_key(from_node_id, from_port_id, to_node_id, to_port_id)
+		var connection_key: String = _get_connection_key(
+			from_node_id,
+			from_port_id,
+			to_node_id,
+			to_port_id
+		)
 
 		if from_node_id == &"" or to_node_id == &"":
-			_append_validation_issue(report, "error", "invalid_connection", str(index), "Flow connection requires from_node_id and to_node_id.")
+			_append_validation_issue(
+				report,
+				"error",
+				"invalid_connection",
+				str(index),
+				"Flow connection requires from_node_id and to_node_id."
+			)
 			continue
 		if _has_mixed_connection_ports(from_port_id, to_port_id):
-			_append_validation_issue(report, "error", "invalid_mixed_connection_ports", String(from_node_id), "Flow connection must use either two node-level endpoints or two explicit ports.")
+			_append_validation_issue(
+				report,
+				"error",
+				"invalid_mixed_connection_ports",
+				String(from_node_id),
+				"Flow connection must use either two node-level endpoints or two explicit ports."
+			)
 			continue
 		if connection_keys.has(connection_key):
-			_append_validation_issue(report, "error", "duplicate_connection", String(from_node_id), "Duplicate flow connection.")
+			_append_validation_issue(
+				report,
+				"error",
+				"duplicate_connection",
+				String(from_node_id),
+				"Duplicate flow connection."
+			)
 		connection_keys[connection_key] = true
 
 		var from_node: GFFlowNode = _find_node_by_id(from_node_id)
 		var to_node: GFFlowNode = _find_node_by_id(to_node_id)
 		if from_node == null or not node_ids.has(from_node_id):
-			_append_validation_issue(report, "error", "missing_connection_from_node", String(from_node_id), "Connection source node does not exist.")
+			_append_validation_issue(
+				report,
+				"error",
+				"missing_connection_from_node",
+				String(from_node_id),
+				"Connection source node does not exist."
+			)
 		if to_node == null or not node_ids.has(to_node_id):
-			_append_validation_issue(report, "error", "missing_connection_to_node", String(to_node_id), "Connection target node does not exist.")
+			_append_validation_issue(
+				report,
+				"error",
+				"missing_connection_to_node",
+				String(to_node_id),
+				"Connection target node does not exist."
+			)
 
-		var output_port: GFFlowPort = _validate_connection_port(from_node, from_port_id, false, report)
-		var input_port: GFFlowPort = _validate_connection_port(to_node, to_port_id, true, report)
-		_count_connection_port(output_counts, from_node_id, from_port_id, output_port, false, report)
-		_count_connection_port(input_counts, to_node_id, to_port_id, input_port, true, report)
-		if validate_port_compatibility and output_port != null and input_port != null:
+		var output_port: GFFlowPort = _validate_connection_port(
+			from_node,
+			from_port_id,
+			false,
+			report
+		)
+		var input_port: GFFlowPort = _validate_connection_port(
+			to_node,
+			to_port_id,
+			true,
+			report
+		)
+		_count_connection_port(
+			output_counts,
+			from_node_id,
+			from_port_id,
+			output_port,
+			false,
+			report
+		)
+		_count_connection_port(
+			input_counts,
+			to_node_id,
+			to_port_id,
+			input_port,
+			true,
+			report
+		)
+		if (
+			validate_port_compatibility
+			and output_port != null
+			and input_port != null
+		):
 			var compatibility: Dictionary = _get_port_compatibility_report(output_port, input_port)
-			if not GFVariantData.get_option_bool(compatibility, "ok", false):
-				_append_validation_issue(report, "error", "incompatible_connection_ports", String(from_node_id), GFVariantData.get_option_string(compatibility, "message", ""))
+			if not GFVariantData.get_option_bool(
+				compatibility,
+				"ok",
+				false
+			):
+				_append_validation_issue(
+					report,
+					"error",
+					"incompatible_connection_ports",
+					String(from_node_id),
+					GFVariantData.get_option_string(
+						compatibility,
+						"message",
+						""
+					)
+				)
 
 
+## 按图配置执行不可达节点、循环和终端节点诊断。
+## [br]
+## @api private
 func _validate_topology_diagnostics(report: Dictionary, node_ids: Dictionary) -> void:
 	if node_ids.is_empty():
 		return
@@ -1120,6 +1556,9 @@ func _validate_topology_diagnostics(report: Dictionary, node_ids: Dictionary) ->
 		_validate_terminal_nodes(report, node_ids)
 
 
+## 从有效起始节点查找不可达节点并追加警告。
+## [br]
+## @api private
 func _validate_unreachable_nodes(report: Dictionary, node_ids: Dictionary) -> void:
 	if start_node_id == &"" or not node_ids.has(start_node_id):
 		return
@@ -1127,17 +1566,39 @@ func _validate_unreachable_nodes(report: Dictionary, node_ids: Dictionary) -> vo
 	var reachable: Dictionary = _find_reachable_nodes(start_node_id, node_ids)
 	for node_id: StringName in _get_sorted_node_ids(node_ids):
 		if not reachable.has(node_id):
-			_append_validation_issue(report, "warning", "unreachable_node", String(node_id), "Node is not reachable from start_node_id: %s" % String(node_id))
+			_append_validation_issue(
+				report,
+				"warning",
+				"unreachable_node",
+				String(node_id),
+				"Node is not reachable from start_node_id: %s" % String(node_id)
+			)
 
 
+## 遍历图的后继关系并为循环追加警告。
+## [br]
+## @api private
 func _validate_cycles(report: Dictionary, node_ids: Dictionary) -> void:
 	var states: Dictionary = {}
 	var reported_cycles: Dictionary = {}
 	for node_id: StringName in _get_sorted_node_ids(node_ids):
-		if GFVariantData.get_option_int(states, node_id, 0) == 0:
-			_visit_node_for_cycles_iterative(node_id, node_ids, states, reported_cycles, report)
+		if GFVariantData.get_option_int(
+			states,
+			node_id,
+			0
+		) == 0:
+			_visit_node_for_cycles_iterative(
+				node_id,
+				node_ids,
+				states,
+				reported_cycles,
+				report
+			)
 
 
+## 以迭代深度优先遍历后继并去重记录循环。
+## [br]
+## @api private
 func _visit_node_for_cycles_iterative(
 	p_start_node_id: StringName,
 	node_ids: Dictionary,
@@ -1164,12 +1625,22 @@ func _visit_node_for_cycles_iterative(
 
 		var successor_id: StringName = GFVariantData.to_string_name(successors[successor_index])
 		index_stack[stack_index] = successor_index + 1
-		var successor_state: int = GFVariantData.get_option_int(states, successor_id, 0)
+		var successor_state: int = GFVariantData.get_option_int(
+			states,
+			successor_id,
+			0
+		)
 		if successor_state == 1:
 			var cycle_key: String = _make_cycle_key(successor_id, node_stack)
 			if not reported_cycles.has(cycle_key):
 				reported_cycles[cycle_key] = true
-				_append_validation_issue(report, "warning", "cycle_detected", cycle_key, "Flow graph contains a cycle: %s" % cycle_key)
+				_append_validation_issue(
+					report,
+					"warning",
+					"cycle_detected",
+					cycle_key,
+					"Flow graph contains a cycle: %s" % cycle_key
+				)
 			continue
 		if successor_state == 0:
 			states[successor_id] = 1
@@ -1178,12 +1649,24 @@ func _visit_node_for_cycles_iterative(
 			index_stack.append(0)
 
 
+## 查找没有有效后继的节点并追加警告。
+## [br]
+## @api private
 func _validate_terminal_nodes(report: Dictionary, node_ids: Dictionary) -> void:
 	for node_id: StringName in _get_sorted_node_ids(node_ids):
 		if _get_successor_node_ids(node_id, node_ids).is_empty():
-			_append_validation_issue(report, "warning", "terminal_node", String(node_id), "Node has no outgoing successor: %s" % String(node_id))
+			_append_validation_issue(
+				report,
+				"warning",
+				"terminal_node",
+				String(node_id),
+				"Node has no outgoing successor: %s" % String(node_id)
+			)
 
 
+## 按规则校验元数据必需键、空值、对象有效性、类型、类提示和允许值。
+## [br]
+## @api private
 func _validate_metadata_against_schema(
 	report: Dictionary,
 	target_metadata: Dictionary,
@@ -1194,77 +1677,184 @@ func _validate_metadata_against_schema(
 		var key: StringName = _get_string_name_value(key_variant)
 		var rule_value: Variant = schema[key_variant]
 		if not (rule_value is Dictionary):
-			_append_validation_issue(report, "warning", "metadata_invalid_rule", String(key), "%s schema rule must be a Dictionary: %s" % [label, String(key)])
+			_append_validation_issue(
+				report,
+				"warning",
+				"metadata_invalid_rule",
+				String(key),
+				"%s schema rule must be a Dictionary: %s"
+				% [label, String(key)]
+			)
 			continue
 
 		var rule: Dictionary = rule_value
 		if rule.is_empty():
-			_append_validation_issue(report, "warning", "metadata_invalid_rule", String(key), "%s schema rule must not be empty: %s" % [label, String(key)])
+			_append_validation_issue(
+				report,
+				"warning",
+				"metadata_invalid_rule",
+				String(key),
+				"%s schema rule must not be empty: %s"
+				% [label, String(key)]
+			)
 			continue
 		var has_key: bool = _metadata_has_key(target_metadata, key)
-		var required: bool = GFVariantData.get_option_bool(rule, "required", false)
+		var required: bool = GFVariantData.get_option_bool(
+			rule,
+			"required",
+			false
+		)
 		if required and not has_key:
-			_append_validation_issue(report, "error", "metadata_missing_required", String(key), "%s is missing required metadata: %s" % [label, String(key)])
+			_append_validation_issue(
+				report,
+				"error",
+				"metadata_missing_required",
+				String(key),
+				"%s is missing required metadata: %s"
+				% [label, String(key)]
+			)
 			continue
 		if not has_key:
 			continue
 
 		var value: Variant = _metadata_get_value(target_metadata, key)
 		if typeof(value) == TYPE_OBJECT and not is_instance_valid(value):
-			_append_validation_issue(report, "error", "metadata_invalid_object", String(key), "%s metadata references a freed object: %s" % [label, String(key)])
+			_append_validation_issue(
+				report,
+				"error",
+				"metadata_invalid_object",
+				String(key),
+				"%s metadata references a freed object: %s"
+				% [label, String(key)]
+			)
 			continue
 		if value == null:
-			if not GFVariantData.get_option_bool(rule, "allow_null", true):
-				_append_validation_issue(report, "error", "metadata_null_not_allowed", String(key), "%s metadata does not allow null: %s" % [label, String(key)])
+			if not GFVariantData.get_option_bool(
+				rule,
+				"allow_null",
+				true
+			):
+				_append_validation_issue(
+					report,
+					"error",
+					"metadata_null_not_allowed",
+					String(key),
+					"%s metadata does not allow null: %s"
+					% [label, String(key)]
+				)
 			continue
 
 		if rule.has("type"):
-			var expected_type: int = GFVariantData.get_option_int(rule, "type", TYPE_NIL)
+			var expected_type: int = GFVariantData.get_option_int(
+				rule,
+				"type",
+				TYPE_NIL
+			)
 			if expected_type != TYPE_NIL and typeof(value) != expected_type:
-				_append_validation_issue(report, "error", "metadata_type_mismatch", String(key), "%s metadata type does not match schema: %s" % [label, String(key)])
+				_append_validation_issue(
+					report,
+					"error",
+					"metadata_type_mismatch",
+					String(key),
+					"%s metadata type does not match schema: %s"
+					% [label, String(key)]
+				)
 
-		var expected_class: String = GFVariantData.get_option_string(rule, "class_name", "")
+		var expected_class: String = GFVariantData.get_option_string(
+			rule,
+			"class_name",
+			""
+		)
 		var object_value: Object = _get_object_value(value)
 		if not expected_class.is_empty() and not _object_matches_class(object_value, expected_class):
-			_append_validation_issue(report, "error", "metadata_class_mismatch", String(key), "%s metadata class does not match schema: %s" % [label, String(key)])
+			_append_validation_issue(
+				report,
+				"error",
+				"metadata_class_mismatch",
+				String(key),
+				"%s metadata class does not match schema: %s"
+				% [label, String(key)]
+			)
 
 		var allowed_values: Array = GFVariantData.get_option_array(rule, "allowed_values")
 		if not allowed_values.is_empty() and not allowed_values.has(value):
-			_append_validation_issue(report, "error", "metadata_value_not_allowed", String(key), "%s metadata value is not allowed: %s" % [label, String(key)])
+			_append_validation_issue(
+				report,
+				"error",
+				"metadata_value_not_allowed",
+				String(key),
+				"%s metadata value is not allowed: %s"
+				% [label, String(key)]
+			)
 
 
+## 检查元数据是否含 StringName 键或对应的 String 键。
+## [br]
+## @api private
 func _metadata_has_key(target_metadata: Dictionary, key: StringName) -> bool:
 	return target_metadata.has(key) or target_metadata.has(String(key))
 
 
+## 优先按 StringName 键读取元数据，再回退到 String 键。
+## [br]
+## @api private
 func _metadata_get_value(target_metadata: Dictionary, key: StringName) -> Variant:
 	if target_metadata.has(key):
 		return target_metadata[key]
-	return GFVariantData.get_option_value(target_metadata, String(key), null)
+	return GFVariantData.get_option_value(
+		target_metadata,
+		String(key),
+		null
+	)
 
 
+## 返回节点默认后继和有效节点级连接构成的后继 ID 列表。
+## [br]
+## @api private
 func _get_successor_node_ids(node_id: StringName, node_ids: Dictionary) -> Array[StringName]:
 	var result: Array[StringName] = []
 	var node: GFFlowNode = _find_node_by_id(node_id)
 	if node != null:
 		for next_id_text: String in node.next_node_ids:
-			_append_successor_id(result, StringName(next_id_text), node_ids)
+			_append_successor_id(
+				result,
+				StringName(next_id_text),
+				node_ids
+			)
 
 	for connection: Dictionary in connections:
 		if _get_connection_from_node_id(connection) != node_id:
 			continue
 		if _get_connection_from_port_id(connection) != &"" or _get_connection_to_port_id(connection) != &"":
 			continue
-		_append_successor_id(result, _get_connection_to_node_id(connection), node_ids)
+		_append_successor_id(
+			result,
+			_get_connection_to_node_id(connection),
+			node_ids
+		)
 	return result
 
 
-func _append_successor_id(result: Array[StringName], node_id: StringName, node_ids: Dictionary) -> void:
-	if node_id == &"" or not node_ids.has(node_id) or result.has(node_id):
+## 仅追加非空、存在且未重复的后继节点 ID。
+## [br]
+## @api private
+func _append_successor_id(
+	result: Array[StringName],
+	node_id: StringName,
+	node_ids: Dictionary
+) -> void:
+	if (
+		node_id == &""
+		or not node_ids.has(node_id)
+		or result.has(node_id)
+	):
 		return
 	result.append(node_id)
 
 
+## 检查对象是否匹配原生类或脚本继承链中的命名类。
+## [br]
+## @api private
 func _object_matches_class(value: Object, expected_class: String) -> bool:
 	if value == null or not is_instance_valid(value):
 		return false
@@ -1279,10 +1869,16 @@ func _object_matches_class(value: Object, expected_class: String) -> bool:
 	return false
 
 
+## 按文本排序节点 ID 并转换成 StringName 数组。
+## [br]
+## @api private
 func _get_sorted_node_ids(node_ids: Dictionary) -> Array[StringName]:
 	var values: PackedStringArray = PackedStringArray()
 	for node_id_variant: Variant in node_ids.keys():
-		_append_packed_string(values, GFVariantData.to_text(node_id_variant))
+		_append_packed_string(
+			values,
+			GFVariantData.to_text(node_id_variant)
+		)
 	values.sort()
 
 	var result: Array[StringName] = []
@@ -1291,6 +1887,9 @@ func _get_sorted_node_ids(node_ids: Dictionary) -> Array[StringName]:
 	return result
 
 
+## 根据遍历栈构造闭合循环路径键。
+## [br]
+## @api private
 func _make_cycle_key(first_repeated_node_id: StringName, stack: Array[StringName]) -> String:
 	var parts: PackedStringArray = PackedStringArray()
 	var include: bool = false
@@ -1298,11 +1897,20 @@ func _make_cycle_key(first_repeated_node_id: StringName, stack: Array[StringName
 		if node_id == first_repeated_node_id:
 			include = true
 		if include:
-			_append_packed_string(parts, String(node_id))
-	_append_packed_string(parts, String(first_repeated_node_id))
+			_append_packed_string(
+				parts,
+				String(node_id)
+			)
+	_append_packed_string(
+		parts,
+		String(first_repeated_node_id)
+	)
 	return " -> ".join(parts)
 
 
+## 查找连接的指定方向端口，不存在时追加校验错误。
+## [br]
+## @api private
 func _validate_connection_port(
 	node: GFFlowNode,
 	port_id: StringName,
@@ -1316,10 +1924,20 @@ func _validate_connection_port(
 	if port == null:
 		var kind: String = "missing_connection_input_port" if is_input else "missing_connection_output_port"
 		var label: String = "input" if is_input else "output"
-		_append_validation_issue(report, "error", kind, String(node.node_id), "Connection %s port does not exist: %s" % [label, String(port_id)])
+		_append_validation_issue(
+			report,
+			"error",
+			kind,
+			String(node.node_id),
+			"Connection %s port does not exist: %s"
+			% [label, String(port_id)]
+		)
 	return port
 
 
+## 累计端口连接数并报告超出单连接限制的情况。
+## [br]
+## @api private
 func _count_connection_port(
 	counts: Dictionary,
 	node_id: StringName,
@@ -1332,14 +1950,31 @@ func _count_connection_port(
 		return
 
 	var key: String = _get_node_port_key(node_id, port_id)
-	counts[key] = GFVariantData.get_option_int(counts, key, 0) + 1
-	if GFVariantData.get_option_int(counts, key, 0) <= 1 or port.allow_multiple:
+	counts[key] = GFVariantData.get_option_int(
+		counts,
+		key,
+		0
+	) + 1
+	if GFVariantData.get_option_int(
+		counts,
+		key,
+		0
+	) <= 1 or port.allow_multiple:
 		return
 
 	var kind: String = "input_port_allows_single_connection" if is_input else "output_port_allows_single_connection"
-	_append_validation_issue(report, "error", kind, String(node_id), "Flow port allows only one connection: %s" % String(port_id))
+	_append_validation_issue(
+		report,
+		"error",
+		kind,
+		String(node_id),
+		"Flow port allows only one connection: %s" % String(port_id)
+	)
 
 
+## 检查连接端点、端口、数量限制及兼容性是否允许新增连接。
+## [br]
+## @api private
 func _can_append_connection(
 	from_node_id: StringName,
 	from_port_id: StringName,
@@ -1359,15 +1994,35 @@ func _can_append_connection(
 		return false
 	if to_port_id != &"" and input_port == null:
 		return false
-	if input_port != null and not input_port.allow_multiple and not get_connections_to(to_node_id, to_port_id).is_empty():
+	if (
+		input_port != null
+		and not input_port.allow_multiple
+		and not get_connections_to(to_node_id, to_port_id).is_empty()
+	):
 		return false
-	if output_port != null and not output_port.allow_multiple and not get_connections_from(from_node_id, from_port_id).is_empty():
+	if (
+		output_port != null
+		and not output_port.allow_multiple
+		and not get_connections_from(from_node_id, from_port_id).is_empty()
+	):
 		return false
-	if validate_port_compatibility and output_port != null and input_port != null and not GFVariantData.get_option_bool(_get_port_compatibility_report(output_port, input_port), "ok", false):
+	if (
+		validate_port_compatibility
+		and output_port != null
+		and input_port != null
+		and not GFVariantData.get_option_bool(
+			_get_port_compatibility_report(output_port, input_port),
+			"ok",
+			false
+		)
+	):
 		return false
 	return true
 
 
+## 构造连接字典并复制元数据。
+## [br]
+## @api private
 func _make_connection(
 	from_node_id: StringName,
 	from_port_id: StringName,
@@ -1384,6 +2039,9 @@ func _make_connection(
 	}
 
 
+## 从各节点的默认后继列表中移除指定节点 ID。
+## [br]
+## @api private
 func _remove_node_id_from_next_node_ids(node_id: StringName) -> void:
 	if node_id == &"":
 		return
@@ -1398,10 +2056,25 @@ func _remove_node_id_from_next_node_ids(node_id: StringName) -> void:
 		node.next_node_ids = next_node_ids
 
 
+## 判断连接是否只为一端指定端口 ID。
+## [br]
+## @api private
 func _has_mixed_connection_ports(from_port_id: StringName, to_port_id: StringName) -> bool:
-	return (from_port_id == &"" and to_port_id != &"") or (from_port_id != &"" and to_port_id == &"")
+	return (
+		(
+			from_port_id == &""
+			and to_port_id != &""
+		)
+		or (
+			from_port_id != &""
+			and to_port_id == &""
+		)
+	)
 
 
+## 逐项比较连接端点，判断是否匹配指定连接。
+## [br]
+## @api private
 func _connection_matches(
 	connection: Dictionary,
 	from_node_id: StringName,
@@ -1417,31 +2090,50 @@ func _connection_matches(
 	)
 
 
+## 将连接四个端点组成稳定的复合键。
+## [br]
+## @api private
 func _get_connection_key(
 	from_node_id: StringName,
 	from_port_id: StringName,
 	to_node_id: StringName,
 	to_port_id: StringName
 ) -> String:
-	return _get_identity_key(PackedStringArray([
-		String(from_node_id),
-		String(from_port_id),
-		String(to_node_id),
-		String(to_port_id),
-	]))
+	return _get_identity_key(
+		PackedStringArray(
+			[
+				String(from_node_id),
+				String(from_port_id),
+				String(to_node_id),
+				String(to_port_id),
+			]
+		)
+	)
 
 
+## 将节点 ID 与端口 ID 组成复合键。
+## [br]
+## @api private
 func _get_node_port_key(node_id: StringName, port_id: StringName) -> String:
 	return _get_identity_key(PackedStringArray([String(node_id), String(port_id)]))
 
 
+## 用长度前缀编码各部分，构造无歧义的复合键。
+## [br]
+## @api private
 func _get_identity_key(parts: PackedStringArray) -> String:
 	var result: String = ""
 	for part: String in parts:
-		result += "%d:%s" % [part.length(), part]
+		result += (
+			"%d:%s"
+			% [part.length(), part]
+		)
 	return result
 
 
+## 查找当前持有运行时状态租约的节点 ID。
+## [br]
+## @api private
 func _get_leased_runtime_state_node_id() -> StringName:
 	for node: GFFlowNode in nodes:
 		if node != null and node.is_runtime_state_leased():
@@ -1449,12 +2141,18 @@ func _get_leased_runtime_state_node_id() -> StringName:
 	return &""
 
 
+## 清除图中各节点的运行时状态。
+## [br]
+## @api private
 func _clear_runtime_state_unchecked() -> void:
 	for node: GFFlowNode in nodes:
 		if node != null:
 			node.clear_runtime_state()
 
 
+## 复制连接列表用于报告或目录描述。
+## [br]
+## @api private
 func _describe_connections() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for connection: Dictionary in connections:
@@ -1462,13 +2160,38 @@ func _describe_connections() -> Array[Dictionary]:
 	return result
 
 
-func _append_validation_issue(report: Dictionary, severity: String, kind: String, key: String, message: String) -> void:
-	var issue: Dictionary = GFVariantData.as_dictionary(_GF_VALIDATION_REPORT_DICTIONARY_SCRIPT.call("append_issue", report, severity, StringName(kind), message, { "key": key }))
+## 通过校验报告工具追加带键上下文的问题。
+## [br]
+## @api private
+func _append_validation_issue(
+	report: Dictionary,
+	severity: String,
+	kind: String,
+	key: String,
+	message: String
+) -> void:
+	var issue: Dictionary = GFVariantData.as_dictionary(
+		_GF_VALIDATION_REPORT_DICTIONARY_SCRIPT.call(
+			"append_issue",
+			report,
+			severity,
+			StringName(kind),
+			message,
+			{ "key": key }
+		)
+	)
 	if not issue.is_empty():
 		return
 
 
-func _make_connection_compatibility_report(ok: bool, reason: String, message: String) -> Dictionary:
+## 构造连接兼容性结果字典。
+## [br]
+## @api private
+func _make_connection_compatibility_report(
+	ok: bool,
+	reason: String,
+	message: String
+) -> Dictionary:
 	return {
 		"ok": ok,
 		"reason": reason,

@@ -1917,7 +1917,7 @@ func _capture_game_over_player_flow() -> bool:
 	var game_board_node: Node = root.find_child("GameBoard", true, false)
 	if game_board_node is GameBoardController:
 		var game_board: GameBoardController = game_board_node
-		game_board.restore_from_snapshot(fixture_snapshot)
+		await game_board.restore_from_snapshot(fixture_snapshot)
 	status_model.score.set_value(4096)
 	status_model.move_count.set_value(128)
 	status_model.sync_highest_tile_from_grid(grid_model)

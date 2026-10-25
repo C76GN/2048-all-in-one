@@ -34,7 +34,7 @@ func add_entry(entry: GFLevelEntry) -> void:
 
 	var level_id: StringName = entry.get_level_id()
 	if level_id == &"":
-		push_error("[GFLevelCatalog] add_entry 失败：关卡 ID 为空。")
+		push_error("[GFLevelCatalog][level_catalog.empty_level_id] add_entry failed: level ID is empty.")
 		return
 
 	for index: int in range(entries.size()):
@@ -121,7 +121,7 @@ func get_next_level_id(level_id: StringName) -> StringName:
 	if entry == null:
 		return &""
 
-	var levels: Array[GFLevelEntry] = get_levels(entry.pack_id)
+	var levels: Array[GFLevelEntry] = _get_exact_pack_levels(entry.pack_id)
 	for index: int in range(levels.size()):
 		if levels[index].get_level_id() == level_id and index + 1 < levels.size():
 			return levels[index + 1].get_level_id()
@@ -140,7 +140,7 @@ func get_previous_level_id(level_id: StringName) -> StringName:
 	if entry == null:
 		return &""
 
-	var levels: Array[GFLevelEntry] = get_levels(entry.pack_id)
+	var levels: Array[GFLevelEntry] = _get_exact_pack_levels(entry.pack_id)
 	for index: int in range(levels.size()):
 		if levels[index].get_level_id() == level_id and index > 0:
 			return levels[index - 1].get_level_id()
@@ -149,6 +149,20 @@ func get_previous_level_id(level_id: StringName) -> StringName:
 
 # --- 私有/辅助方法 ---
 
+## 返回指定关卡包中按目录排序的条目拷贝。
+## [br]
+## @api private
+func _get_exact_pack_levels(pack_id: StringName) -> Array[GFLevelEntry]:
+	var result: Array[GFLevelEntry] = []
+	for entry: GFLevelEntry in get_levels():
+		if entry.pack_id == pack_id:
+			result.append(entry)
+	return result
+
+
+## 先按 sort_order 排序，再按关卡 ID 文本确定稳定顺序。
+## [br]
+## @api private
 func _sort_entries(left: GFLevelEntry, right: GFLevelEntry) -> bool:
 	if left.sort_order != right.sort_order:
 		return left.sort_order < right.sort_order

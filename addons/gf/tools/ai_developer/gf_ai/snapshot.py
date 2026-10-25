@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,7 @@ from typing import Any
 from . import api_policy, catalog, dependencies, documentation
 from .constants import DEFAULT_CONTRACT_PATH, DEFAULT_SNAPSHOT_PATH, SCHEMA_ROOT, SNAPSHOT_SCHEMA_VERSION, TOOL_VERSION
 from .contract import load_contract
-from .paths import atomic_write_json, resolve_project_path
+from .paths import atomic_write_json, read_json_object, resolve_project_path
 from .schema import validate_schema_file
 
 
@@ -23,11 +25,56 @@ _MAX_CAPABILITY_RECIPE_GROUP_EVIDENCE = 40
 _MAX_CAPABILITY_CLASS_EVIDENCE = 80
 
 
+@dataclass(frozen=True)
+class ProjectInspection:
+	"""One captured contract and its judgments; each projection owns its JSON data.
+
+	Sealed JSON keeps nested analysis or caller mutations from changing another
+	projection. It does not make the observed project tree an atomic snapshot.
+	"""
+
+	_contract_json: str
+	_snapshot_json: str
+
+	def contract_result(self) -> dict[str, Any]:
+		return json.loads(self._contract_json)
+
+	def snapshot_result(self) -> dict[str, Any]:
+		return json.loads(self._snapshot_json)
+
+	def validation_result(self) -> dict[str, Any]:
+		contract = self.contract_result()
+		observed = self.snapshot_result()
+		return {
+			"ok": bool(contract["ok"]) and bool(observed["drift"]["ok"]),
+			"contract": contract,
+			"drift": observed["drift"],
+		}
+
+
+def inspect_project(
+	project_root: Path,
+	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
+) -> ProjectInspection:
+	"""Capture intent once, then derive all project judgments from that generation."""
+	contract_json = json.dumps(load_contract(project_root, contract_relative_path), ensure_ascii=False, allow_nan=False)
+	observed = _build_snapshot_from_contract(project_root, contract_relative_path, json.loads(contract_json))
+	return ProjectInspection(contract_json, json.dumps(observed, ensure_ascii=False, allow_nan=False))
+
+
 def build_snapshot(
 	project_root: Path,
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 ) -> dict[str, Any]:
-	contract_result = load_contract(project_root, contract_relative_path)
+	return inspect_project(project_root, contract_relative_path).snapshot_result()
+
+
+def _build_snapshot_from_contract(
+	project_root: Path,
+	contract_relative_path: str,
+	contract_result: dict[str, Any],
+) -> dict[str, Any]:
+	"""All dependent judgments consume the same identity-pinned contract bytes."""
 	contract_data = contract_result.get("contract", {})
 	if not isinstance(contract_data, dict):
 		contract_data = {}
@@ -69,8 +116,11 @@ def build_snapshot(
 		contract_data,
 		package_ids,
 		source_scan,
-	)
-	declared_roots = _declared_roots(project_root, contract_data)
+	) if (
+		package_report.get("valid") and catalog_report.get("ok")
+		and api_package_policy_analysis.get("status") != "catalog_invalid"
+	) else []
+	declared_roots = _declared_roots(project_root, contract_data) if contract_result.get("ok") else []
 	module_dependency_analysis = dependencies.analyze_module_dependencies(
 		project_root,
 		contract_data,
@@ -161,6 +211,14 @@ def write_snapshot(
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 	output_relative_path: str = DEFAULT_SNAPSHOT_PATH,
 ) -> dict[str, Any]:
+	output_path = resolve_project_path(project_root, output_relative_path)
+	contract_path = resolve_project_path(project_root, contract_relative_path)
+	if output_path == contract_path or output_path.suffix != ".json":
+		raise ValueError("Snapshot output must be a JSON artifact separate from the project contract.")
+	if output_path.exists():
+		previous = read_json_object(output_path)
+		if validate_schema_file(previous, SCHEMA_ROOT / "project_snapshot.schema.json"):
+			raise ValueError("Snapshot output already belongs to a non-snapshot project file.")
 	snapshot = build_snapshot(project_root, contract_relative_path)
 	schema_issues = validate_schema_file(snapshot, SCHEMA_ROOT / "project_snapshot.schema.json")
 	if schema_issues:
@@ -168,7 +226,6 @@ def write_snapshot(
 			"Generated project snapshot violates its schema: "
 			+ "; ".join(f"{item['path']}: {item['message']}" for item in schema_issues[:10])
 		)
-	output_path = resolve_project_path(project_root, output_relative_path)
 	atomic_write_json(output_path, snapshot)
 	return {"ok": bool(snapshot["drift"]["ok"]), "path": output_relative_path, "snapshot": snapshot}
 
@@ -177,8 +234,9 @@ def project_context(
 	project_root: Path,
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 ) -> dict[str, Any]:
-	contract_result = load_contract(project_root, contract_relative_path)
-	snapshot = build_snapshot(project_root, contract_relative_path)
+	inspection = inspect_project(project_root, contract_relative_path)
+	contract_result = inspection.contract_result()
+	snapshot = inspection.snapshot_result()
 	contract_data = contract_result.get("contract", {})
 	capability_requirements: list[dict[str, Any]] = []
 	if contract_result.get("ok") and isinstance(contract_data, dict):
@@ -271,13 +329,14 @@ def _build_drift(
 			))
 	if contract_result.get("ok"):
 		framework = contract_data.get("framework", {})
-		if isinstance(framework, dict):
-			required = _string_values(framework.get("required_packages", []))
-			forbidden = _string_values(framework.get("forbidden_packages", []))
+		if isinstance(framework, dict) and package_report.get("valid") and catalog_report.get("ok"):
+			presence = framework["package_presence"]
+			required = _string_values(presence["required"])
+			forbidden = _string_values(presence["forbidden"])
 			for package_id in sorted(required - set(installed_packages)):
 				issues.append(_issue("error", "required_package_missing", package_id, f"Required package is not installed: {package_id}."))
 			for package_id in sorted(forbidden.intersection(installed_packages)):
-				issues.append(_issue("error", "forbidden_package_installed", package_id, f"Forbidden package is installed: {package_id}."))
+				issues.append(_issue("error", "forbidden_payload_present", "$.framework.package_presence.forbidden", f"Forbidden package payload is installed: {package_id}."))
 		module_contracts = _module_contract_map(contract_data)
 		for root in declared_roots:
 			module = module_contracts.get(str(root["module_id"]), {})
@@ -313,6 +372,9 @@ def _build_drift(
 def _api_package_policy_drift_issues(analysis: dict[str, Any]) -> list[dict[str, str]]:
 	issues: list[dict[str, str]] = []
 	status = str(analysis.get("status", "partial"))
+	if status == "contract_invalid":
+		# The contract root diagnostic already explains this blocked judgment.
+		return issues
 	if status != "complete":
 		issues.append(_issue(
 			"error",
@@ -369,6 +431,8 @@ def _api_package_policy_drift_issues(analysis: dict[str, Any]) -> list[dict[str,
 def _documentation_reference_drift_issues(analysis: dict[str, Any]) -> list[dict[str, str]]:
 	issues: list[dict[str, str]] = []
 	status = str(analysis.get("status", "partial"))
+	if status == "contract_invalid":
+		return issues
 	if status not in ("complete", "not_configured"):
 		issues.append(_issue(
 			"error",

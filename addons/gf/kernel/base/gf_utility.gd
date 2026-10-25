@@ -22,6 +22,9 @@ class_name GFUtility
 
 # --- 常量 ---
 
+## 提供本类依赖作用域的创建、绑定、查询与释放实现。
+## [br]
+## @api private
 const _DEPENDENCY_SCOPE_SUPPORT = preload("res://addons/gf/kernel/base/gf_dependency_scope_support.gd")
 
 
@@ -113,10 +116,38 @@ var physics_tick_enabled: bool = false:
 
 # --- 私有变量 ---
 
+## 当前工具实例的架构引用、释放状态和可选生命周期代次。
+## [br]
+## @api private
 var _dependency_scope: Dictionary = _DEPENDENCY_SCOPE_SUPPORT._make_scope()
 
 
 # --- GF 生命周期方法 ---
+
+## 判断实例是否可将生命周期所有权交给 Architecture。
+## 已由其他服务拥有生命周期的实例应拒绝；该查询必须无副作用。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 默认 true。
+func can_register_in_architecture() -> bool:
+	return true
+
+
+## 判断此实例是否允许活动生命周期内的替换或注销。
+## 该策略必须无副作用且在实例生命周期内稳定；false 不妨碍整个架构关闭。
+## 架构在接管候选、调用 ready 或静默旧实例前检查，默认允许。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 允许独立移除时为 true。
+func can_remove_from_active_lifecycle() -> bool:
+	return true
+
 
 ## 返回此工具声明依赖的 Model 类型。
 ## 返回值必须保持纯函数语义，并在同一模块拓扑事务内保持稳定。
@@ -337,10 +368,19 @@ func get_utility(utility_type: Script, require_ready: bool = false) -> Object:
 ## @param listener: 事件监听器契约。
 ## [br]
 ## @param priority: 回调优先级，数值越大越先执行，默认为 0。
-func register_event(event_type: Script, listener: GFEventListener, priority: int = 0) -> void:
+func register_event(
+	event_type: Script,
+	listener: GFEventListener,
+	priority: int = 0
+) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.register_event_owned(self, event_type, listener, priority)
+		architecture.register_event_owned(
+			self,
+			event_type,
+			listener,
+			priority
+		)
 
 
 ## 注销类型事件监听器。
@@ -355,7 +395,11 @@ func register_event(event_type: Script, listener: GFEventListener, priority: int
 func unregister_event(event_type: Script, listener: GFEventListener) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.unregister_event_owned(self, event_type, listener)
+		architecture.unregister_event_owned(
+			self,
+			event_type,
+			listener
+		)
 
 
 ## 注册可赋值类型事件监听器。Utility 注销时框架会自动清理由该方法注册的监听。
@@ -369,10 +413,19 @@ func unregister_event(event_type: Script, listener: GFEventListener) -> void:
 ## @param listener: 事件监听器契约。
 ## [br]
 ## @param priority: 回调优先级，数值越大越先执行，默认为 0。
-func register_assignable_event(base_event_type: Script, listener: GFEventListener, priority: int = 0) -> void:
+func register_assignable_event(
+	base_event_type: Script,
+	listener: GFEventListener,
+	priority: int = 0
+) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.register_assignable_event_owned(self, base_event_type, listener, priority)
+		architecture.register_assignable_event_owned(
+			self,
+			base_event_type,
+			listener,
+			priority
+		)
 
 
 ## 注销可赋值类型事件监听器。
@@ -387,7 +440,11 @@ func register_assignable_event(base_event_type: Script, listener: GFEventListene
 func unregister_assignable_event(base_event_type: Script, listener: GFEventListener) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.unregister_assignable_event_owned(self, base_event_type, listener)
+		architecture.unregister_assignable_event_owned(
+			self,
+			base_event_type,
+			listener
+		)
 
 
 ## 向架构发送类型事件。
@@ -413,7 +470,11 @@ func send_event(event_instance: Object) -> void:
 func register_simple_event(event_id: StringName, listener: GFEventListener) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.register_simple_event_owned(self, event_id, listener)
+		architecture.register_simple_event_owned(
+			self,
+			event_id,
+			listener
+		)
 
 
 ## 注销轻量级 StringName 事件监听器。
@@ -428,21 +489,24 @@ func register_simple_event(event_id: StringName, listener: GFEventListener) -> v
 func unregister_simple_event(event_id: StringName, listener: GFEventListener) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.unregister_simple_event_owned(self, event_id, listener)
+		architecture.unregister_simple_event_owned(
+			self,
+			event_id,
+			listener
+		)
 
 
 ## 发送轻量级 StringName 事件，避免高频 new() 带来的 GC 压力。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param event_id: StringName 事件标识符。
 ## [br]
 ## @param payload: 可选的事件附加数据。
 ## [br]
-## @schema payload {
-##   "type": "Variant",
-##   "description": "事件附加数据；由事件消费者约定结构。"
-## }
+## @schema payload: {"type": "Variant", "description": "事件附加数据；由事件消费者约定结构。"}
 func send_simple_event(event_id: StringName, payload: Variant = null) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
@@ -450,6 +514,15 @@ func send_simple_event(event_id: StringName, payload: Variant = null) -> void:
 
 
 # --- 框架内部方法 ---
+
+## 查询显式架构绑定，不依赖 ready 状态，也不回退全局架构。
+## [br]
+## @api framework_internal
+## [br]
+## @return 冷注册或活动注册仍绑定架构时为 true。
+func is_bound_to_architecture_for_framework() -> bool:
+	return _DEPENDENCY_SCOPE_SUPPORT._get_bound_architecture_or_null(_dependency_scope) != null
+
 
 ## 注入当前模块所属的架构实例。由 GFArchitecture 在注册模块时自动调用。
 ## [br]
@@ -460,12 +533,33 @@ func inject_dependencies(architecture: GFArchitecture) -> void:
 	_gf_set_dependency_scope(architecture)
 
 
+## 由架构绑定或清除本实例的依赖作用域，弱引用不会延长架构生命周期。
+## [br]
+## @api framework_internal
+## [br]
+## @param architecture: 所属架构；null 释放已有绑定。
+## [br]
+## @param lifecycle_serial: 非负值限定架构代次；-1 沿用共享作用域的默认绑定规则。
+func _gf_set_dependency_scope(architecture: GFArchitecture, lifecycle_serial: int = -1) -> void:
+	_DEPENDENCY_SCOPE_SUPPORT._bind_scope(
+		_dependency_scope,
+		architecture,
+		lifecycle_serial
+	)
+
+
+## 清除架构引用并保留已释放标记，阻止曾绑定对象重新回退全局架构。
+## [br]
+## @api framework_internal
+func _release_dependency_scope() -> void:
+	_DEPENDENCY_SCOPE_SUPPORT._release_scope(_dependency_scope)
+
+
 # --- 私有/辅助方法 ---
 
-func _gf_set_dependency_scope(architecture: GFArchitecture, lifecycle_serial: int = -1) -> void:
-	_DEPENDENCY_SCOPE_SUPPORT._bind_scope(_dependency_scope, architecture, lifecycle_serial)
-
-
+## 读取依赖作用域中的架构；仅在作用域从未绑定且未释放时允许回退全局架构。
+## [br]
+## @api private
 func _get_architecture() -> GFArchitecture:
 	var raw_architecture: Variant = _DEPENDENCY_SCOPE_SUPPORT._get_architecture_or_global(_dependency_scope, "GFUtility")
 	if raw_architecture is GFArchitecture:
@@ -473,10 +567,9 @@ func _get_architecture() -> GFArchitecture:
 	return null
 
 
-func _release_dependency_scope() -> void:
-	_DEPENDENCY_SCOPE_SUPPORT._release_scope(_dependency_scope)
-
-
+## 读取依赖作用域中的架构；已绑定但失效或已释放时返回 null，不回退全局架构。
+## [br]
+## @api private
 func _get_architecture_or_null() -> GFArchitecture:
 	var raw_architecture: Variant = _DEPENDENCY_SCOPE_SUPPORT._get_architecture_or_null(_dependency_scope, "GFUtility")
 	if raw_architecture is GFArchitecture:
@@ -484,6 +577,9 @@ func _get_architecture_or_null() -> GFArchitecture:
 	return null
 
 
+## 仅在作用域仍绑定有效架构时请求重建 tick 缓存，不回退全局架构。
+## [br]
+## @api private
 func _request_tick_cache_refresh() -> void:
 	var raw_architecture: Variant = _DEPENDENCY_SCOPE_SUPPORT._get_bound_architecture_or_null(_dependency_scope)
 	if not (raw_architecture is GFArchitecture):

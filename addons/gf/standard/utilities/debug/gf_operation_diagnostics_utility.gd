@@ -70,7 +70,16 @@ const DEFAULT_MAX_METADATA_KEYS: int = 64
 ## @since 7.0.0
 const DEFAULT_SLOW_OPERATION_THRESHOLD_MS: float = 1200.0
 
+## 用于拒绝超大时长输入的毫秒上限。
+## [br]
+## @api private
+## [br]
 const _MAX_DURATION_MS: float = 9_000_000_000_000_000.0
+
+## 元数据中过量业务键的丢弃计数保留键。
+## [br]
+## @api private
+## [br]
 const _DROPPED_METADATA_KEY: StringName = &"__gf_dropped_key_count"
 
 ## 信息级事件。
@@ -238,12 +247,46 @@ var slow_operation_threshold_ms: float = DEFAULT_SLOW_OPERATION_THRESHOLD_MS:
 
 # --- 私有变量 ---
 
+## 按登记顺序保存运行中和终结的操作记录。
+## [br]
+## @api private
+## [br]
 var _operations: Array[Dictionary] = []
+
+## 保存按诊断字段归并的事件记录。
+## [br]
+## @api private
+## [br]
 var _incidents: Array[Dictionary] = []
+
+## 按 sample_id 累积的采样统计记录。
+## [br]
+## @api private
+## [br]
 var _sample_stats: Dictionary = {}
+
+## 下一次生成的操作 ID 序号。
+## [br]
+## @api private
+## [br]
 var _next_operation_index: int = 1
+
+## 下一次生成的事件 ID 序号。
+## [br]
+## @api private
+## [br]
 var _next_incident_index: int = 1
+
+## 下一个操作、事件或采样统计项使用的递增顺序号。
+## [br]
+## @api private
+## [br]
 var _next_sequence: int = 1
+
+## 因活动操作数达到上限而拒绝开始的累计次数。
+## [br]
+## @api private
+## [br]
 var _rejected_active_operation_count: int = 0
 
 
@@ -357,7 +400,11 @@ func record_phase(
 	duration_ms: float,
 	options: Dictionary = {}
 ) -> Dictionary:
-	if operation_id == &"" or phase_id == &"" or not _duration_is_valid(duration_ms):
+	if (
+		operation_id == &""
+		or phase_id == &""
+		or not _duration_is_valid(duration_ms)
+	):
 		return {}
 
 	var index: int = _find_active_operation_index(operation_id)
@@ -366,7 +413,11 @@ func record_phase(
 
 	var operation: Dictionary = _operations[index]
 	var sequence: int = _take_sequence()
-	var ended_ticks_usec: int = GFVariantData.get_option_int(options, "ended_ticks_usec", Time.get_ticks_usec())
+	var ended_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"ended_ticks_usec",
+		Time.get_ticks_usec()
+	)
 	var safe_duration_ms: float = maxf(duration_ms, 0.0)
 	var started_ticks_usec: int = GFVariantData.get_option_int(
 		options,
@@ -380,21 +431,25 @@ func record_phase(
 			"component",
 			GFVariantData.get_option_string_name(operation, "component")
 		),
-		"label": GFVariantData.get_option_string(options, "label", String(phase_id)),
+		"label": GFVariantData.get_option_string(
+			options,
+			"label",
+			String(phase_id)
+		),
 		"duration_ms": safe_duration_ms,
 		"started_ticks_usec": started_ticks_usec,
 		"ended_ticks_usec": ended_ticks_usec,
 		"sequence": sequence,
-		"metadata": _merge_metadata({}, GFVariantData.get_option_dictionary(options, "metadata")),
+		"metadata": _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(options, "metadata")
+		),
 	}
 	var phases: Array[Dictionary] = _get_dictionary_array(operation, "phases")
 	phases.append(phase)
 	var dropped_phase_count: int = _trim_phase_history(phases)
 	operation["phases"] = phases
-	operation["dropped_phase_count"] = (
-		GFVariantData.get_option_int(operation, "dropped_phase_count")
-		+ dropped_phase_count
-	)
+	operation["dropped_phase_count"] = (GFVariantData.get_option_int(operation, "dropped_phase_count") + dropped_phase_count)
 	operation["last_sequence"] = sequence
 	_operations[index] = operation
 	return phase.duplicate(true)
@@ -425,12 +480,24 @@ func record_phase_from_ticks(
 	started_ticks_usec: int,
 	options: Dictionary = {}
 ) -> Dictionary:
-	var ended_ticks_usec: int = GFVariantData.get_option_int(options, "ended_ticks_usec", Time.get_ticks_usec())
-	var duration_ms: float = maxf(float(ended_ticks_usec - started_ticks_usec) / 1000.0, 0.0)
+	var ended_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"ended_ticks_usec",
+		Time.get_ticks_usec()
+	)
+	var duration_ms: float = maxf(
+		float(ended_ticks_usec - started_ticks_usec) / 1000.0,
+		0.0
+	)
 	var phase_options: Dictionary = options.duplicate(true)
 	phase_options["started_ticks_usec"] = started_ticks_usec
 	phase_options["ended_ticks_usec"] = ended_ticks_usec
-	return record_phase(operation_id, phase_id, duration_ms, phase_options)
+	return record_phase(
+		operation_id,
+		phase_id,
+		duration_ms,
+		phase_options
+	)
 
 
 ## 为已有操作记录一个状态快照。
@@ -470,35 +537,100 @@ func record_state_snapshot(
 
 	var operation: Dictionary = _operations[index]
 	var sequence: int = _take_sequence()
-	var seen_ticks_usec: int = GFVariantData.get_option_int(options, "seen_ticks_usec", Time.get_ticks_usec())
+	var seen_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"seen_ticks_usec",
+		Time.get_ticks_usec()
+	)
 	var seen_at_unix: float = Time.get_unix_time_from_system()
 	var normalized_status: StringName = _normalize_state_status(status)
-	var attempt: int = maxi(GFVariantData.get_option_int(options, "attempt", GFVariantData.get_option_int(operation, "attempt", 0)), 0)
-	var max_attempts: int = maxi(GFVariantData.get_option_int(options, "max_attempts", GFVariantData.get_option_int(operation, "max_attempts", 0)), 0)
-	var progress: float = GFVariantData.get_option_float(options, "progress", GFVariantData.get_option_float(operation, "progress", 0.0))
-	var progress_current: float = GFVariantData.get_option_float(options, "progress_current", -1.0)
-	var progress_total: float = GFVariantData.get_option_float(options, "progress_total", -1.0)
-	if not is_finite(progress) or not is_finite(progress_current) or not is_finite(progress_total):
+	var attempt: int = maxi(
+		GFVariantData.get_option_int(
+			options,
+			"attempt",
+			GFVariantData.get_option_int(
+				operation,
+				"attempt",
+				0
+			)
+		),
+		0
+	)
+	var max_attempts: int = maxi(
+		GFVariantData.get_option_int(
+			options,
+			"max_attempts",
+			GFVariantData.get_option_int(
+				operation,
+				"max_attempts",
+				0
+			)
+		),
+		0
+	)
+	var progress: float = GFVariantData.get_option_float(
+		options,
+		"progress",
+		GFVariantData.get_option_float(
+			operation,
+			"progress",
+			0.0
+		)
+	)
+	var progress_current: float = GFVariantData.get_option_float(
+		options,
+		"progress_current",
+		-1.0
+	)
+	var progress_total: float = GFVariantData.get_option_float(
+		options,
+		"progress_total",
+		-1.0
+	)
+	if (
+		not is_finite(progress)
+		or not is_finite(progress_current)
+		or not is_finite(progress_total)
+	):
 		return {}
-	progress = clampf(progress, 0.0, 1.0)
+	progress = clampf(
+		progress,
+		0.0,
+		1.0
+	)
 	var error_text: String = GFVariantData.get_option_string(options, "error")
 	var state_record: Dictionary = {
 		"state_id": state_id,
 		"status": normalized_status,
 		"sequence": sequence,
-		"component": GFVariantData.get_option_string_name(options, "component", GFVariantData.get_option_string_name(operation, "component")),
-		"label": GFVariantData.get_option_string(options, "label", String(state_id)),
+		"component": GFVariantData.get_option_string_name(
+			options,
+			"component",
+			GFVariantData.get_option_string_name(operation, "component")
+		),
+		"label": GFVariantData.get_option_string(
+			options,
+			"label",
+			String(state_id)
+		),
 		"attempt": attempt,
 		"max_attempts": max_attempts,
 		"progress": progress,
 		"progress_current": progress_current,
 		"progress_total": progress_total,
-		"user_action_required": GFVariantData.get_option_bool(options, "user_action_required", normalized_status == STATE_WAITING_FOR_USER),
+		"user_action_required": GFVariantData.get_option_bool(
+			options,
+			"user_action_required",
+			normalized_status == STATE_WAITING_FOR_USER
+		),
 		"error": error_text,
 		"seen_ticks_usec": seen_ticks_usec,
 		"seen_at_unix": seen_at_unix,
 		"seen_at_iso": _datetime_from_unix(seen_at_unix),
-		"metadata": _merge_metadata({}, GFVariantData.get_option_dictionary(options, "metadata")),
+		"metadata": _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(options, "metadata")
+		),
 	}
 
 	var state_trace: Array[Dictionary] = _get_dictionary_array(operation, "state_trace")
@@ -535,7 +667,11 @@ func record_state_snapshot(
 ## @schema options: Dictionary，支持 metadata、anomaly_codes、ended_ticks_usec 和 duration_ms。
 ## [br]
 ## @schema return: Dictionary，包含 operation_id、operation_type、component、state、duration_ms、phases、anomaly_codes 和 metadata 等字段。
-func finish_operation(operation_id: StringName, success: bool = true, options: Dictionary = {}) -> Dictionary:
+func finish_operation(
+	operation_id: StringName,
+	success: bool = true,
+	options: Dictionary = {}
+) -> Dictionary:
 	return _finish_operation_with_terminal_state(
 		operation_id,
 		success,
@@ -574,10 +710,21 @@ func record_incident(
 		return {}
 
 	var normalized_severity: StringName = _normalize_severity(severity)
-	var category: StringName = GFVariantData.get_option_string_name(options, "category", &"runtime")
+	var category: StringName = GFVariantData.get_option_string_name(
+		options,
+		"category",
+		&"runtime"
+	)
 	var component: StringName = GFVariantData.get_option_string_name(options, "component")
 	var phase: StringName = GFVariantData.get_option_string_name(options, "phase")
-	var existing_index: int = _find_incident_index(normalized_severity, category, code, component, phase, message)
+	var existing_index: int = _find_incident_index(
+		normalized_severity,
+		category,
+		code,
+		component,
+		phase,
+		message
+	)
 	if existing_index >= 0:
 		return _update_incident(existing_index, options)
 
@@ -596,13 +743,20 @@ func record_incident(
 		"component": component,
 		"phase": phase,
 		"occurrence_count": 1,
-		"recoverable": GFVariantData.get_option_bool(options, "recoverable", true),
+		"recoverable": GFVariantData.get_option_bool(
+			options,
+			"recoverable",
+			true
+		),
 		"suggested_action": GFVariantData.get_option_string(options, "suggested_action"),
 		"first_seen_unix": now_unix,
 		"last_seen_unix": now_unix,
 		"first_seen_iso": _datetime_from_unix(now_unix),
 		"last_seen_iso": _datetime_from_unix(now_unix),
-		"metadata": _merge_metadata({}, GFVariantData.get_option_dictionary(options, "metadata")),
+		"metadata": _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(options, "metadata")
+		),
 	}
 	_incidents.append(incident)
 	_trim_incidents()
@@ -639,16 +793,22 @@ func record_async_snapshot(
 	var operation_options: Dictionary = options.duplicate(true)
 	operation_options["metadata"] = _merge_metadata(
 		GFVariantData.get_option_dictionary(options, "metadata"),
-		{
-			"async_snapshot": snapshot.duplicate(true),
-		}
+		{ "async_snapshot": snapshot.duplicate(true), }
 	)
 
 	if not _async_snapshot_is_terminal(snapshot):
 		var pending_operation_id: StringName = GFVariantData.get_option_string_name(operation_options, "operation_id")
 		if pending_operation_id != &"" and has_operation(pending_operation_id):
 			var state_options: Dictionary = operation_options.duplicate(true)
-			state_options["progress"] = GFVariantData.get_option_float(snapshot, "progress", GFVariantData.get_option_float(snapshot, "ratio", 0.0))
+			state_options["progress"] = GFVariantData.get_option_float(
+				snapshot,
+				"progress",
+				GFVariantData.get_option_float(
+					snapshot,
+					"ratio",
+					0.0
+				)
+			)
 			var _state_record: Dictionary = record_state_snapshot(
 				pending_operation_id,
 				&"async",
@@ -715,12 +875,24 @@ func record_async_snapshot(
 ## @schema options: Dictionary，支持 component、label、metadata、started_ticks_usec 和 ended_ticks_usec。
 ## [br]
 ## @schema return: Dictionary，包含 sample_id、component、sample_count、total_duration_ms、average_duration_ms、min_duration_ms、max_duration_ms、slow_sample_count 和 metadata。
-func record_sample(sample_id: StringName, duration_ms: float, options: Dictionary = {}) -> Dictionary:
-	if sample_id == &"" or max_sample_stats <= 0 or not _duration_is_valid(duration_ms):
+func record_sample(
+	sample_id: StringName,
+	duration_ms: float,
+	options: Dictionary = {}
+) -> Dictionary:
+	if (
+		sample_id == &""
+		or max_sample_stats <= 0
+		or not _duration_is_valid(duration_ms)
+	):
 		return {}
 
 	var safe_duration_ms: float = maxf(duration_ms, 0.0)
-	var ended_ticks_usec: int = GFVariantData.get_option_int(options, "ended_ticks_usec", Time.get_ticks_usec())
+	var ended_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"ended_ticks_usec",
+		Time.get_ticks_usec()
+	)
 	var started_ticks_usec: int = GFVariantData.get_option_int(
 		options,
 		"started_ticks_usec",
@@ -728,29 +900,82 @@ func record_sample(sample_id: StringName, duration_ms: float, options: Dictionar
 	)
 	var sequence: int = _take_sequence()
 	var now_unix: float = Time.get_unix_time_from_system()
-	var stat: Dictionary = _get_or_create_sample_stat(sample_id, sequence, now_unix)
-	var previous_count: int = GFVariantData.get_option_int(stat, "sample_count", 0)
+	var stat: Dictionary = _get_or_create_sample_stat(
+		sample_id,
+		sequence,
+		now_unix
+	)
+	var previous_count: int = GFVariantData.get_option_int(
+		stat,
+		"sample_count",
+		0
+	)
 	var sample_count: int = previous_count + 1
-	var total_duration_ms: float = GFVariantData.get_option_float(stat, "total_duration_ms", 0.0) + safe_duration_ms
-	var slow_sample_count: int = GFVariantData.get_option_int(stat, "slow_sample_count", 0)
+	var total_duration_ms: float = GFVariantData.get_option_float(
+		stat,
+		"total_duration_ms",
+		0.0
+	) + safe_duration_ms
+	var slow_sample_count: int = GFVariantData.get_option_int(
+		stat,
+		"slow_sample_count",
+		0
+	)
 	if _is_slow_operation_duration(safe_duration_ms):
 		slow_sample_count += 1
 
-	stat["component"] = GFVariantData.get_option_string_name(options, "component", GFVariantData.get_option_string_name(stat, "component"))
-	stat["label"] = GFVariantData.get_option_string(options, "label", GFVariantData.get_option_string(stat, "label", String(sample_id)))
+	stat["component"] = GFVariantData.get_option_string_name(
+		options,
+		"component",
+		GFVariantData.get_option_string_name(stat, "component")
+	)
+	stat["label"] = GFVariantData.get_option_string(
+		options,
+		"label",
+		GFVariantData.get_option_string(
+			stat,
+			"label",
+			String(sample_id)
+		)
+	)
 	stat["sample_count"] = sample_count
 	stat["total_duration_ms"] = total_duration_ms
 	stat["average_duration_ms"] = total_duration_ms / float(sample_count)
 	stat["last_duration_ms"] = safe_duration_ms
-	stat["min_duration_ms"] = safe_duration_ms if previous_count == 0 else minf(GFVariantData.get_option_float(stat, "min_duration_ms", safe_duration_ms), safe_duration_ms)
-	stat["max_duration_ms"] = safe_duration_ms if previous_count == 0 else maxf(GFVariantData.get_option_float(stat, "max_duration_ms", safe_duration_ms), safe_duration_ms)
+	stat["min_duration_ms"] = (
+		safe_duration_ms
+		if previous_count == 0
+		else minf(
+			GFVariantData.get_option_float(
+				stat,
+				"min_duration_ms",
+				safe_duration_ms
+			),
+			safe_duration_ms
+		)
+	)
+	stat["max_duration_ms"] = (
+		safe_duration_ms
+		if previous_count == 0
+		else maxf(
+			GFVariantData.get_option_float(
+				stat,
+				"max_duration_ms",
+				safe_duration_ms
+			),
+			safe_duration_ms
+		)
+	)
 	stat["slow_sample_count"] = slow_sample_count
 	stat["last_started_ticks_usec"] = started_ticks_usec
 	stat["last_ended_ticks_usec"] = ended_ticks_usec
 	stat["last_seen_unix"] = now_unix
 	stat["last_seen_iso"] = _datetime_from_unix(now_unix)
 	stat["last_sequence"] = sequence
-	stat["metadata"] = _merge_metadata(GFVariantData.get_option_dictionary(stat, "metadata"), GFVariantData.get_option_dictionary(options, "metadata"))
+	stat["metadata"] = _merge_metadata(
+		GFVariantData.get_option_dictionary(stat, "metadata"),
+		GFVariantData.get_option_dictionary(options, "metadata")
+	)
 	_sample_stats[sample_id] = stat
 	_trim_sample_stats()
 	return stat.duplicate(true)
@@ -773,13 +998,28 @@ func record_sample(sample_id: StringName, duration_ms: float, options: Dictionar
 ## @schema options: Dictionary，支持 component、label、metadata 和 ended_ticks_usec。
 ## [br]
 ## @schema return: Dictionary，包含 sample_id、sample_count、total_duration_ms、average_duration_ms、min_duration_ms、max_duration_ms 和 slow_sample_count。
-func record_sample_from_ticks(sample_id: StringName, started_ticks_usec: int, options: Dictionary = {}) -> Dictionary:
-	var ended_ticks_usec: int = GFVariantData.get_option_int(options, "ended_ticks_usec", Time.get_ticks_usec())
-	var duration_ms: float = maxf(float(ended_ticks_usec - started_ticks_usec) / 1000.0, 0.0)
+func record_sample_from_ticks(
+	sample_id: StringName,
+	started_ticks_usec: int,
+	options: Dictionary = {}
+) -> Dictionary:
+	var ended_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"ended_ticks_usec",
+		Time.get_ticks_usec()
+	)
+	var duration_ms: float = maxf(
+		float(ended_ticks_usec - started_ticks_usec) / 1000.0,
+		0.0
+	)
 	var sample_options: Dictionary = options.duplicate(true)
 	sample_options["started_ticks_usec"] = started_ticks_usec
 	sample_options["ended_ticks_usec"] = ended_ticks_usec
-	return record_sample(sample_id, duration_ms, sample_options)
+	return record_sample(
+		sample_id,
+		duration_ms,
+		sample_options
+	)
 
 
 ## 清理采样统计。
@@ -853,8 +1093,14 @@ func get_operation_state_trace(operation_id: StringName, limit: int = 0) -> Arra
 	if limit <= 0 or state_trace.size() <= limit:
 		return state_trace
 	var result: Array[Dictionary] = []
-	var start_index: int = maxi(state_trace.size() - limit, 0)
-	for index: int in range(start_index, state_trace.size()):
+	var start_index: int = maxi(
+		state_trace.size() - limit,
+		0
+	)
+	for index: int in range(
+		start_index,
+		state_trace.size()
+	):
 		result.append(state_trace[index])
 	return result
 
@@ -1005,29 +1251,66 @@ func get_health_snapshot(limit: int = 5) -> Dictionary:
 		if state == &"failed":
 			failed_operation_count += 1
 			status = _max_status(status, &"error")
-		var duration_ms: float = GFVariantData.get_option_float(operation, "duration_ms", 0.0)
+		var duration_ms: float = GFVariantData.get_option_float(
+			operation,
+			"duration_ms",
+			0.0
+		)
 		if _is_slow_operation_duration(duration_ms):
 			slow_operation_count += 1
 			status = _max_status(status, &"warning")
-		if GFVariantData.get_option_bool(operation, "user_action_required", false):
+		if GFVariantData.get_option_bool(
+			operation,
+			"user_action_required",
+			false
+		):
 			user_action_required_count += 1
 			status = _max_status(status, &"warning")
-		if slowest_operation.is_empty() or duration_ms > GFVariantData.get_option_float(slowest_operation, "duration_ms", -1.0):
+		if (
+			slowest_operation.is_empty()
+			or duration_ms > GFVariantData.get_option_float(
+				slowest_operation,
+				"duration_ms",
+				-1.0
+			)
+		):
 			slowest_operation = operation
 
 	for stat_value: Variant in _sample_stats.values():
 		var sample_stat: Dictionary = GFVariantData.as_dictionary(stat_value)
-		var sample_slow_count: int = GFVariantData.get_option_int(sample_stat, "slow_sample_count", 0)
+		var sample_slow_count: int = GFVariantData.get_option_int(
+			sample_stat,
+			"slow_sample_count",
+			0
+		)
 		slow_sample_count += sample_slow_count
 		if sample_slow_count > 0:
 			status = _max_status(status, &"warning")
-		var sample_max_duration_ms: float = GFVariantData.get_option_float(sample_stat, "max_duration_ms", 0.0)
-		if slowest_sample.is_empty() or sample_max_duration_ms > GFVariantData.get_option_float(slowest_sample, "max_duration_ms", -1.0):
+		var sample_max_duration_ms: float = GFVariantData.get_option_float(
+			sample_stat,
+			"max_duration_ms",
+			0.0
+		)
+		if (
+			slowest_sample.is_empty()
+			or sample_max_duration_ms > GFVariantData.get_option_float(
+				slowest_sample,
+				"max_duration_ms",
+				-1.0
+			)
+		):
 			slowest_sample = sample_stat
 
 	for incident: Dictionary in _incidents:
-		var incident_severity: StringName = GFVariantData.get_option_string_name(incident, "severity", SEVERITY_INFO)
-		status = _max_status(status, _severity_to_status(incident_severity))
+		var incident_severity: StringName = GFVariantData.get_option_string_name(
+			incident,
+			"severity",
+			SEVERITY_INFO
+		)
+		status = _max_status(
+			status,
+			_severity_to_status(incident_severity)
+		)
 	if _rejected_active_operation_count > 0 or open_operation_count > max_active_operations:
 		status = _max_status(status, &"warning")
 
@@ -1121,7 +1404,10 @@ func to_json_compatible_record(record: Dictionary, options: Dictionary = {}) -> 
 ## [br]
 ## @schema return: Dictionary，包含 JSON-safe health snapshot 字段。
 func get_json_compatible_health_snapshot(limit: int = 5, options: Dictionary = {}) -> Dictionary:
-	return _to_json_compatible_dictionary(get_health_snapshot(limit), options)
+	return _to_json_compatible_dictionary(
+		get_health_snapshot(limit),
+		options
+	)
 
 
 ## 获取 JSON-safe 调试快照。
@@ -1138,7 +1424,10 @@ func get_json_compatible_health_snapshot(limit: int = 5, options: Dictionary = {
 ## [br]
 ## @schema return: Dictionary，包含 JSON-safe debug snapshot 字段。
 func get_json_compatible_debug_snapshot(options: Dictionary = {}) -> Dictionary:
-	return _to_json_compatible_dictionary(get_debug_snapshot(), options)
+	return _to_json_compatible_dictionary(
+		get_debug_snapshot(),
+		options
+	)
 
 
 ## 构建适合复制到 issue、日志或支持报告的纯文本摘要。
@@ -1156,68 +1445,141 @@ func build_copy_text(snapshot: Dictionary = {}) -> String:
 	var source: Dictionary = snapshot.duplicate(true) if not snapshot.is_empty() else get_health_snapshot()
 	var lines: PackedStringArray = PackedStringArray()
 	_append_line(lines, "GF operation diagnostics")
-	_append_line(lines, "status=%s operations=%d incidents=%d failed=%d slow=%d samples=%d slow_samples=%d" % [
-		String(GFVariantData.get_option_string_name(source, "status", &"ok")),
-		GFVariantData.get_option_int(source, "operation_count"),
-		GFVariantData.get_option_int(source, "incident_count"),
-		GFVariantData.get_option_int(source, "failed_operation_count"),
-		GFVariantData.get_option_int(source, "slow_operation_count"),
-		GFVariantData.get_option_int(source, "sample_stat_count"),
-		GFVariantData.get_option_int(source, "slow_sample_count"),
-	])
+	_append_line(
+		lines,
+		"status=%s operations=%d incidents=%d failed=%d slow=%d samples=%d slow_samples=%d"
+		% [
+			String(
+				GFVariantData.get_option_string_name(
+					source,
+					"status",
+					&"ok"
+				)
+			),
+			GFVariantData.get_option_int(source, "operation_count"),
+			GFVariantData.get_option_int(source, "incident_count"),
+			GFVariantData.get_option_int(source, "failed_operation_count"),
+			GFVariantData.get_option_int(source, "slow_operation_count"),
+			GFVariantData.get_option_int(source, "sample_stat_count"),
+			GFVariantData.get_option_int(source, "slow_sample_count"),
+		]
+	)
 	var slowest_operation: Dictionary = GFVariantData.get_option_dictionary(source, "slowest_operation")
 	if not slowest_operation.is_empty():
-		_append_line(lines, "slowest=%s %.2fms" % [
-			String(GFVariantData.get_option_string_name(slowest_operation, "operation_type")),
-			GFVariantData.get_option_float(slowest_operation, "duration_ms", 0.0),
-		])
+		_append_line(
+			lines,
+			"slowest=%s %.2fms"
+			% [
+				String(GFVariantData.get_option_string_name(slowest_operation, "operation_type")),
+				GFVariantData.get_option_float(
+					slowest_operation,
+					"duration_ms",
+					0.0
+				),
+			]
+		)
 	var slowest_sample: Dictionary = GFVariantData.get_option_dictionary(source, "slowest_sample")
 	if not slowest_sample.is_empty():
-		_append_line(lines, "slowest_sample=%s %.2fms" % [
-			String(GFVariantData.get_option_string_name(slowest_sample, "sample_id")),
-			GFVariantData.get_option_float(slowest_sample, "max_duration_ms", 0.0),
-		])
+		_append_line(
+			lines,
+			"slowest_sample=%s %.2fms"
+			% [
+				String(GFVariantData.get_option_string_name(slowest_sample, "sample_id")),
+				GFVariantData.get_option_float(
+					slowest_sample,
+					"max_duration_ms",
+					0.0
+				),
+			]
+		)
 	var incidents: Array = GFVariantData.get_option_array(source, "recent_incidents")
 	for incident_value: Variant in incidents:
 		var incident: Dictionary = GFVariantData.as_dictionary(incident_value)
 		if incident.is_empty():
 			continue
-		_append_line(lines, "- %s:%s %s x%d" % [
-			String(GFVariantData.get_option_string_name(incident, "severity", SEVERITY_INFO)),
-			String(GFVariantData.get_option_string_name(incident, "code")),
-			GFVariantData.get_option_string(incident, "message"),
-			GFVariantData.get_option_int(incident, "occurrence_count", 1),
-		])
+		_append_line(
+			lines,
+			"- %s:%s %s x%d"
+			% [
+				String(
+					GFVariantData.get_option_string_name(
+						incident,
+						"severity",
+						SEVERITY_INFO
+					)
+				),
+				String(GFVariantData.get_option_string_name(incident, "code")),
+				GFVariantData.get_option_string(incident, "message"),
+				GFVariantData.get_option_int(
+					incident,
+					"occurrence_count",
+					1
+				),
+			]
+		)
 	return "\n".join(lines)
 
 
 # --- 私有/辅助方法 ---
 
+## 根据操作类型和递增序号生成尚未占用的操作 ID。
+## [br]
+## @api private
+## [br]
 func _make_operation_id(operation_type: StringName) -> StringName:
-	var operation_id: StringName = StringName("%s:%d" % [String(operation_type), _next_operation_index])
+	var operation_id: StringName = StringName(
+		"%s:%d"
+		% [String(operation_type), _next_operation_index]
+	)
 	_next_operation_index += 1
+	while has_operation(operation_id):
+		operation_id = StringName(
+			"%s:%d"
+			% [String(operation_type), _next_operation_index]
+		)
+		_next_operation_index += 1
 	return operation_id
 
 
+## 根据事件代码和递增序号生成事件 ID。
+## [br]
+## @api private
+## [br]
 func _make_incident_id(code: StringName) -> StringName:
-	var incident_id: StringName = StringName("%s:%d" % [String(code), _next_incident_index])
+	var incident_id: StringName = StringName(
+		"%s:%d"
+		% [String(code), _next_incident_index]
+	)
 	_next_incident_index += 1
 	return incident_id
 
 
+## 返回当前顺序号并递增计数器。
+## [br]
+## @api private
+## [br]
 func _take_sequence() -> int:
 	var result: int = _next_sequence
 	_next_sequence += 1
 	return result
 
 
+## 创建并登记一条 running 操作记录，初始化时间、状态、采样序号及受限元数据。
+## 重复或空 operation_id 会替换为生成的新 ID。
+## [br]
+## @api private
+## [br]
 func _begin_operation_unchecked(operation_type: StringName, options: Dictionary) -> StringName:
 	var operation_id: StringName = GFVariantData.get_option_string_name(options, "operation_id")
 	if operation_id == &"" or has_operation(operation_id):
 		operation_id = _make_operation_id(operation_type)
 
 	var sequence: int = _take_sequence()
-	var started_ticks_usec: int = GFVariantData.get_option_int(options, "started_ticks_usec", Time.get_ticks_usec())
+	var started_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"started_ticks_usec",
+		Time.get_ticks_usec()
+	)
 	var started_at_unix: float = Time.get_unix_time_from_system()
 	var operation: Dictionary = {
 		"entry_type": &"operation",
@@ -1226,7 +1588,11 @@ func _begin_operation_unchecked(operation_type: StringName, options: Dictionary)
 		"sequence": sequence,
 		"last_sequence": sequence,
 		"component": GFVariantData.get_option_string_name(options, "component"),
-		"label": GFVariantData.get_option_string(options, "label", String(operation_type)),
+		"label": GFVariantData.get_option_string(
+			options,
+			"label",
+			String(operation_type)
+		),
 		"state": &"running",
 		"success": false,
 		"started_ticks_usec": started_ticks_usec,
@@ -1247,12 +1613,20 @@ func _begin_operation_unchecked(operation_type: StringName, options: Dictionary)
 		"user_action_required": false,
 		"last_error": "",
 		"anomaly_codes": PackedStringArray(),
-		"metadata": _merge_metadata({}, GFVariantData.get_option_dictionary(options, "metadata")),
+		"metadata": _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(options, "metadata")
+		),
 	}
 	_operations.append(operation)
 	return operation_id
 
 
+## 校验并记录已完成操作：先创建运行记录，再写入结束时长和终态字段。
+## 操作类型或时长无效、内部登记失败时返回空字典。
+## [br]
+## @api private
+## [br]
 func _record_completed_operation_with_terminal_state(
 	operation_type: StringName,
 	duration_ms: float,
@@ -1264,7 +1638,11 @@ func _record_completed_operation_with_terminal_state(
 	if operation_type == &"" or not _duration_is_valid(duration_ms):
 		return {}
 	var safe_duration_ms: float = maxf(duration_ms, 0.0)
-	var ended_ticks_usec: int = GFVariantData.get_option_int(options, "ended_ticks_usec", Time.get_ticks_usec())
+	var ended_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"ended_ticks_usec",
+		Time.get_ticks_usec()
+	)
 	var started_ticks_usec: int = GFVariantData.get_option_int(
 		options,
 		"started_ticks_usec",
@@ -1279,9 +1657,20 @@ func _record_completed_operation_with_terminal_state(
 	var finish_options: Dictionary = options.duplicate(true)
 	finish_options["ended_ticks_usec"] = ended_ticks_usec
 	finish_options["duration_ms"] = safe_duration_ms
-	return _finish_operation_with_terminal_state(operation_id, success, finish_options, terminal_state, terminal_state_status)
+	return _finish_operation_with_terminal_state(
+		operation_id,
+		success,
+		finish_options,
+		terminal_state,
+		terminal_state_status
+	)
 
 
+## 将现存非终结操作写入完成时刻、终态、元数据与异常码并修剪记录。
+## 已终结的记录返回其副本；无效 ID 或时长返回空字典。
+## [br]
+## @api private
+## [br]
 func _finish_operation_with_terminal_state(
 	operation_id: StringName,
 	success: bool,
@@ -1299,12 +1688,23 @@ func _finish_operation_with_terminal_state(
 	var operation: Dictionary = _operations[index]
 	if _operation_is_terminal(operation):
 		return operation.duplicate(true)
-	var ended_ticks_usec: int = GFVariantData.get_option_int(options, "ended_ticks_usec", Time.get_ticks_usec())
-	var started_ticks_usec: int = GFVariantData.get_option_int(operation, "started_ticks_usec", ended_ticks_usec)
+	var ended_ticks_usec: int = GFVariantData.get_option_int(
+		options,
+		"ended_ticks_usec",
+		Time.get_ticks_usec()
+	)
+	var started_ticks_usec: int = GFVariantData.get_option_int(
+		operation,
+		"started_ticks_usec",
+		ended_ticks_usec
+	)
 	var duration_ms: float = GFVariantData.get_option_float(
 		options,
 		"duration_ms",
-		maxf(float(ended_ticks_usec - started_ticks_usec) / 1000.0, 0.0)
+		maxf(
+			float(ended_ticks_usec - started_ticks_usec) / 1000.0,
+			0.0
+		)
 	)
 	if not _duration_is_valid(duration_ms):
 		return {}
@@ -1319,7 +1719,10 @@ func _finish_operation_with_terminal_state(
 	operation["ended_at_unix"] = ended_at_unix
 	operation["ended_at_iso"] = _datetime_from_unix(ended_at_unix)
 	operation["last_sequence"] = _take_sequence()
-	operation["metadata"] = _merge_metadata(GFVariantData.get_option_dictionary(operation, "metadata"), GFVariantData.get_option_dictionary(options, "metadata"))
+	operation["metadata"] = _merge_metadata(
+		GFVariantData.get_option_dictionary(operation, "metadata"),
+		GFVariantData.get_option_dictionary(options, "metadata")
+	)
 	operation["anomaly_codes"] = _merge_string_arrays(
 		GFVariantData.get_option_packed_string_array(operation, "anomaly_codes"),
 		GFVariantData.get_option_packed_string_array(options, "anomaly_codes")
@@ -1329,13 +1732,24 @@ func _finish_operation_with_terminal_state(
 	return operation.duplicate(true)
 
 
+## 查找操作 ID 在操作数组中的索引，未找到时返回 -1。
+## [br]
+## @api private
+## [br]
 func _find_operation_index(operation_id: StringName) -> int:
 	for index: int in range(_operations.size()):
-		if GFVariantData.get_option_string_name(_operations[index], "operation_id") == operation_id:
+		if GFVariantData.get_option_string_name(
+			_operations[index],
+			"operation_id"
+		) == operation_id:
 			return index
 	return -1
 
 
+## 查找尚未终结的操作索引；不存在或已经终结时返回 -1。
+## [br]
+## @api private
+## [br]
 func _find_active_operation_index(operation_id: StringName) -> int:
 	var index: int = _find_operation_index(operation_id)
 	if index < 0 or _operation_is_terminal(_operations[index]):
@@ -1343,6 +1757,10 @@ func _find_active_operation_index(operation_id: StringName) -> int:
 	return index
 
 
+## 按严重度、类别、代码、组件、阶段和消息查找完全匹配的事件。
+## [br]
+## @api private
+## [br]
 func _find_incident_index(
 	severity: StringName,
 	category: StringName,
@@ -1365,7 +1783,15 @@ func _find_incident_index(
 	return -1
 
 
-func _get_or_create_sample_stat(sample_id: StringName, sequence: int, now_unix: float) -> Dictionary:
+## 返回已有 sample_id 统计项，或以给定序号和时间初始化空统计字段。
+## [br]
+## @api private
+## [br]
+func _get_or_create_sample_stat(
+	sample_id: StringName,
+	sequence: int,
+	now_unix: float
+) -> Dictionary:
 	if _sample_stats.has(sample_id):
 		return GFVariantData.as_dictionary(_sample_stats[sample_id])
 	return {
@@ -1392,26 +1818,46 @@ func _get_or_create_sample_stat(sample_id: StringName, sequence: int, now_unix: 
 	}
 
 
+## 更新匹配事件的出现次数、最近时间和顺序号，并合并可恢复状态、建议动作和元数据。
+## [br]
+## @api private
+## [br]
 func _update_incident(index: int, options: Dictionary) -> Dictionary:
 	var incident: Dictionary = _incidents[index]
 	var now_unix: float = Time.get_unix_time_from_system()
-	incident["occurrence_count"] = GFVariantData.get_option_int(incident, "occurrence_count", 1) + 1
+	incident["occurrence_count"] = GFVariantData.get_option_int(
+		incident,
+		"occurrence_count",
+		1
+	) + 1
 	incident["last_seen_unix"] = now_unix
 	incident["last_seen_iso"] = _datetime_from_unix(now_unix)
 	incident["last_sequence"] = _take_sequence()
 	incident["recoverable"] = GFVariantData.get_option_bool(
 		options,
 		"recoverable",
-		GFVariantData.get_option_bool(incident, "recoverable", true)
+		GFVariantData.get_option_bool(
+			incident,
+			"recoverable",
+			true
+		)
 	)
 	var suggested_action: String = GFVariantData.get_option_string(options, "suggested_action")
 	if not suggested_action.is_empty():
 		incident["suggested_action"] = suggested_action
-	incident["metadata"] = _merge_metadata(GFVariantData.get_option_dictionary(incident, "metadata"), GFVariantData.get_option_dictionary(options, "metadata"))
+	incident["metadata"] = _merge_metadata(
+		GFVariantData.get_option_dictionary(incident, "metadata"),
+		GFVariantData.get_option_dictionary(options, "metadata")
+	)
 	_incidents[index] = incident
 	return incident.duplicate(true)
 
 
+## 合并并复制元数据，排除保留键并按 max_metadata_keys 截断业务键数量。
+## 超出项数累计写入保留的丢弃计数字段。
+## [br]
+## @api private
+## [br]
 func _merge_metadata(base: Dictionary, extra: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	var dropped_count: int = _get_dropped_metadata_key_count(base)
@@ -1438,26 +1884,49 @@ func _merge_metadata(base: Dictionary, extra: Dictionary) -> Dictionary:
 	return result
 
 
+## 从元数据保留键读取已记录的丢弃项数；不存在时返回零。
+## [br]
+## @api private
+## [br]
 func _get_dropped_metadata_key_count(metadata: Dictionary) -> int:
 	for key: Variant in metadata.keys():
 		if _metadata_key_is_reserved(key):
-			return maxi(GFVariantData.to_int(metadata[key]), 0)
+			return maxi(
+				GFVariantData.to_int(metadata[key]),
+				0
+			)
 	return 0
 
 
+## 判断键转换为 StringName 后是否等于框架丢弃计数保留键。
+## [br]
+## @api private
+## [br]
 func _metadata_key_is_reserved(key: Variant) -> bool:
 	return StringName(GFVariantData.to_text(key)) == _DROPPED_METADATA_KEY
 
 
+## 接受有限且不超过最大毫秒上限的时长值。
+## [br]
+## @api private
+## [br]
 func _duration_is_valid(duration_ms: float) -> bool:
 	return is_finite(duration_ms) and duration_ms <= _MAX_DURATION_MS
 
 
+## 深复制编码选项并将输入字典转换为 JSON 兼容字典。
+## [br]
+## @api private
+## [br]
 func _to_json_compatible_dictionary(value: Dictionary, options: Dictionary) -> Dictionary:
 	var codec_options: Dictionary = options.duplicate(true)
 	return GFVariantData.as_dictionary(GFReportValueCodec.to_json_compatible(value, codec_options))
 
 
+## 保留 base 次序并追加其中尚未存在的 extra 字符串。
+## [br]
+## @api private
+## [br]
 func _merge_string_arrays(base: PackedStringArray, extra: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = base.duplicate()
 	for value: String in extra:
@@ -1466,9 +1935,17 @@ func _merge_string_arrays(base: PackedStringArray, extra: PackedStringArray) -> 
 	return result
 
 
+## 从字典字段筛出 Dictionary 项，并为每项创建深复制后返回。
+## [br]
+## @api private
+## [br]
 func _get_dictionary_array(source: Dictionary, key: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var value: Variant = GFVariantData.get_option_value(source, key, [])
+	var value: Variant = GFVariantData.get_option_value(
+		source,
+		key,
+		[]
+	)
 	if value is Array:
 		var array_value: Array = value
 		for item: Variant in array_value:
@@ -1478,42 +1955,102 @@ func _get_dictionary_array(source: Dictionary, key: String) -> Array[Dictionary]
 	return result
 
 
+## 按操作类型、组件、状态和可选 success 值匹配查询条件。
+## [br]
+## @api private
+## [br]
 func _operation_matches_filters(operation: Dictionary, filters: Dictionary) -> bool:
-	if not _matches_string_name_filter(operation, filters, "operation_type"):
+	if not _matches_string_name_filter(
+		operation,
+		filters,
+		"operation_type"
+	):
 		return false
-	if not _matches_string_name_filter(operation, filters, "component"):
+	if not _matches_string_name_filter(
+		operation,
+		filters,
+		"component"
+	):
 		return false
-	if not _matches_string_name_filter(operation, filters, "state"):
+	if not _matches_string_name_filter(
+		operation,
+		filters,
+		"state"
+	):
 		return false
-	if filters.has("success") and GFVariantData.get_option_bool(operation, "success") != GFVariantData.get_option_bool(filters, "success"):
+	if (filters.has("success") and GFVariantData.get_option_bool(operation, "success") != GFVariantData.get_option_bool(filters, "success")):
 		return false
 	return true
 
 
+## 按严重度、类别、组件、阶段和代码匹配事件查询条件。
+## [br]
+## @api private
+## [br]
 func _incident_matches_filters(incident: Dictionary, filters: Dictionary) -> bool:
-	if not _matches_string_name_filter(incident, filters, "severity"):
+	if not _matches_string_name_filter(
+		incident,
+		filters,
+		"severity"
+	):
 		return false
-	if not _matches_string_name_filter(incident, filters, "category"):
+	if not _matches_string_name_filter(
+		incident,
+		filters,
+		"category"
+	):
 		return false
-	if not _matches_string_name_filter(incident, filters, "component"):
+	if not _matches_string_name_filter(
+		incident,
+		filters,
+		"component"
+	):
 		return false
-	if not _matches_string_name_filter(incident, filters, "phase"):
+	if not _matches_string_name_filter(
+		incident,
+		filters,
+		"phase"
+	):
 		return false
-	if not _matches_string_name_filter(incident, filters, "code"):
+	if not _matches_string_name_filter(
+		incident,
+		filters,
+		"code"
+	):
 		return false
 	return true
 
 
+## 按 sample_id 和组件匹配采样统计查询条件。
+## [br]
+## @api private
+## [br]
 func _sample_stat_matches_filters(sample_stat: Dictionary, filters: Dictionary) -> bool:
-	if not _matches_string_name_filter(sample_stat, filters, "sample_id"):
+	if not _matches_string_name_filter(
+		sample_stat,
+		filters,
+		"sample_id"
+	):
 		return false
-	if not _matches_string_name_filter(sample_stat, filters, "component"):
+	if not _matches_string_name_filter(
+		sample_stat,
+		filters,
+		"component"
+	):
 		return false
 	return true
 
 
+## 先匹配 entry_type，再按记录类型委托到操作或事件过滤器。
+## [br]
+## @api private
+## [br]
 func _record_matches_filters(record: Dictionary, filters: Dictionary) -> bool:
-	if not _matches_string_name_filter(record, filters, "entry_type"):
+	if not _matches_string_name_filter(
+		record,
+		filters,
+		"entry_type"
+	):
 		return false
 	var entry_type: StringName = GFVariantData.get_option_string_name(record, "entry_type")
 	if entry_type == &"operation":
@@ -1523,6 +2060,10 @@ func _record_matches_filters(record: Dictionary, filters: Dictionary) -> bool:
 	return false
 
 
+## 根据终结布尔标志或状态名判断异步快照是否已结束。
+## [br]
+## @api private
+## [br]
 func _async_snapshot_is_terminal(snapshot: Dictionary) -> bool:
 	if GFVariantData.get_option_bool(snapshot, "completed"):
 		return true
@@ -1533,12 +2074,26 @@ func _async_snapshot_is_terminal(snapshot: Dictionary) -> bool:
 	if GFVariantData.get_option_bool(snapshot, "timed_out"):
 		return true
 	var status_name: StringName = _get_async_snapshot_status(snapshot)
-	return status_name == &"succeeded" or status_name == &"completed" or status_name == &"failed" or status_name == &"cancelled" or status_name == &"timeout"
+	return (
+		status_name == &"succeeded"
+		or status_name == &"completed"
+		or status_name == &"failed"
+		or status_name == &"cancelled"
+		or status_name == &"timeout"
+	)
 
 
+## 显式失败标志或失败状态优先；其余按 success/successful 标志和成功状态判定。
+## [br]
+## @api private
+## [br]
 func _async_snapshot_is_successful(snapshot: Dictionary) -> bool:
 	var status_name: StringName = _get_async_snapshot_status(snapshot)
-	if status_name == &"failed" or status_name == &"cancelled" or status_name == &"timeout":
+	if (
+		status_name == &"failed"
+		or status_name == &"cancelled"
+		or status_name == &"timeout"
+	):
 		return false
 	if GFVariantData.get_option_bool(snapshot, "failed"):
 		return false
@@ -1553,6 +2108,10 @@ func _async_snapshot_is_successful(snapshot: Dictionary) -> bool:
 	return status_name == &"succeeded" or status_name == &"completed"
 
 
+## 将异步快照的 pending、waiting 和 retrying 映射到操作状态，其余映射为 running。
+## [br]
+## @api private
+## [br]
 func _get_async_operation_state_status(snapshot: Dictionary) -> StringName:
 	var status_name: StringName = _get_async_snapshot_status(snapshot)
 	match status_name:
@@ -1566,6 +2125,10 @@ func _get_async_operation_state_status(snapshot: Dictionary) -> StringName:
 			return STATE_RUNNING
 
 
+## 将成功结果映射为 completed、取消映射为 cancelled，其余失败映射为 failed。
+## [br]
+## @api private
+## [br]
 func _get_async_terminal_operation_state(snapshot: Dictionary, success: bool) -> StringName:
 	if success:
 		return &"completed"
@@ -1575,6 +2138,10 @@ func _get_async_terminal_operation_state(snapshot: Dictionary, success: bool) ->
 	return &"failed"
 
 
+## 将成功结果映射到 STATE_SUCCEEDED、取消映射到 STATE_CANCELLED，其余映射到 STATE_FAILED。
+## [br]
+## @api private
+## [br]
 func _get_async_terminal_state_status(snapshot: Dictionary, success: bool) -> StringName:
 	if success:
 		return STATE_SUCCEEDED
@@ -1584,6 +2151,10 @@ func _get_async_terminal_state_status(snapshot: Dictionary, success: bool) -> St
 	return STATE_FAILED
 
 
+## 优先规范化 status_name/status 字段，再由终结布尔标志推导状态，缺省为 pending。
+## [br]
+## @api private
+## [br]
 func _get_async_snapshot_status(snapshot: Dictionary) -> StringName:
 	var status_name: StringName = GFVariantData.get_option_string_name(snapshot, "status_name")
 	if status_name != &"":
@@ -1602,19 +2173,39 @@ func _get_async_snapshot_status(snapshot: Dictionary) -> StringName:
 	return &"pending"
 
 
+## 按 options.duration_ms、快照 duration_ms、duration_msec 的顺序取时长，均缺失时返回零。
+## [br]
+## @api private
+## [br]
 func _get_async_snapshot_duration_ms(snapshot: Dictionary, options: Dictionary) -> float:
-	var configured_duration_ms: float = GFVariantData.get_option_float(options, "duration_ms", -1.0)
+	var configured_duration_ms: float = GFVariantData.get_option_float(
+		options,
+		"duration_ms",
+		-1.0
+	)
 	if configured_duration_ms >= 0.0:
 		return configured_duration_ms
-	var duration_ms: float = GFVariantData.get_option_float(snapshot, "duration_ms", -1.0)
+	var duration_ms: float = GFVariantData.get_option_float(
+		snapshot,
+		"duration_ms",
+		-1.0
+	)
 	if duration_ms >= 0.0:
 		return duration_ms
-	var duration_msec: int = GFVariantData.get_option_int(snapshot, "duration_msec", -1)
+	var duration_msec: int = GFVariantData.get_option_int(
+		snapshot,
+		"duration_msec",
+		-1
+	)
 	if duration_msec >= 0:
 		return float(duration_msec)
 	return 0.0
 
 
+## 按 timeout、cancelled、failed 顺序收集快照异常代码。
+## [br]
+## @api private
+## [br]
 func _get_async_snapshot_anomaly_codes(snapshot: Dictionary) -> PackedStringArray:
 	var codes: PackedStringArray = PackedStringArray()
 	if GFVariantData.get_option_bool(snapshot, "timed_out") or _get_async_snapshot_status(snapshot) == &"timeout":
@@ -1626,6 +2217,10 @@ func _get_async_snapshot_anomaly_codes(snapshot: Dictionary) -> PackedStringArra
 	return codes
 
 
+## 有异步异常码时记录事件；取消使用 warning，其余使用 error，并复制快照到元数据。
+## [br]
+## @api private
+## [br]
 func _record_async_snapshot_incident(snapshot: Dictionary, options: Dictionary) -> void:
 	var codes: PackedStringArray = _get_async_snapshot_anomaly_codes(snapshot)
 	if codes.is_empty():
@@ -1638,21 +2233,38 @@ func _record_async_snapshot_incident(snapshot: Dictionary, options: Dictionary) 
 	if message.is_empty():
 		message = GFVariantData.get_option_string(snapshot, "error")
 	if message.is_empty():
-		message = String(GFVariantData.get_option_string_name(snapshot, "reason", GFVariantData.get_option_string_name(snapshot, "cancel_reason")))
+		message = String(
+			GFVariantData.get_option_string_name(
+				snapshot,
+				"reason",
+				GFVariantData.get_option_string_name(snapshot, "cancel_reason")
+			)
+		)
 	if message.is_empty():
 		message = String(code)
 
 	var incident_options: Dictionary = {
 		"category": &"async",
 		"component": GFVariantData.get_option_string_name(options, "component"),
-		"metadata": {
-			"async_snapshot": snapshot.duplicate(true),
-		},
+		"metadata": { "async_snapshot": snapshot.duplicate(true), },
 	}
-	var _incident: Dictionary = record_incident(severity, code, message, incident_options)
+	var _incident: Dictionary = record_incident(
+		severity,
+		code,
+		message,
+		incident_options
+	)
 
 
-func _matches_string_name_filter(record: Dictionary, filters: Dictionary, key: String) -> bool:
+## 缺少过滤键或空 StringName 条件时放行，否则比较记录中的同名字段。
+## [br]
+## @api private
+## [br]
+func _matches_string_name_filter(
+	record: Dictionary,
+	filters: Dictionary,
+	key: String
+) -> bool:
 	if not filters.has(key):
 		return true
 	var expected: StringName = GFVariantData.get_option_string_name(filters, key)
@@ -1661,12 +2273,20 @@ func _matches_string_name_filter(record: Dictionary, filters: Dictionary, key: S
 	return GFVariantData.get_option_string_name(record, key) == expected
 
 
+## 按 last_sequence 降序比较两条记录。
+## [br]
+## @api private
+## [br]
 func _sort_records_desc(a: Variant, b: Variant) -> bool:
 	var left: Dictionary = GFVariantData.as_dictionary(a)
 	var right: Dictionary = GFVariantData.as_dictionary(b)
 	return GFVariantData.get_option_int(left, "last_sequence") > GFVariantData.get_option_int(right, "last_sequence")
 
 
+## 正数上限截取数组前段；非正上限或记录数未超限时返回原数组。
+## [br]
+## @api private
+## [br]
 func _limit_records(records: Array[Dictionary], limit: int) -> Array[Dictionary]:
 	if limit <= 0 or records.size() <= limit:
 		return records
@@ -1676,6 +2296,11 @@ func _limit_records(records: Array[Dictionary], limit: int) -> Array[Dictionary]
 	return result
 
 
+## 终结操作数超过配置上限时，反复移除 last_sequence 最早的终结操作。
+## 活动操作不会由此修剪。
+## [br]
+## @api private
+## [br]
 func _trim_operations() -> void:
 	while _get_completed_operation_count() > max_completed_operations:
 		var terminal_index: int = _find_oldest_terminal_operation_index()
@@ -1684,6 +2309,10 @@ func _trim_operations() -> void:
 		_operations.remove_at(terminal_index)
 
 
+## 返回终结操作中 last_sequence 最小项的索引；不存在时返回 -1。
+## [br]
+## @api private
+## [br]
 func _find_oldest_terminal_operation_index() -> int:
 	var oldest_index: int = -1
 	var oldest_sequence: int = 0
@@ -1698,6 +2327,10 @@ func _find_oldest_terminal_operation_index() -> int:
 	return oldest_index
 
 
+## 统计所有尚未达到终结状态的操作记录。
+## [br]
+## @api private
+## [br]
 func _get_active_operation_count() -> int:
 	var count: int = 0
 	for operation: Dictionary in _operations:
@@ -1706,6 +2339,10 @@ func _get_active_operation_count() -> int:
 	return count
 
 
+## 统计已达到终结状态的操作记录。
+## [br]
+## @api private
+## [br]
 func _get_completed_operation_count() -> int:
 	var count: int = 0
 	for operation: Dictionary in _operations:
@@ -1714,13 +2351,29 @@ func _get_completed_operation_count() -> int:
 	return count
 
 
+## 结束微秒字段大于零或 state 为 completed/failed/cancelled 时视为终结。
+## [br]
+## @api private
+## [br]
 func _operation_is_terminal(operation: Dictionary) -> bool:
-	if GFVariantData.get_option_int(operation, "ended_ticks_usec", 0) > 0:
+	if GFVariantData.get_option_int(
+		operation,
+		"ended_ticks_usec",
+		0
+	) > 0:
 		return true
 	var state: StringName = GFVariantData.get_option_string_name(operation, "state")
-	return state == &"completed" or state == &"failed" or state == &"cancelled"
+	return (
+		state == &"completed"
+		or state == &"failed"
+		or state == &"cancelled"
+	)
 
 
+## 事件数超过 max_incidents 时，移除 last_sequence 最早的条目直至符合上限。
+## [br]
+## @api private
+## [br]
 func _trim_incidents() -> void:
 	while _incidents.size() > max_incidents:
 		var oldest_index: int = _find_oldest_incident_index()
@@ -1729,6 +2382,10 @@ func _trim_incidents() -> void:
 		_incidents.remove_at(oldest_index)
 
 
+## 返回 last_sequence 最小事件的索引；事件数组为空时返回 -1。
+## [br]
+## @api private
+## [br]
 func _find_oldest_incident_index() -> int:
 	var oldest_index: int = -1
 	var oldest_sequence: int = 0
@@ -1743,6 +2400,10 @@ func _find_oldest_incident_index() -> int:
 	return oldest_index
 
 
+## 样本上限不大于零时清空统计表，否则按 last_sequence 移除最旧统计项。
+## [br]
+## @api private
+## [br]
 func _trim_sample_stats() -> void:
 	if max_sample_stats <= 0:
 		_sample_stats.clear()
@@ -1754,6 +2415,10 @@ func _trim_sample_stats() -> void:
 		var _sample_erased: bool = _sample_stats.erase(oldest_sample_id)
 
 
+## 返回 last_sequence 最小且 ID 非空的采样统计 ID；没有可选项时返回空值。
+## [br]
+## @api private
+## [br]
 func _find_oldest_sample_stat_id() -> StringName:
 	var has_oldest: bool = false
 	var oldest_sample_id: StringName = &""
@@ -1763,7 +2428,11 @@ func _find_oldest_sample_stat_id() -> StringName:
 		if sample_id == &"":
 			continue
 		var sample_stat: Dictionary = GFVariantData.as_dictionary(_sample_stats[sample_id_variant])
-		var sequence: int = GFVariantData.get_option_int(sample_stat, "last_sequence", 0)
+		var sequence: int = GFVariantData.get_option_int(
+			sample_stat,
+			"last_sequence",
+			0
+		)
 		if not has_oldest or sequence < oldest_sequence:
 			has_oldest = true
 			oldest_sample_id = sample_id
@@ -1771,6 +2440,10 @@ func _find_oldest_sample_stat_id() -> StringName:
 	return oldest_sample_id
 
 
+## 按状态轨迹上限修剪每个操作的 state_trace 并写回记录。
+## [br]
+## @api private
+## [br]
 func _trim_operation_state_traces() -> void:
 	for index: int in range(_operations.size()):
 		var operation: Dictionary = _operations[index]
@@ -1780,6 +2453,10 @@ func _trim_operation_state_traces() -> void:
 		_operations[index] = operation
 
 
+## 修剪每条操作的 phases，并将移除数累加到 dropped_phase_count。
+## [br]
+## @api private
+## [br]
 func _trim_operation_phases() -> void:
 	for index: int in range(_operations.size()):
 		var operation: Dictionary = _operations[index]
@@ -1788,13 +2465,14 @@ func _trim_operation_phases() -> void:
 		if dropped_phase_count <= 0:
 			continue
 		operation["phases"] = phases
-		operation["dropped_phase_count"] = (
-			GFVariantData.get_option_int(operation, "dropped_phase_count")
-			+ dropped_phase_count
-		)
+		operation["dropped_phase_count"] = (GFVariantData.get_option_int(operation, "dropped_phase_count") + dropped_phase_count)
 		_operations[index] = operation
 
 
+## 将阶段数组修剪到配置上限并返回被移除的条目数；非正上限会清空。
+## [br]
+## @api private
+## [br]
 func _trim_phase_history(phases: Array[Dictionary]) -> int:
 	var original_size: int = phases.size()
 	if max_phases_per_operation <= 0:
@@ -1805,33 +2483,56 @@ func _trim_phase_history(phases: Array[Dictionary]) -> int:
 	return original_size - phases.size()
 
 
+## 重新按键数预算归并所有操作、阶段、状态轨迹、事件和样本的 metadata。
+## [br]
+## @api private
+## [br]
 func _trim_all_metadata() -> void:
 	for operation_index: int in range(_operations.size()):
 		var operation: Dictionary = _operations[operation_index]
-		operation["metadata"] = _merge_metadata({}, GFVariantData.get_option_dictionary(operation, "metadata"))
+		operation["metadata"] = _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(operation, "metadata")
+		)
 		var phases: Array[Dictionary] = _get_dictionary_array(operation, "phases")
 		for phase_index: int in range(phases.size()):
 			var phase: Dictionary = phases[phase_index]
-			phase["metadata"] = _merge_metadata({}, GFVariantData.get_option_dictionary(phase, "metadata"))
+			phase["metadata"] = _merge_metadata(
+				{},
+				GFVariantData.get_option_dictionary(phase, "metadata")
+			)
 			phases[phase_index] = phase
 		operation["phases"] = phases
 		var state_trace: Array[Dictionary] = _get_dictionary_array(operation, "state_trace")
 		for state_index: int in range(state_trace.size()):
 			var state_record: Dictionary = state_trace[state_index]
-			state_record["metadata"] = _merge_metadata({}, GFVariantData.get_option_dictionary(state_record, "metadata"))
+			state_record["metadata"] = _merge_metadata(
+				{},
+				GFVariantData.get_option_dictionary(state_record, "metadata")
+			)
 			state_trace[state_index] = state_record
 		operation["state_trace"] = state_trace
 		_operations[operation_index] = operation
 	for incident_index: int in range(_incidents.size()):
 		var incident: Dictionary = _incidents[incident_index]
-		incident["metadata"] = _merge_metadata({}, GFVariantData.get_option_dictionary(incident, "metadata"))
+		incident["metadata"] = _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(incident, "metadata")
+		)
 		_incidents[incident_index] = incident
 	for sample_id: Variant in _sample_stats.keys():
 		var stat: Dictionary = GFVariantData.as_dictionary(_sample_stats[sample_id])
-		stat["metadata"] = _merge_metadata({}, GFVariantData.get_option_dictionary(stat, "metadata"))
+		stat["metadata"] = _merge_metadata(
+			{},
+			GFVariantData.get_option_dictionary(stat, "metadata")
+		)
 		_sample_stats[sample_id] = stat
 
 
+## 将状态轨迹修剪到配置上限；非正上限会清空全部条目。
+## [br]
+## @api private
+## [br]
 func _trim_state_trace(state_trace: Array[Dictionary]) -> void:
 	if max_state_trace_entries <= 0:
 		state_trace.clear()
@@ -1840,6 +2541,10 @@ func _trim_state_trace(state_trace: Array[Dictionary]) -> void:
 		state_trace.pop_front()
 
 
+## 保留 warning/error/critical 严重度，其他输入归一为 info。
+## [br]
+## @api private
+## [br]
 func _normalize_severity(severity: StringName) -> StringName:
 	match severity:
 		SEVERITY_WARNING, SEVERITY_ERROR, SEVERITY_CRITICAL:
@@ -1848,22 +2553,44 @@ func _normalize_severity(severity: StringName) -> StringName:
 			return SEVERITY_INFO
 
 
+## 保留已知非终结和终结状态；未知值归一为 running。
+## [br]
+## @api private
+## [br]
 func _normalize_state_status(status: StringName) -> StringName:
 	match status:
-		STATE_PENDING, STATE_RUNNING, STATE_WAITING_FOR_USER, STATE_RETRYING, STATE_SUCCEEDED, STATE_FAILED, STATE_CANCELLED:
+		STATE_PENDING, \
+		STATE_RUNNING, \
+		STATE_WAITING_FOR_USER, \
+		STATE_RETRYING, \
+		STATE_SUCCEEDED, \
+		STATE_FAILED, \
+		STATE_CANCELLED:
 			return status
 		_:
 			return STATE_RUNNING
 
 
+## 成功时返回 completed，失败时返回 failed。
+## [br]
+## @api private
+## [br]
 func _get_default_terminal_operation_state(success: bool) -> StringName:
 	return &"completed" if success else &"failed"
 
 
+## 成功时返回 STATE_SUCCEEDED，失败时返回 STATE_FAILED。
+## [br]
+## @api private
+## [br]
 func _get_default_terminal_state_status(success: bool) -> StringName:
 	return STATE_SUCCEEDED if success else STATE_FAILED
 
 
+## 接受 completed/failed/cancelled 终态，未知值按 success 选择默认终态。
+## [br]
+## @api private
+## [br]
 func _normalize_terminal_operation_state(terminal_state: StringName, success: bool) -> StringName:
 	match terminal_state:
 		&"completed", &"failed", &"cancelled":
@@ -1872,6 +2599,10 @@ func _normalize_terminal_operation_state(terminal_state: StringName, success: bo
 			return _get_default_terminal_operation_state(success)
 
 
+## 接受 succeeded/failed/cancelled 状态，未知值按 success 选择默认状态。
+## [br]
+## @api private
+## [br]
 func _normalize_terminal_state_status(terminal_state_status: StringName, success: bool) -> StringName:
 	match terminal_state_status:
 		STATE_SUCCEEDED, STATE_FAILED, STATE_CANCELLED:
@@ -1880,6 +2611,10 @@ func _normalize_terminal_state_status(terminal_state_status: StringName, success
 			return _get_default_terminal_state_status(success)
 
 
+## 将严重度映射到 critical/error/warning 或默认 ok 状态文本。
+## [br]
+## @api private
+## [br]
 func _severity_to_status(severity: StringName) -> StringName:
 	match severity:
 		SEVERITY_CRITICAL:
@@ -1892,12 +2627,20 @@ func _severity_to_status(severity: StringName) -> StringName:
 			return &"ok"
 
 
+## 按内部等级取两个状态中优先级较高者；等级相同则保留 left。
+## [br]
+## @api private
+## [br]
 func _max_status(left: StringName, right: StringName) -> StringName:
 	if _status_rank(right) > _status_rank(left):
 		return right
 	return left
 
 
+## 返回 critical、error、warning 的优先级 3、2、1，其他状态返回 0。
+## [br]
+## @api private
+## [br]
 func _status_rank(status: StringName) -> int:
 	match status:
 		&"critical":
@@ -1910,13 +2653,28 @@ func _status_rank(status: StringName) -> int:
 			return 0
 
 
+## 仅在阈值非负且时长达到阈值时将操作判为慢操作。
+## [br]
+## @api private
+## [br]
 func _is_slow_operation_duration(duration_ms: float) -> bool:
 	return slow_operation_threshold_ms >= 0.0 and duration_ms >= slow_operation_threshold_ms
 
 
+## 将 Unix 秒时间戳转换为带时区偏移的日期时间文本。
+## [br]
+## @api private
+## [br]
 func _datetime_from_unix(timestamp_unix: float) -> String:
-	return Time.get_datetime_string_from_unix_time(int(timestamp_unix), true)
+	return Time.get_datetime_string_from_unix_time(
+		int(timestamp_unix),
+		true
+	)
 
 
+## 将一行文本追加到打包字符串数组。
+## [br]
+## @api private
+## [br]
 func _append_line(lines: PackedStringArray, value: String) -> void:
 	var _appended: bool = lines.append(value)

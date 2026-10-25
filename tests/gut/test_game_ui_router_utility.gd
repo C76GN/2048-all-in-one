@@ -33,11 +33,43 @@ const EXPECTED_UI_ROUTE_RESOURCE_KEYS: Array[String] = [
 
 # --- 测试用例 ---
 
+func test_local_ui_host_binds_and_releases_only_its_test_context() -> void:
+	var architecture: GFArchitecture = GFArchitecture.new()
+	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
+	assert_true(context.is_context_available())
+	assert_false(context.is_context_ready())
+	await architecture.register_utility(GFUIUtility, ui_utility)
+	assert_true(await architecture.init(), "显式局部 UI host 应允许架构正常初始化。")
+	assert_true(context.is_context_ready())
+	assert_same(await context.wait_until_ready(), architecture)
+
+	var popup_root: CanvasLayer = ui_utility.get_layer_root(GFUIUtility.Layer.POPUP)
+	assert_not_null(popup_root)
+	if popup_root != null:
+		assert_true(context.is_ancestor_of(popup_root), "UI 层应由已绑定的业务 Context 承载。")
+	var controller: GFController = GFController.new()
+	context.add_child(controller)
+	assert_same(controller.get_architecture_or_null(), architecture)
+
+	remove_child(context)
+	assert_false(context.is_context_available())
+	assert_null(controller.get_architecture_or_null(), "来源离树后不得回退到全局架构。")
+	assert_false(architecture.is_disposed(), "测试 Context 不拥有借入架构的销毁权。")
+	architecture.dispose()
+	await get_tree().process_frame
+
+
 func test_game_ui_router_registers_project_panel_routes() -> void:
 	var architecture: GFArchitecture = GFArchitecture.new()
 	var asset_utility: GFAssetUtility = GFAssetUtility.new()
 	var resolver: GFResourceResolverUtility = GFResourceResolverUtility.new()
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var catalog: ProjectResourceCatalogUtility = ProjectResourceCatalogUtility.new()
 	var ui_router: GameUiRouterUtility = GameUiRouterUtility.new()
 
@@ -468,6 +500,9 @@ func test_game_ui_router_uses_ui_route_registry_order() -> void:
 	var asset_utility: GFAssetUtility = GFAssetUtility.new()
 	var resolver: GFResourceResolverUtility = GFResourceResolverUtility.new()
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var catalog: ProjectResourceCatalogUtility = ProjectResourceCatalogUtility.new()
 	var ui_router: GameUiRouterUtility = GameUiRouterUtility.new()
 
@@ -494,6 +529,9 @@ func test_game_ui_router_registers_asset_group_paths_when_utility_is_ready() -> 
 	var asset_utility: GFAssetUtility = GFAssetUtility.new()
 	var resolver: GFResourceResolverUtility = GFResourceResolverUtility.new()
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var catalog: ProjectResourceCatalogUtility = ProjectResourceCatalogUtility.new()
 	var ui_router: GameUiRouterUtility = GameUiRouterUtility.new()
 
@@ -523,6 +561,9 @@ func test_game_ui_router_registers_resolver_resource_keys_when_utility_is_ready(
 	var asset_utility: GFAssetUtility = GFAssetUtility.new()
 	var resolver: GFResourceResolverUtility = GFResourceResolverUtility.new()
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var catalog: ProjectResourceCatalogUtility = ProjectResourceCatalogUtility.new()
 	var ui_router: GameUiRouterUtility = GameUiRouterUtility.new()
 
@@ -561,6 +602,9 @@ func _make_live_router_stack() -> _RouterTestStack:
 	var stack: _RouterTestStack = _RouterTestStack.new()
 	stack.architecture = GFArchitecture.new()
 	stack.ui_utility = GFUIUtility.new()
+	stack.context = TestArchitectureContext.create_ui_host(
+		self, stack.architecture, stack.ui_utility
+	)
 	stack.ui_router = GameUiRouterUtility.new()
 	await stack.architecture.register_utility(
 		GFResourceBroker,
@@ -589,17 +633,6 @@ func _make_live_router_stack() -> _RouterTestStack:
 		GameUiRouterUtility
 	)
 	await stack.architecture.init()
-	stack.context = TestArchitectureContext.new()
-	stack.context.test_architecture = stack.architecture
-	add_child_autoqfree(stack.context)
-	for layer: int in [
-		GFUIUtility.Layer.HUD,
-		GFUIUtility.Layer.POPUP,
-		GFUIUtility.Layer.TOP,
-	]:
-		var layer_root: CanvasLayer = stack.ui_utility.get_layer_root(layer)
-		if is_instance_valid(layer_root) and layer_root.get_parent() != stack.context:
-			layer_root.reparent(stack.context)
 	return stack
 
 

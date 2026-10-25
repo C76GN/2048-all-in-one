@@ -16,6 +16,10 @@ extends RefCounted
 
 # --- 私有变量 ---
 
+## 按序列化 scope key 保存各作用域的 sections 与 dirty_sections 记录。
+## [br]
+## @api private
+## [br]
 var _scopes: Dictionary = {}
 
 
@@ -40,7 +44,12 @@ var _scopes: Dictionary = {}
 ## @schema scope_id: Variant，建议使用 String、StringName 或 int 等稳定值。
 ## [br]
 ## @schema data: Dictionary，调用方定义的分区载荷。
-func write_section(scope_id: Variant, section_id: StringName, data: Dictionary, mark_dirty: bool = true) -> bool:
+func write_section(
+	scope_id: Variant,
+	section_id: StringName,
+	data: Dictionary,
+	mark_dirty: bool = true
+) -> bool:
 	if section_id == &"":
 		return false
 
@@ -83,10 +92,21 @@ func merge_section(
 	mark_dirty: bool = true
 ) -> Dictionary:
 	var current: Dictionary = read_section(scope_id, section_id)
-	current.merge(patch.duplicate(true), true)
+	current.merge(
+		patch.duplicate(true),
+		true
+	)
 	if deep:
-		current = _deep_merge_dictionaries(read_section(scope_id, section_id), patch)
-	var _write_ok: bool = write_section(scope_id, section_id, current, mark_dirty)
+		current = _deep_merge_dictionaries(
+			read_section(scope_id, section_id),
+			patch
+		)
+	var _write_ok: bool = write_section(
+		scope_id,
+		section_id,
+		current,
+		mark_dirty
+	)
 	return current.duplicate(true)
 
 
@@ -107,7 +127,11 @@ func merge_section(
 ## @schema scope_id: Variant，建议使用 String、StringName 或 int 等稳定值。
 ## [br]
 ## @schema return: Dictionary，调用方定义的分区载荷。
-func read_section(scope_id: Variant, section_id: StringName, duplicate_value: bool = true) -> Dictionary:
+func read_section(
+	scope_id: Variant,
+	section_id: StringName,
+	duplicate_value: bool = true
+) -> Dictionary:
 	var record: Dictionary = _get_scope_record(scope_id)
 	if record.is_empty():
 		return {}
@@ -273,13 +297,26 @@ func mark_clean(scope_id: Variant, section_ids: PackedStringArray = PackedString
 ## @schema scope_id: Variant，建议使用 String、StringName 或 int 等稳定值。
 ## [br]
 ## @schema payload: Dictionary，包含 sections 字段或直接为 Dictionary[StringName, Dictionary]。
-func apply_payload(scope_id: Variant, payload: Dictionary, mark_dirty: bool = false) -> int:
-	var sections_value: Variant = GFVariantData.get_option_value(payload, "sections", payload)
+func apply_payload(
+	scope_id: Variant,
+	payload: Dictionary,
+	mark_dirty: bool = false
+) -> int:
+	var sections_value: Variant = GFVariantData.get_option_value(
+		payload,
+		"sections",
+		payload
+	)
 	var sections: Dictionary = GFVariantData.to_dictionary(sections_value)
 	var count: int = 0
 	for section_key: Variant in sections.keys():
 		var section_id: StringName = GFVariantData.to_string_name(section_key)
-		if write_section(scope_id, section_id, GFVariantData.get_option_dictionary(sections, section_key), mark_dirty):
+		if write_section(
+			scope_id,
+			section_id,
+			GFVariantData.get_option_dictionary(sections, section_key),
+			mark_dirty
+		):
 			count += 1
 	return count
 
@@ -371,6 +408,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 返回作用域记录；不存在时创建并保存原 scope_id 副本及空分区/脏标记字典。
+## [br]
+## @api private
+## [br]
 func _get_or_create_scope_record(scope_id: Variant) -> Dictionary:
 	var key: String = _make_scope_key(scope_id)
 	if not _scopes.has(key):
@@ -382,26 +423,51 @@ func _get_or_create_scope_record(scope_id: Variant) -> Dictionary:
 	return GFVariantData.as_dictionary(_scopes[key])
 
 
+## 按 scope key 读取记录；作用域不存在时返回空字典。
+## [br]
+## @api private
+## [br]
 func _get_scope_record(scope_id: Variant) -> Dictionary:
-	return GFVariantData.as_dictionary(_scopes.get(_make_scope_key(scope_id), {}))
+	return GFVariantData.as_dictionary(
+		_scopes.get(
+			_make_scope_key(scope_id),
+			{}
+		)
+	)
 
 
+## 确保记录含有 Dictionary sections 字段并返回该分区映射。
+## [br]
+## @api private
+## [br]
 func _get_record_sections(record: Dictionary) -> Dictionary:
 	if not record.has("sections") or not (record["sections"] is Dictionary):
 		record["sections"] = {}
 	return GFVariantData.as_dictionary(record["sections"])
 
 
+## 确保记录含有 Dictionary dirty_sections 字段并返回脏分区映射。
+## [br]
+## @api private
+## [br]
 func _get_record_dirty_sections(record: Dictionary) -> Dictionary:
 	if not record.has("dirty_sections") or not (record["dirty_sections"] is Dictionary):
 		record["dirty_sections"] = {}
 	return GFVariantData.as_dictionary(record["dirty_sections"])
 
 
+## 以 Godot var_to_str 序列化值作为内部作用域字典键。
+## [br]
+## @api private
+## [br]
 func _make_scope_key(scope_id: Variant) -> String:
 	return var_to_str(scope_id)
 
 
+## 将字典键转换为文本并排序后返回 PackedStringArray。
+## [br]
+## @api private
+## [br]
 func _dictionary_keys_to_sorted_strings(dictionary: Dictionary) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for key: Variant in dictionary.keys():
@@ -410,11 +476,19 @@ func _dictionary_keys_to_sorted_strings(dictionary: Dictionary) -> PackedStringA
 	return result
 
 
+## 从 base 深拷贝后递归合并双方同键的嵌套字典，其余 patch 值经 Variant helper 复制。
+## [br]
+## @api private
+## [br]
 func _deep_merge_dictionaries(base: Dictionary, patch: Dictionary) -> Dictionary:
 	var result: Dictionary = base.duplicate(true)
 	for key: Variant in patch.keys():
 		var patch_value: Variant = patch[key]
-		if result.has(key) and result[key] is Dictionary and patch_value is Dictionary:
+		if (
+			result.has(key)
+			and result[key] is Dictionary
+			and patch_value is Dictionary
+		):
 			result[key] = _deep_merge_dictionaries(
 				GFVariantData.to_dictionary(result[key]),
 				GFVariantData.to_dictionary(patch_value)

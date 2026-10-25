@@ -55,7 +55,7 @@ const _MIN_PROJECTED_CELL_DETAIL_SIZE: float = 12.0
 ## 玩家可达的持久化/自定义棋盘契约最多 256 格。表现层只为这一有界窗口
 ## 分配 Control 节点；更大的通用拓扑必须先采用分块或自绘渲染。
 const _MAX_VISIBLE_NODE_COUNT: int = 256
-const _TILE_POOL_PREWARM_BUDGET_MSEC: float = 2.0
+const _POOL_PREWARM_BATCH_SIZE: int = 16
 
 
 # --- 导出变量 ---
@@ -100,6 +100,14 @@ var _is_rebuilding_visuals: bool = false
 
 var _log: GFLogUtility
 var _pool: GFObjectPoolUtility
+## 本控制器持有每次借用的 Lease；裸节点仅作为表现索引。
+var _node_leases: Dictionary[int, GFObjectPoolLease] = {}
+var _visual_revision: int = 0
+var _visual_sync_running: bool = false
+var _visual_sync_pending: bool = false
+var _visual_sync_snap_pending: bool = false
+var _animation_preparation_running: bool = false
+var _pending_animation_payloads: Array = []
 var _animation_utility: GameBoardAnimationUtility
 var _ui_motion_utility: GameUiMotionUtility
 
@@ -180,6 +188,7 @@ func setup(
 	p_tile_visual_theme: TileVisualTheme,
 	p_game_background: ColorRect
 ) -> void:
+	cancel_pending_visual_preparation()
 	# 清理上一局遗留的方块节点和映射，防止幽灵方块
 	var old_tile_count: int = 0
 	for child: Node in board_container.get_children():
@@ -206,7 +215,7 @@ func setup(
 		board_motion_backdrop.reset_feedback()
 
 	# GridModel 的逻辑初始化由 GameInitSystem 完成。首轮可见节点先在隐藏状态下
-	# 通过 GF 对象池预算化预热，再一次性同步并揭示，避免冷实例化空窗和半成品闪烁。
+	# 通过 GF 对象池分批预热与异步借用，再一次性同步并揭示，避免冷实例化空窗和半成品闪烁。
 	_setup_generation += 1
 	var setup_generation: int = _setup_generation
 	_initial_reveal_pending = true
@@ -236,31 +245,71 @@ func set_visible_world_rect(
 	_visible_world_rect = visible_world_rect
 	_world_view_scale = maxf(world_view_scale, 0.0001)
 	_has_visible_world_rect = true
+	@warning_ignore("missing_await")
 	_sync_visible_region()
 
 
 ## 在动画或模型事务结束后按当前可见区域重建窗口化节点集。
 func sync_visible_region() -> void:
+	@warning_ignore("missing_await")
 	_sync_visible_region()
+
+
+## 输入策略同时观察节点准备与 Tween，避免异步借用期间误判棋盘空闲。
+func is_preparing_visuals() -> bool:
+	return (
+		_initial_reveal_pending
+		or _visual_sync_running
+		or _animation_preparation_running
+		or _is_rebuilding_visuals
+	)
+
+
+## 使旧借用结果失效；成功但过期的 Lease 由借用入口立即归还。
+func cancel_pending_visual_preparation() -> void:
+	_visual_revision += 1
+	_pending_animation_payloads.clear()
+	_visual_sync_pending = false
+	_is_rebuilding_visuals = false
+	for lease: GFObjectPoolLease in _node_leases.values():
+		var node: Node = lease.get_node()
+		if node is Tile:
+			var tile: Tile = node
+			if (
+				tile.has_meta(RELEASE_TOKEN_META)
+				and tile.get_meta(RELEASE_TOKEN_META) is RefCounted
+			):
+				# 已移出视觉映射的撤回退场节点不能依赖被取消 Tween 的 finished。
+				_release_visual_tile(tile)
+			else:
+				tile.reset_animation_state()
 
 
 ## 取消旧动画后原地校准可见方块，不经过整盘释放与重新获取。
 ##
 ## 该入口只用于实时输入重定向：模型已经提交，表现节点需要立即吸附到模型事实。
 func snap_visuals_to_model_state() -> void:
-	if _is_rebuilding_visuals:
-		return
+	cancel_pending_visual_preparation()
 	if not is_instance_valid(model) or not is_instance_valid(model.topology):
 		return
-	_is_rebuilding_visuals = true
+	# 已有节点立即吸附；缺失节点经异步 Lease 正常补齐。
 	var visible_cells: Array[Vector2i] = _get_visible_cells()
-	_sync_grid_cells(visible_cells)
-	_sync_visual_tiles(visible_cells, true)
-	_is_rebuilding_visuals = false
+	for tile_data_value: Variant in _visual_map.keys():
+		if not tile_data_value is TileState:
+			continue
+		var tile_data: TileState = tile_data_value
+		var tile: Tile = _get_visual_tile(tile_data)
+		var cell: Vector2i = _find_tile_cell_in_visible_cells(tile_data, visible_cells)
+		if is_instance_valid(tile) and cell.x >= 0:
+			_apply_visual_tile_state(tile, tile_data)
+			tile.position = _grid_to_pixel_center(cell)
+	@warning_ignore("missing_await")
+	_sync_visible_region(true)
 
 
 ## 清理所有视觉方块节点并重置映射表，通常在撤回动画启动前调用。
 func clear_visual_tiles() -> void:
+	cancel_pending_visual_preparation()
 	for child: Node in board_container.get_children():
 		if child is Tile:
 			var tile_child: Tile = child
@@ -346,7 +395,7 @@ func play_turn_feedback(turn_result: TurnResult) -> void:
 ## 从快照恢复。
 ## @param snapshot: 包含棋盘状态的字典。
 func restore_from_snapshot(snapshot: Dictionary) -> void:
-	var _restore_tweens: Array[Tween] = _restore_from_snapshot(snapshot, {})
+	var _restore_tweens: Array[Tween] = await _restore_from_snapshot(snapshot, {})
 
 
 ## 从快照恢复，并从撤回前的位置播放非阻塞过渡。
@@ -361,7 +410,7 @@ func restore_from_snapshot_with_reverse_animation(
 	motion_profile: GameTileMotionProfile = null,
 	feedback_budget: GameFeedbackBudget = null
 ) -> Array[Tween]:
-	return _restore_from_snapshot(
+	return await _restore_from_snapshot(
 		snapshot,
 		reverse_target_map,
 		motion_profile,
@@ -386,6 +435,7 @@ func _live_expand(new_size: int) -> void:
 	var next_topology: BoardTopology = BoardTopology.create_rectangle(Vector2i(new_size, new_size))
 	if not model.replace_topology(next_topology):
 		return
+	@warning_ignore("missing_await")
 	_animate_expansion(old_size, new_size)
 	send_simple_event(EventNames.BOARD_RESIZED, new_size)
 
@@ -396,11 +446,14 @@ func _restore_from_snapshot(
 	motion_profile: GameTileMotionProfile = null,
 	feedback_budget: GameFeedbackBudget = null
 ) -> Array[Tween]:
+	cancel_pending_visual_preparation()
+	var revision: int = _visual_revision
 	_is_rebuilding_visuals = true
 	var animation_tweens: Array[Tween] = []
 	var current_tiles: Array[Tile] = []
 	for child: Node in board_container.get_children():
-		if child is Tile:
+		# release 已撤销使用权，但安全点离树可能尚未发生。
+		if child is Tile and _has_node_lease(child):
 			var tile_child: Tile = child
 			current_tiles.append(tile_child)
 
@@ -428,11 +481,15 @@ func _restore_from_snapshot(
 		return animation_tweens
 	_update_board_layout()
 	var visible_cells: Array[Vector2i] = _get_visible_cells()
-	_sync_grid_cells(visible_cells)
+	await _sync_grid_cells(visible_cells)
+	if not _is_visual_revision_current(revision):
+		return animation_tweens
 	var visible_cell_lookup: Dictionary = {}
 	for visible_cell: Vector2i in visible_cells:
 		visible_cell_lookup[visible_cell] = true
 
+	var completions: Array[GFAsyncCompletion] = []
+	var restored_tiles: Array[Dictionary] = []
 	var tiles_data: Array = GFVariantData.to_array(snapshot.get(&"tiles", snapshot.get("tiles", [])))
 	for raw_tile_data_snapshot: Variant in tiles_data:
 		if not raw_tile_data_snapshot is Dictionary:
@@ -452,14 +509,21 @@ func _restore_from_snapshot(
 				_log.error(_LOG_TAG, "模型缺少快照位置 %s 对应的 TileState。" % pos)
 			continue
 
-		var new_tile: Tile = _create_visual_tile(tile_data)
+		var completion: GFAsyncCompletion = GFAsyncCompletion.new()
+		completions.append(completion)
+		restored_tiles.append({&"tile_data": tile_data, &"pos": pos, &"start": start_grid_pos})
+		@warning_ignore("missing_await")
+		_prepare_visual_tile(tile_data, pos, start_grid_pos, revision, completion)
+	await _wait_for_visual_preparations(completions)
+	if not _is_visual_revision_current(revision):
+		return animation_tweens
+	for restored: Dictionary in restored_tiles:
+		var tile_data: TileState = restored[&"tile_data"]
+		var pos: Vector2i = restored[&"pos"]
+		var start_grid_pos: Vector2i = restored[&"start"]
+		var new_tile: Tile = _get_visual_tile(tile_data)
 		if not is_instance_valid(new_tile):
 			continue
-		_visual_map[tile_data] = new_tile
-		new_tile.position = _grid_to_pixel_center(start_grid_pos)
-		new_tile.scale = Vector2.ONE
-		new_tile.rotation_degrees = 0
-
 		if start_grid_pos != pos:
 			var move_tween: Tween = new_tile.animate_move(
 				_grid_to_pixel_center(pos),
@@ -477,6 +541,8 @@ func _cleanup_listeners() -> void:
 	if _is_cleaned_up:
 		return
 	_is_cleaned_up = true
+	cancel_pending_visual_preparation()
+	_release_all_node_leases()
 	_setup_generation += 1
 	_pending_reveal_cells.clear()
 	_pending_reveal_generation = 0
@@ -583,9 +649,8 @@ func _get_theme_utility() -> GameThemeUtility:
 func _create_visual_tile(tile_data: TileState) -> Tile:
 	if tile_data == null:
 		return null
-	var new_tile: Tile = _acquire_visual_tile()
+	var new_tile: Tile = await _acquire_visual_tile()
 	if not is_instance_valid(new_tile):
-		push_error("[GameBoardController] 方块场景必须实例化为 Tile。")
 		return null
 
 	_apply_visual_tile_state(new_tile, tile_data, true)
@@ -648,33 +713,97 @@ func _get_tile_visual_style(family_id: StringName) -> TileVisualFamilyStyle:
 	return tile_visual_theme.get_family_style(family_id)
 
 
-func _acquire_visual_tile() -> Tile:
-	if not is_instance_valid(_pool):
-		push_error("[GameBoardController] GFObjectPoolUtility 不可用。")
-		return null
-	var tile_node: Node = _pool.acquire(TileScene, board_container)
+func _is_visual_revision_current(revision: int) -> bool:
+	return revision == _visual_revision and not _is_cleaned_up and is_inside_tree()
 
+
+func _has_node_lease(node: Node) -> bool:
+	if not is_instance_valid(node):
+		return false
+	var lease: GFObjectPoolLease = _get_node_lease(node)
+	return lease != null and lease.get_node() == node
+
+
+func _get_node_lease(node: Node) -> GFObjectPoolLease:
+	if not is_instance_valid(node):
+		return null
+	var lease_value: Variant = _node_leases.get(node.get_instance_id())
+	if lease_value is GFObjectPoolLease:
+		var lease: GFObjectPoolLease = lease_value
+		return lease
+	return null
+
+
+func _acquire_node_lease(scene: PackedScene) -> Node:
+	if not is_instance_valid(_pool) or not is_instance_valid(board_container):
+		return null
+	var revision: int = _visual_revision
+	var result: GFObjectPoolAcquireResult = await _pool.acquire(
+		scene,
+		board_container,
+		self
+	)
+	if not result.is_successful():
+		return null
+	var lease: GFObjectPoolLease = result.get_lease()
+	var node: Node = lease.get_node()
+	if not _is_visual_revision_current(revision) or not is_instance_valid(node):
+		var _stale_released: bool = lease.release()
+		return null
+	_node_leases[node.get_instance_id()] = lease
+	return node
+
+
+func _release_node_lease(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
+	var node_id: int = node.get_instance_id()
+	var lease: GFObjectPoolLease = _get_node_lease(node)
+	if lease == null:
+		return
+	var _erased: bool = _node_leases.erase(node_id)
+	var _released: bool = lease.release()
+
+
+func _release_all_node_leases() -> void:
+	for lease: GFObjectPoolLease in _node_leases.values():
+		var node: Node = lease.get_node()
+		if node is Tile:
+			var tile: Tile = node
+			tile.reset_animation_state()
+			tile.visible = false
+		elif node is Control:
+			var cell: Control = node
+			_kill_grid_cell_intro_tween(cell)
+			cell.visible = false
+		var _released: bool = lease.release()
+	_node_leases.clear()
+	_visual_map.clear()
+	_grid_cell_map.clear()
+
+
+func _acquire_visual_tile() -> Tile:
+	var tile_node: Node = await _acquire_node_lease(TileScene)
 	if tile_node is Tile:
 		var tile: Tile = tile_node
 		tile.visible = true
 		return tile
-
 	if is_instance_valid(tile_node):
-		tile_node.queue_free()
+		push_error("[GameBoardController] 方块场景必须实例化为 Tile。")
+		_release_node_lease(tile_node)
 	return null
 
 
 func _release_visual_tile(tile: Tile) -> void:
 	if not is_instance_valid(tile):
 		return
-
+	var lease: GFObjectPoolLease = _get_node_lease(tile)
+	if lease == null or lease.get_node() != tile:
+		return
 	tile.reset_animation_state()
 	tile.set_meta(RELEASE_TOKEN_META, 0)
-	if not is_instance_valid(_pool):
-		push_error("[GameBoardController] GFObjectPoolUtility 不可用，无法归还 Tile。")
-		return
-	_pool.release(tile, TileScene)
 	tile.visible = false
+	_release_node_lease(tile)
 
 
 func _animate_release_visual_tile(
@@ -859,17 +988,30 @@ func _apply_board_background_style() -> void:
 	board_background.add_theme_stylebox_override("panel", panel_style)
 
 
-func _sync_visible_region() -> void:
-	if _initial_reveal_pending:
+func _sync_visible_region(snap_existing: bool = false) -> void:
+	_visual_sync_pending = true
+	_visual_sync_snap_pending = _visual_sync_snap_pending or snap_existing
+	if _initial_reveal_pending or _visual_sync_running or _is_rebuilding_visuals:
 		return
-	if _is_rebuilding_visuals:
-		return
-	if not is_instance_valid(model) or not is_instance_valid(model.topology):
-		return
-	var visible_cells: Array[Vector2i] = _get_visible_cells()
-	_sync_grid_cells(visible_cells)
-	if not is_instance_valid(_animation_utility) or not _animation_utility.is_busy():
-		_sync_visual_tiles(visible_cells)
+	_visual_sync_running = true
+	while _visual_sync_pending and not _is_cleaned_up:
+		_visual_sync_pending = false
+		var should_snap: bool = _visual_sync_snap_pending
+		_visual_sync_snap_pending = false
+		if not is_instance_valid(model) or not is_instance_valid(model.topology):
+			break
+		var revision: int = _visual_revision
+		var visible_cells: Array[Vector2i] = _get_visible_cells()
+		await _sync_grid_cells(visible_cells)
+		if not _is_visual_revision_current(revision):
+			continue
+		# 只观察实际动画队列，不能把本同步任务算作自身的阻塞条件。
+		if (
+			not _animation_preparation_running
+			and (not is_instance_valid(_animation_utility) or not _animation_utility.is_animation_queue_busy())
+		):
+			await _sync_visual_tiles(visible_cells, should_snap)
+	_visual_sync_running = false
 
 
 func _queue_visible_region_reveal(
@@ -906,8 +1048,19 @@ func _prepare_visible_region_and_reveal(
 		or not is_instance_valid(board_container)
 	):
 		return
+	while (
+		_is_rebuilding_visuals
+		and setup_generation == _setup_generation
+		and not _is_cleaned_up
+		and is_inside_tree()
+	):
+		await get_tree().process_frame
+	if setup_generation != _setup_generation or _is_cleaned_up or not is_inside_tree():
+		return
 	_initial_reveal_pending = false
-	_sync_visible_region()
+	await _sync_visible_region()
+	if setup_generation != _setup_generation or _is_cleaned_up:
+		return
 	_play_board_intro()
 
 
@@ -936,11 +1089,10 @@ func _prewarm_scene_pool(scene: PackedScene, required_count: int) -> void:
 	var missing_count: int = maxi(required_count - available_count, 0)
 	if missing_count <= 0:
 		return
-	await _pool.prewarm_async_budget(
+	var _result: GFObjectPoolPrewarmResult = await _pool.prewarm(
 		scene,
-		board_container,
 		missing_count,
-		_TILE_POOL_PREWARM_BUDGET_MSEC
+		_POOL_PREWARM_BATCH_SIZE
 	)
 
 
@@ -978,6 +1130,7 @@ func _get_visible_cells() -> Array[Vector2i]:
 
 
 func _sync_grid_cells(visible_cells: Array[Vector2i]) -> void:
+	var revision: int = _visual_revision
 	var desired_cells: Dictionary = {}
 	for cell: Vector2i in visible_cells:
 		desired_cells[cell] = true
@@ -990,23 +1143,46 @@ func _sync_grid_cells(visible_cells: Array[Vector2i]) -> void:
 		var _cell_erased: bool = _grid_cell_map.erase(stale_cell)
 		_release_grid_cell(stale_control)
 
+	var completions: Array[GFAsyncCompletion] = []
 	for cell: Vector2i in visible_cells:
 		if _grid_cell_map.has(cell):
 			continue
-		var cell_instance: Control = _acquire_grid_cell()
-		if not is_instance_valid(cell_instance):
-			continue
-		cell_instance.size = Vector2.ONE * CELL_SIZE
-		cell_instance.position = Vector2(cell) * (CELL_SIZE + SPACING)
-		cell_instance.z_index = GRID_CELL_Z_INDEX
-		_style_grid_cell(cell_instance)
-		_grid_cell_map[cell] = cell_instance
+		var completion: GFAsyncCompletion = GFAsyncCompletion.new()
+		completions.append(completion)
+		@warning_ignore("missing_await")
+		_prepare_grid_cell(cell, revision, completion)
+	await _wait_for_visual_preparations(completions)
+
+
+func _prepare_grid_cell(
+	cell: Vector2i,
+	revision: int,
+	completion: GFAsyncCompletion
+) -> void:
+	var cell_instance: Control = await _acquire_grid_cell()
+	if _is_visual_revision_current(revision) and is_instance_valid(cell_instance):
+		if _grid_cell_map.has(cell):
+			_release_grid_cell(cell_instance)
+		else:
+			cell_instance.size = Vector2.ONE * CELL_SIZE
+			cell_instance.position = Vector2(cell) * (CELL_SIZE + SPACING)
+			cell_instance.z_index = GRID_CELL_Z_INDEX
+			_style_grid_cell(cell_instance)
+			_grid_cell_map[cell] = cell_instance
+	var _completed: bool = completion.succeed()
+
+
+func _wait_for_visual_preparations(completions: Array[GFAsyncCompletion]) -> void:
+	for completion: GFAsyncCompletion in completions:
+		if not completion.is_completed():
+			await completion.completed
 
 
 func _sync_visual_tiles(
 	visible_cells: Array[Vector2i],
 	snap_existing: bool = false
 ) -> void:
+	var revision: int = _visual_revision
 	var desired_tiles: Dictionary = {}
 	for cell: Vector2i in visible_cells:
 		var tile_data: TileState = model.get_tile(cell)
@@ -1022,25 +1198,40 @@ func _sync_visual_tiles(
 			var _tile_erased: bool = _visual_map.erase(stale_tile_data)
 			_release_visual_tile(stale_tile)
 
+	var completions: Array[GFAsyncCompletion] = []
 	for tile_data_value: Variant in desired_tiles.keys():
 		if not tile_data_value is TileState:
 			continue
 		var tile_data: TileState = tile_data_value
-		var tile_cell_value: Variant = desired_tiles[tile_data]
-		if not tile_cell_value is Vector2i:
-			continue
-		var tile_cell: Vector2i = tile_cell_value
+		var tile_cell: Vector2i = desired_tiles[tile_data]
 		var existing_tile: Tile = _get_visual_tile(tile_data)
 		if is_instance_valid(existing_tile):
 			if snap_existing:
 				_apply_visual_tile_state(existing_tile, tile_data)
 				existing_tile.position = _grid_to_pixel_center(tile_cell)
 			continue
-		var tile: Tile = _create_visual_tile(tile_data)
-		if not is_instance_valid(tile):
-			continue
-		tile.position = _grid_to_pixel_center(tile_cell)
-		_visual_map[tile_data] = tile
+		var completion: GFAsyncCompletion = GFAsyncCompletion.new()
+		completions.append(completion)
+		@warning_ignore("missing_await")
+		_prepare_visual_tile(tile_data, tile_cell, tile_cell, revision, completion)
+	await _wait_for_visual_preparations(completions)
+
+
+func _prepare_visual_tile(
+	tile_data: TileState,
+	tile_cell: Vector2i,
+	start_cell: Vector2i,
+	revision: int,
+	completion: GFAsyncCompletion
+) -> void:
+	var tile: Tile = await _create_visual_tile(tile_data)
+	if _is_visual_revision_current(revision) and is_instance_valid(tile):
+		if model.get_tile(tile_cell) != tile_data or is_instance_valid(_get_visual_tile(tile_data)):
+			_release_visual_tile(tile)
+		else:
+			tile.position = _grid_to_pixel_center(start_cell)
+			_visual_map[tile_data] = tile
+	var _completed: bool = completion.succeed()
 
 
 func _clear_grid_cells() -> void:
@@ -1058,7 +1249,9 @@ func _animate_expansion(old_size: int, _new_size: int) -> void:
 	_complete_grid_cell_intro_motion()
 	var active_token: int = _expansion_token
 	_update_board_layout()
-	_sync_visible_region()
+	await _sync_visible_region()
+	if active_token != _expansion_token or _is_cleaned_up:
+		return
 	_expansion_tween = create_tween().set_parallel(true)
 	var _transition_result: Tween = _expansion_tween.set_trans(Tween.TRANS_BACK)
 	var _ease_result: Tween = _expansion_tween.set_ease(Tween.EASE_OUT)
@@ -1136,7 +1329,7 @@ func _style_grid_cell(cell_control: Control) -> void:
 func _acquire_grid_cell() -> Control:
 	if not is_instance_valid(_pool) or not is_instance_valid(grid_cell_scene):
 		return null
-	var cell_node: Node = _pool.acquire(grid_cell_scene, board_container)
+	var cell_node: Node = await _acquire_node_lease(grid_cell_scene)
 	if cell_node is Control:
 		var cell_control: Control = cell_node
 		cell_control.visible = true
@@ -1147,12 +1340,12 @@ func _acquire_grid_cell() -> Control:
 
 	if is_instance_valid(cell_node):
 		push_error("[GameBoardController] 棋盘背景格子场景必须实例化为 Control。")
-		_pool.release(cell_node, grid_cell_scene)
+		_release_node_lease(cell_node)
 	return null
 
 
 func _release_grid_cell(cell_control: Control) -> void:
-	if not is_instance_valid(cell_control):
+	if not _has_node_lease(cell_control):
 		return
 	_kill_grid_cell_intro_tween(cell_control)
 	if is_instance_valid(_ui_motion_utility):
@@ -1160,10 +1353,8 @@ func _release_grid_cell(cell_control: Control) -> void:
 	cell_control.scale = Vector2.ONE
 	cell_control.rotation = 0.0
 	cell_control.modulate = Color.WHITE
-	if not is_instance_valid(_pool):
-		cell_control.queue_free()
-		return
-	_pool.release(cell_control, grid_cell_scene)
+	cell_control.visible = false
+	_release_node_lease(cell_control)
 
 
 func _get_grid_cell_control(cell: Vector2i) -> Control:
@@ -1467,9 +1658,13 @@ func _ensure_animation_tile(tile_data: TileState, start_cell: Vector2i) -> Tile:
 	var existing_tile: Tile = _get_visual_tile(tile_data)
 	if is_instance_valid(existing_tile):
 		return existing_tile
-	var tile: Tile = _create_visual_tile(tile_data)
+	var tile: Tile = await _create_visual_tile(tile_data)
 	if not is_instance_valid(tile):
 		return null
+	existing_tile = _get_visual_tile(tile_data)
+	if is_instance_valid(existing_tile):
+		_release_visual_tile(tile)
+		return existing_tile
 	tile.position = _grid_to_pixel_center(start_cell)
 	tile.scale = Vector2.ONE
 	_visual_map[tile_data] = tile
@@ -1543,36 +1738,18 @@ func _build_animation_instructions(payload: Variant) -> Array[Dictionary]:
 	return result
 
 
-# --- 信号处理函数 ---
+func _drain_animation_preparations() -> void:
+	_animation_preparation_running = true
+	while not _pending_animation_payloads.is_empty() and not _is_cleaned_up:
+		var payload: Variant = _pending_animation_payloads.pop_front()
+		await _prepare_board_animation(payload)
+	_animation_preparation_running = false
+	if _visual_sync_pending:
+		call_deferred(&"sync_visible_region")
 
-## 接收撤回动画请求，播放平滑动画。
-func _on_board_undo_animation_requested(payload: Array) -> void:
-	if (
-		is_instance_valid(_animation_utility)
-		and _animation_utility.is_presentation_suppressed()
-	):
-		return
-	if payload.size() < 2:
-		return
-	var snapshot: Dictionary = GFVariantData.to_dictionary(payload[0])
-	var reverse_map: Dictionary = GFVariantData.to_dictionary(payload[1])
-	
-	if _log:
-		_log.debug(_LOG_TAG, "收到撤回动画请求。")
-	
-	var undo_action: BoardUndoAnimationAction = BoardUndoAnimationAction.new(snapshot, reverse_map, self)
-	if not is_instance_valid(_animation_utility):
-		push_error("[GameBoardController] GameBoardAnimationUtility 不可用，撤回动画被拒绝。")
-		return
-	var _undo_enqueued: bool = _animation_utility.enqueue(undo_action)
 
-## 接收到逻辑层的动画请求，将其包装为 Action 推入动画队列。
-func _on_board_animation_requested(payload: Variant) -> void:
-	if (
-		is_instance_valid(_animation_utility)
-		and _animation_utility.is_presentation_suppressed()
-	):
-		return
+func _prepare_board_animation(payload: Variant) -> void:
+	var revision: int = _visual_revision
 	var turn_result: TurnResult = payload if payload is TurnResult else null
 	var instructions: Array[Dictionary] = _build_animation_instructions(payload)
 	if instructions.is_empty():
@@ -1584,6 +1761,8 @@ func _on_board_animation_requested(payload: Variant) -> void:
 	for visible_cell: Vector2i in visible_cells:
 		visible_cell_lookup[visible_cell] = true
 	for raw_instr: Variant in instructions:
+		if not _is_visual_revision_current(revision):
+			return
 		if not raw_instr is Dictionary:
 			needs_visual_resync = true
 			continue
@@ -1603,7 +1782,9 @@ func _on_board_animation_requested(payload: Variant) -> void:
 				if not visible_cell_lookup.has(move_from) and not visible_cell_lookup.has(move_to):
 					_release_mapped_visual_tile(move_data)
 					continue
-				var move_tile_node: Tile = _ensure_animation_tile(move_data, move_from)
+				var move_tile_node: Tile = await _ensure_animation_tile(move_data, move_from)
+				if not _is_visual_revision_current(revision):
+					return
 				if not is_instance_valid(move_tile_node):
 					needs_visual_resync = true
 					continue
@@ -1635,8 +1816,12 @@ func _on_board_animation_requested(payload: Variant) -> void:
 					_release_mapped_visual_tile(merged_data)
 					continue
 
-				var consumed_node: Tile = _ensure_animation_tile(consumed_data, consumed_from)
-				var merged_node: Tile = _ensure_animation_tile(merged_data, merged_from)
+				var consumed_node: Tile = await _ensure_animation_tile(consumed_data, consumed_from)
+				if not _is_visual_revision_current(revision):
+					return
+				var merged_node: Tile = await _ensure_animation_tile(merged_data, merged_from)
+				if not _is_visual_revision_current(revision):
+					return
 				if is_instance_valid(consumed_node):
 					visual_instr[&"consumed_tile"] = consumed_node
 				if is_instance_valid(merged_node):
@@ -1682,7 +1867,9 @@ func _on_board_animation_requested(payload: Variant) -> void:
 				var spawn_cell: Vector2i = _get_vector2i(instr, &"to_grid_pos", Vector2i.ZERO)
 				if not visible_cell_lookup.has(spawn_cell):
 					continue
-				var new_tile: Tile = _create_visual_tile(spawn_data)
+				var new_tile: Tile = await _ensure_animation_tile(spawn_data, spawn_cell)
+				if not _is_visual_revision_current(revision):
+					return
 				if not is_instance_valid(new_tile):
 					needs_visual_resync = true
 					continue
@@ -1701,7 +1888,9 @@ func _on_board_animation_requested(payload: Variant) -> void:
 					)
 					if transform_cell.x < 0:
 						continue
-					transform_tile_node = _ensure_animation_tile(transform_data, transform_cell)
+					transform_tile_node = await _ensure_animation_tile(transform_data, transform_cell)
+					if not _is_visual_revision_current(revision):
+						return
 					if not is_instance_valid(transform_tile_node):
 						needs_visual_resync = true
 						continue
@@ -1731,12 +1920,16 @@ func _on_board_animation_requested(payload: Variant) -> void:
 					&"do_transform": _get_bool(instr, &"do_transform", false),
 				}
 		
+		if not _is_visual_revision_current(revision):
+			return
 		# 计算像素坐标
 		if visual_instr.has(&"to_grid_pos"):
 			visual_instr[&"to_pos"] = _grid_to_pixel_center(_get_vector2i(visual_instr, &"to_grid_pos", Vector2i.ZERO))
 
 		visual_instructions.append(visual_instr)
 
+	if not _is_visual_revision_current(revision):
+		return
 	if needs_visual_resync and model:
 		if _log:
 			_log.debug(_LOG_TAG, "视觉映射缺失动画目标，按当前可见区域重同步。")
@@ -1758,8 +1951,49 @@ func _on_board_animation_requested(payload: Variant) -> void:
 		push_error("[GameBoardController] GameBoardAnimationUtility 不可用，棋盘动画被拒绝。")
 		return
 	var _animation_enqueued: bool = _animation_utility.enqueue(action)
+
+
+# --- 信号处理函数 ---
+
+## 接收撤回动画请求，播放平滑动画。
+func _on_board_undo_animation_requested(payload: Array) -> void:
+	if (
+		is_instance_valid(_animation_utility)
+		and _animation_utility.is_presentation_suppressed()
+	):
+		return
+	if payload.size() < 2:
+		return
+	var snapshot: Dictionary = GFVariantData.to_dictionary(payload[0])
+	var reverse_map: Dictionary = GFVariantData.to_dictionary(payload[1])
+
+	if _log:
+		_log.debug(_LOG_TAG, "收到撤回动画请求。")
+
+	var undo_action: BoardUndoAnimationAction = BoardUndoAnimationAction.new(snapshot, reverse_map, self)
+	if not is_instance_valid(_animation_utility):
+		push_error("[GameBoardController] GameBoardAnimationUtility 不可用，撤回动画被拒绝。")
+		return
+	var _undo_enqueued: bool = _animation_utility.enqueue(undo_action)
+
+## 接收到逻辑层的动画请求，将其包装为 Action 推入动画队列。
+func _on_board_animation_requested(payload: Variant) -> void:
+	if (
+		is_instance_valid(_animation_utility)
+		and _animation_utility.is_presentation_suppressed()
+	):
+		return
+	if _initial_reveal_pending or _is_cleaned_up:
+		return
+	_pending_animation_payloads.append(payload)
+	if not _animation_preparation_running:
+		@warning_ignore("missing_await")
+		_drain_animation_preparations()
+
+
 ## 接收到全量刷新请求（如撤回操作），直接重置棋盘视觉状态。
 func _on_board_refresh_requested(board_snapshot: Dictionary) -> void:
+	@warning_ignore("missing_await")
 	restore_from_snapshot(board_snapshot)
 
 

@@ -1,3 +1,5 @@
+@tool
+
 ## GFConfigDatabaseResource: 可保存为 Godot Resource 的通用配置数据库。
 ##
 ## 用于聚合多张 GFConfigTableResource，作为导表工具生成的整包配置产物。
@@ -71,7 +73,7 @@ func get_database_key() -> StringName:
 ## @return: 注册成功返回 true。
 func register_table(table_resource: GFConfigTableResource) -> bool:
 	if table_resource == null or table_resource.get_table_key() == &"":
-		push_error("[GFConfigDatabaseResource] register_table 失败：table_resource 为空或 table_name 为空。")
+		push_error("[GFConfigDatabaseResource][config_database_resource.table_registration_invalid] Cannot register_table: table_resource is null or table_name is empty.")
 		return false
 
 	_remove_table_entry(table_resource.get_table_key())
@@ -148,7 +150,10 @@ func get_table_ids() -> PackedStringArray:
 	for table_resource: GFConfigTableResource in tables:
 		if table_resource == null:
 			continue
-		_append_table_id(result, table_resource.get_table_key())
+		_append_table_id(
+			result,
+			table_resource.get_table_key()
+		)
 	result.sort()
 	return result
 
@@ -181,7 +186,7 @@ func get_tables_by_name(duplicate_records: bool = true) -> Dictionary:
 ## [br]
 ## @param duplicate_schemas: 为 true 时返回 schema 深拷贝，避免调用方修改数据库资源内数据。
 ## [br]
-## @return: schema 列表。
+## @return schema 列表；任一所需副本失败时返回空列表，不返回部分结果。
 ## [br]
 ## @schema return: Array[GFConfigTableSchema]，每个元素是一张表的 schema。
 func get_schemas(duplicate_schemas: bool = true) -> Array[GFConfigTableSchema]:
@@ -189,7 +194,10 @@ func get_schemas(duplicate_schemas: bool = true) -> Array[GFConfigTableSchema]:
 	for table_resource: GFConfigTableResource in tables:
 		if table_resource == null or table_resource.schema == null:
 			continue
-		result.append(table_resource.schema.duplicate_schema() if duplicate_schemas else table_resource.schema)
+		var copied: GFConfigTableSchema = table_resource.schema.duplicate_schema() if duplicate_schemas else table_resource.schema
+		if copied == null:
+			return []
+		result.append(copied)
 	return result
 
 
@@ -201,7 +209,7 @@ func get_schemas(duplicate_schemas: bool = true) -> Array[GFConfigTableSchema]:
 ## [br]
 ## @param duplicate_tables: 为 true 时返回资源深拷贝，避免调用方修改数据库资源内数据。
 ## [br]
-## @return: 表资源列表。
+## @return 表资源列表；任一所需副本失败时返回空列表，不返回部分结果。
 ## [br]
 ## @schema return: Array[GFConfigTableResource]，每个元素是一张配置表资源。
 func get_table_resources(duplicate_tables: bool = true) -> Array[GFConfigTableResource]:
@@ -209,7 +217,10 @@ func get_table_resources(duplicate_tables: bool = true) -> Array[GFConfigTableRe
 	for table_resource: GFConfigTableResource in tables:
 		if table_resource == null:
 			continue
-		result.append(table_resource.duplicate_table() if duplicate_tables else table_resource)
+		var copied: GFConfigTableResource = table_resource.duplicate_table() if duplicate_tables else table_resource
+		if copied == null:
+			return []
+		result.append(copied)
 	return result
 
 
@@ -223,7 +234,7 @@ func get_table_resources(duplicate_tables: bool = true) -> Array[GFConfigTableRe
 ## [br]
 ## @param duplicate_table: 为 true 时返回资源深拷贝，避免调用方修改数据库资源内数据。
 ## [br]
-## @return: 配置表资源；未命中时返回 null。
+## @return 配置表资源；未命中或所需副本失败时返回 null。
 func get_table_resource(table_name: StringName, duplicate_table: bool = true) -> GFConfigTableResource:
 	var table_resource: GFConfigTableResource = _get_table_reference(table_name)
 	if table_resource == null:
@@ -246,7 +257,10 @@ func get_table_resource(table_name: StringName, duplicate_table: bool = true) ->
 ## @schema return: GFConfigValidationReport 兼容 Dictionary。
 func validate_database(options: Dictionary = {}) -> Dictionary:
 	var report_builder: GFConfigValidationReport = GFConfigValidationReport.new()
-	var report: Dictionary = report_builder.make_report(database_id, _count_records())
+	var report: Dictionary = report_builder.make_report(
+		database_id,
+		_count_records()
+	)
 	_validate_table_resource_entries(report, options)
 
 	var reference_options: Dictionary = options.duplicate(true)
@@ -285,7 +299,7 @@ func rebuild_table_indexes() -> int:
 ## [br]
 ## @since 5.2.0
 ## [br]
-## @return: 新配置数据库资源。
+## @return 新配置数据库资源；任一表的 schema 复制失败时返回 null。
 func duplicate_database() -> GFConfigDatabaseResource:
 	var script_value: Variant = get_script()
 	var created_resource: Variant = null
@@ -300,7 +314,10 @@ func duplicate_database() -> GFConfigDatabaseResource:
 	database.version = version
 	var copied_tables: Array[GFConfigTableResource] = []
 	for table_resource: GFConfigTableResource in tables:
-		copied_tables.append(table_resource.duplicate_table() if table_resource != null else null)
+		var copied: GFConfigTableResource = table_resource.duplicate_table() if table_resource != null else null
+		if table_resource != null and copied == null:
+			return null
+		copied_tables.append(copied)
 	database.tables = copied_tables
 	database.metadata = metadata.duplicate(true)
 	return database
@@ -308,6 +325,10 @@ func duplicate_database() -> GFConfigDatabaseResource:
 
 # --- 私有/辅助方法 ---
 
+## 按 table_name 在数据库资源中查找对应的表资源。
+## [br]
+## @api private
+## [br]
 func _get_table_reference(table_name: StringName) -> GFConfigTableResource:
 	for table_resource: GFConfigTableResource in tables:
 		if table_resource != null and table_resource.get_table_key() == table_name:
@@ -315,6 +336,10 @@ func _get_table_reference(table_name: StringName) -> GFConfigTableResource:
 	return null
 
 
+## 从数据库资源中移除指定表名的表条目。
+## [br]
+## @api private
+## [br]
 func _remove_table_entry(table_name: StringName) -> void:
 	var retained: Array[GFConfigTableResource] = []
 	for table_resource: GFConfigTableResource in tables:
@@ -323,12 +348,20 @@ func _remove_table_entry(table_name: StringName) -> void:
 	tables = retained
 
 
+## 将非空且未重复的表名追加到 ID 数组。
+## [br]
+## @api private
+## [br]
 func _append_table_id(target: PackedStringArray, table_name: StringName) -> void:
 	if table_name == &"" or target.has(String(table_name)):
 		return
 	var _appended: bool = target.append(String(table_name))
 
 
+## 统计数据库中所有有效表资源包含的记录数。
+## [br]
+## @api private
+## [br]
 func _count_records() -> int:
 	var count: int = 0
 	for table_resource: GFConfigTableResource in tables:
@@ -337,10 +370,18 @@ func _count_records() -> int:
 	return count
 
 
+## 检查数据库中的表条目并将校验问题合并到报告。
+## [br]
+## @api private
+## [br]
 func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -> void:
 	var seen_tables: Dictionary = {}
 	var report_builder: GFConfigValidationReport = GFConfigValidationReport.new()
-	var validate_schema: bool = GFVariantData.get_option_bool(options, "validate_schema", true)
+	var validate_schema: bool = GFVariantData.get_option_bool(
+		options,
+		"validate_schema",
+		true
+	)
 	for index: int in range(tables.size()):
 		var table_resource: GFConfigTableResource = tables[index]
 		if table_resource == null:
@@ -404,14 +445,20 @@ func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -
 				table_key,
 				null,
 				&"table_name",
-				"配置表资源 table_name 与 schema.table_name 不一致：%s != %s。" % [String(table_key), String(schema_key)],
-				{
-					"expected_value": table_key,
-					"actual_value": schema_key,
-				}
+				"配置表资源 table_name 与 schema.table_name 不一致：%s != %s。"
+				% [String(table_key), String(schema_key)],
+				{ "expected_value": table_key, "actual_value": schema_key, }
 			)
 			continue
 
 		if validate_schema:
-			report_builder.merge_report(report, table_resource.schema.validate_definition(options), false)
-			report_builder.merge_report(report, table_resource.validate_records(options), false)
+			report_builder.merge_report(
+				report,
+				table_resource.schema.validate_definition(options),
+				false
+			)
+			report_builder.merge_report(
+				report,
+				table_resource.validate_records(options),
+				false
+			)

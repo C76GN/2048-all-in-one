@@ -58,9 +58,24 @@ signal cleared
 
 # --- 常量 ---
 
+## 待处理操作队列使用的双端队列脚本。
+## [br]
+## @api private
 const _GF_DEQUE_SCRIPT = preload("res://addons/gf/standard/foundation/collections/gf_deque.gd")
+
+## 未执行提交或回滚时的状态值。
+## [br]
+## @api private
 const _TRANSITION_IDLE: StringName = &"idle"
+
+## 正在提交操作时的状态值。
+## [br]
+## @api private
 const _TRANSITION_COMMITTING: StringName = &"committing"
+
+## 正在回滚操作时的状态值。
+## [br]
+## @api private
 const _TRANSITION_ROLLING_BACK: StringName = &"rolling_back"
 
 
@@ -79,9 +94,24 @@ var auto_clear_committed_on_success: bool = false
 
 # --- 私有变量 ---
 
+## 按加入顺序保存、尚未处理的操作。
+## [br]
+## @api private
 var _pending_operations: GFDeque = _GF_DEQUE_SCRIPT.new()
+
+## 提交成功且尚未回滚或清除的操作。
+## [br]
+## @api private
 var _committed_operations: Array[Dictionary] = []
+
+## 下一个新操作使用的标识。
+## [br]
+## @api private
 var _next_operation_id: int = 1
+
+## 当前提交/回滚过程的重入保护状态。
+## [br]
+## @api private
 var _transition_state: StringName = _TRANSITION_IDLE
 
 
@@ -90,6 +120,8 @@ var _transition_state: StringName = _TRANSITION_IDLE
 ## 添加一个批次操作。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param operation: 提交回调。
 ## [br]
@@ -100,18 +132,24 @@ var _transition_state: StringName = _TRANSITION_IDLE
 ## @return 操作标识；失败返回 -1。
 ## [br]
 ## @schema metadata: Dictionary copied into the normalized operation result.
-func add_operation(operation: Callable, rollback: Callable = Callable(), metadata: Dictionary = {}) -> int:
+func add_operation(
+	operation: Callable,
+	rollback: Callable = Callable(),
+	metadata: Dictionary = {}
+) -> int:
 	if _transition_state != _TRANSITION_IDLE or not operation.is_valid():
 		return -1
 
 	var operation_id: int = _next_operation_id
 	_next_operation_id += 1
-	_pending_operations.push_back({
-		"operation_id": operation_id,
-		"operation": operation,
-		"rollback": rollback,
-		"metadata": metadata.duplicate(true),
-	})
+	_pending_operations.push_back(
+		{
+			"operation_id": operation_id,
+			"operation": operation,
+			"rollback": rollback,
+			"metadata": metadata.duplicate(true),
+		}
+	)
 	operation_added.emit(operation_id)
 	return operation_id
 
@@ -132,9 +170,21 @@ func commit(max_operations: int = -1) -> Dictionary:
 	var committed_count: int = 0
 	var failed_count: int = 0
 	var errors: Array[Dictionary] = []
-	while not _pending_operations.is_empty() and (max_operations < 0 or committed_count + failed_count < max_operations):
+	while (
+		not _pending_operations.is_empty()
+		and (
+			max_operations < 0
+			or committed_count + failed_count < max_operations
+		)
+	):
 		var entry: Dictionary = _get_pending_operation()
-		var operation: Callable = _variant_to_callable(GFVariantData.get_option_value(entry, "operation", Callable()))
+		var operation: Callable = _variant_to_callable(
+			GFVariantData.get_option_value(
+				entry,
+				"operation",
+				Callable()
+			)
+		)
 		if not operation.is_valid():
 			var invalid_result: Dictionary = _make_invalid_callable_result(entry)
 			failed_count += 1
@@ -143,12 +193,22 @@ func commit(max_operations: int = -1) -> Dictionary:
 				break
 			var _removed_invalid_operation: Variant = _pending_operations.pop_front()
 			continue
-		var operation_result: Dictionary = _normalize_operation_result(operation.call(), entry)
+		var operation_result: Dictionary = _normalize_operation_result(
+			operation.call(),
+			entry
+		)
 		if GFVariantData.get_option_bool(operation_result, "ok"):
 			var _removed_pending_operation: Variant = _pending_operations.pop_front()
 			_committed_operations.append(entry)
 			committed_count += 1
-			operation_committed.emit(GFVariantData.get_option_int(entry, "operation_id", -1), operation_result)
+			operation_committed.emit(
+				GFVariantData.get_option_int(
+					entry,
+					"operation_id",
+					-1
+				),
+				operation_result
+			)
 			continue
 
 		failed_count += 1
@@ -160,7 +220,11 @@ func commit(max_operations: int = -1) -> Dictionary:
 	var commit_succeeded: bool = failed_count == 0
 	if commit_succeeded and auto_clear_committed_on_success:
 		_committed_operations.clear()
-	var summary: Dictionary = _make_commit_summary(committed_count, failed_count, errors)
+	var summary: Dictionary = _make_commit_summary(
+		committed_count,
+		failed_count,
+		errors
+	)
 	batch_committed.emit(summary)
 	_transition_state = _TRANSITION_IDLE
 	return summary
@@ -184,9 +248,21 @@ func rollback_committed(max_operations: int = -1) -> Dictionary:
 	var skipped_count: int = 0
 	var errors: Array[Dictionary] = []
 	var failed_entries: Array[Dictionary] = []
-	while not _committed_operations.is_empty() and (max_operations < 0 or rolled_back_count + failed_count + skipped_count < max_operations):
+	while (
+		not _committed_operations.is_empty()
+		and (
+			max_operations < 0
+			or rolled_back_count + failed_count + skipped_count < max_operations
+		)
+	):
 		var entry: Dictionary = _committed_operations.pop_back()
-		var rollback: Callable = _variant_to_callable(GFVariantData.get_option_value(entry, "rollback", Callable()))
+		var rollback: Callable = _variant_to_callable(
+			GFVariantData.get_option_value(
+				entry,
+				"rollback",
+				Callable()
+			)
+		)
 		if rollback.is_null():
 			skipped_count += 1
 			continue
@@ -199,7 +275,10 @@ func rollback_committed(max_operations: int = -1) -> Dictionary:
 				break
 			continue
 
-		var rollback_result: Dictionary = _normalize_operation_result(rollback.call(), entry)
+		var rollback_result: Dictionary = _normalize_operation_result(
+			rollback.call(),
+			entry
+		)
 		if GFVariantData.get_option_bool(rollback_result, "ok"):
 			rolled_back_count += 1
 		else:
@@ -279,29 +358,52 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 将回调返回值归一为操作结果，并合入操作标识与元数据。
+## 字典返回值含 ok 时保留其 value/data 与 error 字段。
+## [br]
+## @api private
 func _normalize_operation_result(raw_result: Variant, entry: Dictionary) -> Dictionary:
 	var metadata: Dictionary = GFVariantData.get_option_dictionary(entry, "metadata")
 	if raw_result is Dictionary:
 		var data: Dictionary = GFVariantData.as_dictionary(raw_result)
 		if data.has("ok"):
-			var result_value: Variant = GFVariantData.get_option_value(data, "value", GFVariantData.get_option_value(data, "data"))
+			var result_value: Variant = GFVariantData.get_option_value(
+				data,
+				"value",
+				GFVariantData.get_option_value(data, "data")
+			)
 			return {
 				"ok": GFVariantData.get_option_bool(data, "ok"),
-				"operation_id": GFVariantData.get_option_int(entry, "operation_id", -1),
+				"operation_id": GFVariantData.get_option_int(
+					entry,
+					"operation_id",
+					-1
+				),
 				"value": result_value,
 				"error": GFVariantData.get_option_string(data, "error"),
 				"metadata": metadata,
 			}
 	return {
 		"ok": true,
-		"operation_id": GFVariantData.get_option_int(entry, "operation_id", -1),
+		"operation_id": GFVariantData.get_option_int(
+			entry,
+			"operation_id",
+			-1
+		),
 		"value": raw_result,
 		"error": "",
 		"metadata": metadata,
 	}
 
 
-func _make_commit_summary(committed_count: int, failed_count: int, errors: Array[Dictionary]) -> Dictionary:
+## 创建提交摘要并附上处理完成时的待处理及已存储数量。
+## [br]
+## @api private
+func _make_commit_summary(
+	committed_count: int,
+	failed_count: int,
+	errors: Array[Dictionary]
+) -> Dictionary:
 	return {
 		"ok": failed_count == 0,
 		"committed_count": committed_count,
@@ -312,6 +414,9 @@ func _make_commit_summary(committed_count: int, failed_count: int, errors: Array
 	}
 
 
+## 创建表示提交因其他迁移正在执行而未开始的失败摘要。
+## [br]
+## @api private
 func _make_transition_commit_failure() -> Dictionary:
 	return {
 		"ok": false,
@@ -325,6 +430,9 @@ func _make_transition_commit_failure() -> Dictionary:
 	}
 
 
+## 创建表示回滚因其他迁移正在执行而未开始的失败摘要。
+## [br]
+## @api private
 func _make_transition_rollback_failure() -> Dictionary:
 	return {
 		"ok": false,
@@ -339,16 +447,26 @@ func _make_transition_rollback_failure() -> Dictionary:
 	}
 
 
+## 创建回调不可调用时使用的失败结果。
+## [br]
+## @api private
 func _make_invalid_callable_result(entry: Dictionary) -> Dictionary:
 	return {
 		"ok": false,
-		"operation_id": GFVariantData.get_option_int(entry, "operation_id", -1),
+		"operation_id": GFVariantData.get_option_int(
+			entry,
+			"operation_id",
+			-1
+		),
 		"value": null,
 		"error": "invalid_callable",
 		"metadata": GFVariantData.get_option_dictionary(entry, "metadata"),
 	}
 
 
+## 读取待处理队列队首；内容不是 Dictionary 时返回空字典。
+## [br]
+## @api private
 func _get_pending_operation() -> Dictionary:
 	var raw_entry: Variant = _pending_operations.peek_front({})
 	if raw_entry is Dictionary:
@@ -357,11 +475,21 @@ func _get_pending_operation() -> Dictionary:
 	return {}
 
 
+## 将暂存的失败回滚条目逆序追加回 committed 栈。
+## [br]
+## @api private
 func _restore_failed_rollback_entries(failed_entries: Array[Dictionary]) -> void:
-	for index: int in range(failed_entries.size() - 1, -1, -1):
+	for index: int in range(
+		failed_entries.size() - 1,
+		-1,
+		-1
+	):
 		_committed_operations.append(failed_entries[index])
 
 
+## 从 Variant 中提取 Callable；类型不符时返回空 Callable。
+## [br]
+## @api private
 func _variant_to_callable(value: Variant) -> Callable:
 	if value is Callable:
 		var callback: Callable = value

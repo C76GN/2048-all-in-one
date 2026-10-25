@@ -61,6 +61,10 @@ var metadata: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 为新建事件分配稳定次序值，用于相同时间事件的排序。
+## [br]
+## @api private
+## [br]
 var _next_event_sequence: int = 0
 
 
@@ -91,7 +95,12 @@ func add_event(
 	payload: Variant = null,
 	event_metadata: Dictionary = {}
 ) -> Dictionary:
-	var event: Dictionary = _make_event(time_seconds, event_kind, payload, event_metadata)
+	var event: Dictionary = _make_event(
+		time_seconds,
+		event_kind,
+		payload,
+		event_metadata
+	)
 	_append_event_unsorted(event)
 	sort_events()
 	return event.duplicate(true)
@@ -119,7 +128,12 @@ func add_command(
 	command_payload: Variant,
 	event_metadata: Dictionary = {}
 ) -> Dictionary:
-	return add_event(time_seconds, EVENT_COMMAND, command_payload, event_metadata)
+	return add_event(
+		time_seconds,
+		EVENT_COMMAND,
+		command_payload,
+		event_metadata
+	)
 
 
 ## 添加通用输入事件。
@@ -144,7 +158,12 @@ func add_input(
 	input_payload: Variant,
 	event_metadata: Dictionary = {}
 ) -> Dictionary:
-	return add_event(time_seconds, EVENT_INPUT, input_payload, event_metadata)
+	return add_event(
+		time_seconds,
+		EVENT_INPUT,
+		input_payload,
+		event_metadata
+	)
 
 
 ## 添加通用快照事件。
@@ -169,7 +188,12 @@ func add_snapshot(
 	snapshot_payload: Variant,
 	event_metadata: Dictionary = {}
 ) -> Dictionary:
-	return add_event(time_seconds, EVENT_SNAPSHOT, snapshot_payload, event_metadata)
+	return add_event(
+		time_seconds,
+		EVENT_SNAPSHOT,
+		snapshot_payload,
+		event_metadata
+	)
 
 
 ## 合并另一条时间线。
@@ -210,7 +234,13 @@ func append_timeline(
 		var event_kind: StringName = _get_event_kind(event)
 		if not filter.is_empty() and not filter.has(event_kind):
 			continue
-		var event_metadata: Dictionary = GFVariantData.to_dictionary(GFVariantData.get_option_value(event, "metadata", {}))
+		var event_metadata: Dictionary = GFVariantData.to_dictionary(
+			GFVariantData.get_option_value(
+				event,
+				"metadata",
+				{}
+			)
+		)
 		var appended_event: Dictionary = _make_event(
 			_get_event_time(event) + time_offset,
 			event_kind,
@@ -256,12 +286,13 @@ func get_event_count() -> int:
 ## @api public
 func sort_events() -> void:
 	_normalize_event_sequences()
-	events.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
-		var left_time: float = _get_event_time(left)
-		var right_time: float = _get_event_time(right)
-		if left_time == right_time:
-			return _get_event_sequence(left) < _get_event_sequence(right)
-		return left_time < right_time
+	events.sort_custom(
+		func(left: Dictionary, right: Dictionary) -> bool:
+			var left_time: float = _get_event_time(left)
+			var right_time: float = _get_event_time(right)
+			if left_time == right_time:
+				return _get_event_sequence(left) < _get_event_sequence(right)
+			return left_time < right_time
 	)
 
 
@@ -379,11 +410,18 @@ func apply_dictionary(data: Dictionary, json_compatible: bool = false) -> void:
 		if event_value is Dictionary:
 			var event_dictionary: Dictionary = event_value
 			var restored_event: Dictionary = _event_from_dictionary(event_dictionary, json_compatible)
-			max_event_time = maxf(max_event_time, _get_event_time(restored_event))
+			max_event_time = maxf(
+				max_event_time,
+				_get_event_time(restored_event)
+			)
 			events.append(restored_event)
 
-	var metadata_value: Variant = GFVariantData.get_option_value(data, "metadata", {})
-	metadata_value = GFVariantJsonCodec.json_compatible_to_variant(metadata_value) if json_compatible else GFVariantData.duplicate_variant(metadata_value)
+	var metadata_value: Variant = GFVariantData.get_option_value(
+		data,
+		"metadata",
+		{}
+	)
+	metadata_value = (GFVariantJsonCodec.json_compatible_to_variant(metadata_value) if json_compatible else GFVariantData.duplicate_variant(metadata_value))
 	metadata = GFVariantData.to_dictionary(metadata_value)
 	duration_seconds = maxf(duration_seconds, max_event_time)
 	sort_events()
@@ -408,6 +446,10 @@ static func from_dictionary(data: Dictionary, json_compatible: bool = false) -> 
 
 # --- 私有/辅助方法 ---
 
+## 规范化时间并创建带新序号、载荷副本和元数据副本的事件字典。
+## [br]
+## @api private
+## [br]
 func _make_event(
 	time_seconds: float,
 	event_kind: StringName,
@@ -424,35 +466,78 @@ func _make_event(
 	}
 
 
+## 追加事件而不排序，并据此扩展时间线总时长。
+## [br]
+## @api private
+## [br]
 func _append_event_unsorted(event: Dictionary) -> void:
 	events.append(event)
-	duration_seconds = maxf(duration_seconds, _get_event_time(event))
+	duration_seconds = maxf(
+		duration_seconds,
+		_get_event_time(event)
+	)
 
 
+## 把事件转为序列化字典，并按选项复制或转换载荷和元数据。
+## [br]
+## @api private
+## [br]
 func _event_to_dictionary(event: Dictionary, json_compatible: bool) -> Dictionary:
 	return {
 		"time_seconds": _get_event_time(event),
 		"event_kind": _get_event_kind_text(event),
 		"sequence": _get_event_sequence(event),
-		"payload": GFVariantJsonCodec.variant_to_json_compatible(GFVariantData.get_option_value(event, "payload")) if json_compatible else GFVariantData.duplicate_variant(GFVariantData.get_option_value(event, "payload")),
-		"metadata": GFVariantJsonCodec.variant_to_json_compatible(GFVariantData.get_option_value(event, "metadata", {})) if json_compatible else GFVariantData.duplicate_variant(GFVariantData.get_option_value(event, "metadata", {})),
+		"payload": (GFVariantJsonCodec.variant_to_json_compatible(GFVariantData.get_option_value(event, "payload")) if json_compatible else GFVariantData.duplicate_variant(GFVariantData.get_option_value(event, "payload"))),
+		"metadata": (
+			GFVariantJsonCodec.variant_to_json_compatible(
+				GFVariantData.get_option_value(
+					event,
+					"metadata",
+					{}
+				)
+			)
+			if json_compatible
+			else GFVariantData.duplicate_variant(
+				GFVariantData.get_option_value(
+					event,
+					"metadata",
+					{}
+				)
+			)
+		),
 	}
 
 
+## 从序列化字典恢复规范事件字段，并按选项转换载荷和元数据。
+## [br]
+## @api private
+## [br]
 func _event_from_dictionary(event: Dictionary, json_compatible: bool) -> Dictionary:
 	var payload: Variant = GFVariantData.get_option_value(event, "payload")
-	payload = GFVariantJsonCodec.json_compatible_to_variant(payload) if json_compatible else GFVariantData.duplicate_variant(payload)
-	var event_metadata: Variant = GFVariantData.get_option_value(event, "metadata", {})
-	event_metadata = GFVariantJsonCodec.json_compatible_to_variant(event_metadata) if json_compatible else GFVariantData.duplicate_variant(event_metadata)
+	payload = (GFVariantJsonCodec.json_compatible_to_variant(payload) if json_compatible else GFVariantData.duplicate_variant(payload))
+	var event_metadata: Variant = GFVariantData.get_option_value(
+		event,
+		"metadata",
+		{}
+	)
+	event_metadata = (GFVariantJsonCodec.json_compatible_to_variant(event_metadata) if json_compatible else GFVariantData.duplicate_variant(event_metadata))
 	return {
 		"time_seconds": _normalize_time_seconds(_get_event_time(event)),
 		"event_kind": _get_event_kind(event),
-		"sequence": GFVariantData.get_option_int(event, "sequence", -1),
+		"sequence": GFVariantData.get_option_int(
+			event,
+			"sequence",
+			-1
+		),
 		"payload": payload,
 		"metadata": GFVariantData.to_dictionary(event_metadata),
 	}
 
 
+## 从对象的 events 属性读取事件数组；属性不是数组时返回空数组。
+## [br]
+## @api private
+## [br]
 func _get_timeline_events(timeline: RefCounted) -> Array:
 	var value: Variant = _get_object_property(timeline, "events")
 	if value is Array:
@@ -461,48 +546,91 @@ func _get_timeline_events(timeline: RefCounted) -> Array:
 	return []
 
 
+## 读取事件时间并规范化为有限的非负秒数。
+## [br]
+## @api private
+## [br]
 func _get_event_time(event: Dictionary) -> float:
 	return _normalize_time_seconds(GFVariantData.get_option_float(event, "time_seconds"))
 
 
+## 把 NaN 和无穷时间归零，并将有限时间限制为非负值。
+## [br]
+## @api private
+## [br]
 static func _normalize_time_seconds(value: float) -> float:
 	if is_nan(value) or is_inf(value):
 		return 0.0
 	return maxf(value, 0.0)
 
 
+## 读取事件类型为 StringName。
+## [br]
+## @api private
+## [br]
 func _get_event_kind(event: Dictionary) -> StringName:
 	return GFVariantData.get_option_string_name(event, "event_kind")
 
 
+## 读取事件类型为 String。
+## [br]
+## @api private
+## [br]
 func _get_event_kind_text(event: Dictionary) -> String:
 	return GFVariantData.get_option_string(event, "event_kind")
 
 
+## 读取事件序号；缺省或无法转换时使用 0。
+## [br]
+## @api private
+## [br]
 func _get_event_sequence(event: Dictionary) -> int:
-	return GFVariantData.get_option_int(event, "sequence", 0)
+	return GFVariantData.get_option_int(
+		event,
+		"sequence",
+		0
+	)
 
 
+## 返回当前下一个事件序号，并将计数加一。
+## [br]
+## @api private
+## [br]
 func _take_event_sequence() -> int:
 	var event_sequence: int = _next_event_sequence
 	_next_event_sequence += 1
 	return event_sequence
 
 
+## 保留有效且唯一的序号，为缺失或重复序号分配未占用值并更新计数器。
+## [br]
+## @api private
+## [br]
 func _normalize_event_sequences() -> void:
 	var used_sequences: Dictionary = {}
 	_next_event_sequence = 0
 	for event: Dictionary in events:
-		var event_sequence: int = GFVariantData.get_option_int(event, "sequence", -1)
+		var event_sequence: int = GFVariantData.get_option_int(
+			event,
+			"sequence",
+			-1
+		)
 		if event_sequence < 0 or used_sequences.has(event_sequence):
 			while used_sequences.has(_next_event_sequence):
 				_next_event_sequence += 1
 			event_sequence = _next_event_sequence
 			event["sequence"] = event_sequence
 		used_sequences[event_sequence] = true
-		_next_event_sequence = maxi(_next_event_sequence, event_sequence + 1)
+		_next_event_sequence = maxi(
+			_next_event_sequence,
+			event_sequence + 1
+		)
 
 
+## 目标非空且属性名非空时按 NodePath 读取对象属性，否则返回 null。
+## [br]
+## @api private
+## [br]
 func _get_object_property(target: Object, property_name: String) -> Variant:
 	if target == null or property_name.is_empty():
 		return null

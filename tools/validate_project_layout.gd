@@ -23,7 +23,7 @@ func _init() -> void:
 	var is_clean: bool = (
 		write_error == OK
 		and
-		GFVariantData.get_option_int(report, "schema_version") == 1
+		GFVariantData.get_option_int(report, "schema_version") == 2
 		and GFVariantData.get_option_string(report, "kind") == "project_layout_analysis"
 		and GFVariantData.get_option_string(report, "evaluation_status") == "complete"
 		and GFVariantData.get_option_bool(report, "input_complete")

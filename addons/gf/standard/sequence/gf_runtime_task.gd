@@ -38,10 +38,34 @@ var interruptible: bool = true
 
 # --- 私有变量 ---
 
+## 任务要求独占的运行时对象列表。
+## [br]
+## @api private
+## [br]
 var _requirements: Array[Object] = []
+
+## 任务当前是否已被调度器或任务组调度。
+## [br]
+## @api private
+## [br]
 var _scheduled: bool = false
+
+## 当前调度代是否已完成初始化。
+## [br]
+## @api private
+## [br]
 var _initialized: bool = false
+
+## 调度器当前是否锁定 requirement 配置以进行仲裁或排程。
+## [br]
+## @api private
+## [br]
 var _schedule_resolution_locked: bool = false
+
+## 标识任务调度生命周期的代数，用于拒绝过期调用。
+## [br]
+## @api private
+## [br]
 var _schedule_generation: int = 0
 
 
@@ -179,7 +203,7 @@ func has_requirement(requirement: Variant) -> bool:
 	if typeof(requirement) != TYPE_OBJECT or not is_instance_valid(requirement):
 		return false
 	var requirement_object: Object = requirement
-	return _requirements.has(requirement_object)
+	return get_requirements().has(requirement_object)
 
 
 ## 设置任务是否可中断。
@@ -503,22 +527,14 @@ func mark_initialized() -> void:
 	_initialized = true
 
 
-# 直接替换占用对象列表，不执行调度状态 guard。
-# 仅供复合任务在调度前同步聚合后的 requirement 状态。
-func _replace_requirements_unchecked(next_requirements: Array[Object]) -> void:
-	_requirements.clear()
-	for requirement: Object in next_requirements:
-		if requirement == null or not is_instance_valid(requirement):
-			continue
-		if _requirements.has(requirement):
-			continue
-		_requirements.append(requirement)
-
-
 # --- 私有/辅助方法 ---
 
+## requirement 可变时返回 true；仲裁或调度后被冻结时告警并返回 false。
+## [br]
+## @api private
+## [br]
 func _can_mutate_requirements() -> bool:
 	if not is_configuration_locked():
 		return true
-	push_warning("[GFRuntimeTask] 调度仲裁中或已调度的任务不能修改 requirements；请取消并重新配置。")
+	push_warning("[GFRuntimeTask][runtime_task.requirements_frozen] Cannot change requirements during arbitration or after scheduling; cancel and reconfigure the task.")
 	return false

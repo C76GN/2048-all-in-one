@@ -27,23 +27,35 @@ signal position_updated(snapshot: Dictionary)
 ## [br]
 ## @api public
 ## [br]
+## @since 4.2.0
+## [br]
 ## @param beat_index: 从 0 开始的全局 beat 索引。
 ## [br]
 ## @param beat_in_measure: 当前小节内的 beat 索引。
 ## [br]
 ## @param position_seconds: 该 beat 边界对应的播放时间。
-signal beat_reached(beat_index: int, beat_in_measure: int, position_seconds: float)
+signal beat_reached(
+	beat_index: int,
+	beat_in_measure: int,
+	position_seconds: float
+)
 
 ## update() 检测到新的 measure 边界后发出。
 ## [br]
 ## @api public
+## [br]
+## @since 4.2.0
 ## [br]
 ## @param measure_index: 从 0 开始的小节索引。
 ## [br]
 ## @param beat_index: 该小节起点对应的全局 beat 索引。
 ## [br]
 ## @param position_seconds: 该小节边界对应的播放时间。
-signal measure_reached(measure_index: int, beat_index: int, position_seconds: float)
+signal measure_reached(
+	measure_index: int,
+	beat_index: int,
+	position_seconds: float
+)
 
 
 # --- 枚举 ---
@@ -78,6 +90,10 @@ const DEFAULT_BEATS_PER_MEASURE: int = 4
 ## @api public
 const DEFAULT_MAX_EMITTED_STEPS_PER_UPDATE: int = 64
 
+## 有限 BPM 经清理后的最小允许值。
+## [br]
+## @api private
+## [br]
 const _MIN_BPM: float = 0.001
 
 
@@ -123,9 +139,28 @@ var metadata: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 标记是否已保存可供查询的节拍位置快照。
+## [br]
+## @api private
+## [br]
 var _has_last_position: bool = false
+
+## 最近快照中记录的位置秒数。
+## [br]
+## @api private
+## [br]
 var _last_position_seconds: float = 0.0
+
+## 最近快照对应的节拍索引；尚未更新时为 -1。
+## [br]
+## @api private
+## [br]
 var _last_beat_index: int = -1
+
+## 深拷贝保存的最近一次节拍快照。
+## [br]
+## @api private
+## [br]
 var _last_snapshot: Dictionary = {}
 
 
@@ -220,8 +255,16 @@ func update(position_seconds: float) -> Dictionary:
 	var beat_index: int = GFVariantData.get_option_int(snapshot, "beat_index")
 	var had_last_position: bool = _has_last_position
 	var previous_beat_index: int = _last_beat_index
-	var safe_beats_per_measure: int = GFVariantData.get_option_int(snapshot, "beats_per_measure", get_beats_per_measure())
-	var seconds_per_beat: float = GFVariantData.get_option_float(snapshot, "seconds_per_beat", get_seconds_per_beat())
+	var safe_beats_per_measure: int = GFVariantData.get_option_int(
+		snapshot,
+		"beats_per_measure",
+		get_beats_per_measure()
+	)
+	var seconds_per_beat: float = GFVariantData.get_option_float(
+		snapshot,
+		"seconds_per_beat",
+		get_seconds_per_beat()
+	)
 	var snapshot_offset_seconds: float = offset_seconds
 	var max_emitted_steps: int = max_emitted_steps_per_update
 
@@ -260,9 +303,15 @@ func update(position_seconds: float) -> Dictionary:
 ## [br]
 ## @schema return: Dictionary，包含 position_seconds、adjusted_seconds、bpm、seconds_per_beat、beats_per_measure、beat_float、beat_index、beat_in_measure、beat_progress、measure_index、measure_progress 和 measure_start_beat。
 func sample(position_seconds: float) -> Dictionary:
-	var safe_position: float = maxf(_sanitize_finite(position_seconds, 0.0), 0.0)
+	var safe_position: float = maxf(
+		_sanitize_finite(position_seconds, 0.0),
+		0.0
+	)
 	var safe_offset: float = _sanitize_finite(offset_seconds, 0.0)
-	var adjusted_seconds: float = maxf(safe_position + safe_offset, 0.0)
+	var adjusted_seconds: float = maxf(
+		safe_position + safe_offset,
+		0.0
+	)
 	var seconds_per_beat: float = get_seconds_per_beat()
 	var safe_beats_per_measure: int = get_beats_per_measure()
 	var beat_float: float = adjusted_seconds / seconds_per_beat
@@ -332,7 +381,10 @@ func get_seconds_per_measure() -> float:
 ## [br]
 ## @return beat 数。
 func seconds_to_beats(duration_seconds: float) -> float:
-	return maxf(_sanitize_finite(duration_seconds, 0.0), 0.0) / get_seconds_per_beat()
+	return maxf(
+		_sanitize_finite(duration_seconds, 0.0),
+		0.0
+	) / get_seconds_per_beat()
 
 
 ## 将 beat 数转换为持续时间秒数，不应用 offset_seconds。
@@ -343,7 +395,10 @@ func seconds_to_beats(duration_seconds: float) -> float:
 ## [br]
 ## @return 持续时间秒数。
 func beats_to_seconds(beat_count: float) -> float:
-	return maxf(_sanitize_finite(beat_count, 0.0), 0.0) * get_seconds_per_beat()
+	return maxf(
+		_sanitize_finite(beat_count, 0.0),
+		0.0
+	) * get_seconds_per_beat()
 
 
 ## 将播放时间转换为 beat 数，会应用 offset_seconds。
@@ -366,7 +421,10 @@ func position_to_beats(position_seconds: float) -> float:
 ## [br]
 ## @return 播放时间，单位秒。
 func beat_to_position_seconds(beat_index: int) -> float:
-	return maxf(beats_to_seconds(float(maxi(beat_index, 0))) - _sanitize_finite(offset_seconds, 0.0), 0.0)
+	return maxf(
+		beats_to_seconds(float(maxi(beat_index, 0))) - _sanitize_finite(offset_seconds, 0.0),
+		0.0
+	)
 
 
 ## 量化播放时间到 beat 网格。
@@ -396,7 +454,10 @@ func quantize_position(
 			quantized_steps = ceil(beat_value / step_beats)
 		_:
 			quantized_steps = round(beat_value / step_beats)
-	return maxf(beats_to_seconds(quantized_steps * step_beats) - _sanitize_finite(offset_seconds, 0.0), 0.0)
+	return maxf(
+		beats_to_seconds(quantized_steps * step_beats) - _sanitize_finite(offset_seconds, 0.0),
+		0.0
+	)
 
 
 ## 获取上一帧快照副本。
@@ -430,13 +491,25 @@ func has_last_position() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 深拷贝快照并同步最近位置、节拍索引和可用标志。
+## [br]
+## @api private
+## [br]
 func _store_snapshot(snapshot: Dictionary) -> void:
 	_last_snapshot = snapshot.duplicate(true)
 	_last_position_seconds = GFVariantData.get_option_float(snapshot, "position_seconds")
-	_last_beat_index = GFVariantData.get_option_int(snapshot, "beat_index", -1)
+	_last_beat_index = GFVariantData.get_option_int(
+		snapshot,
+		"beat_index",
+		-1
+	)
 	_has_last_position = true
 
 
+## 按 beat 索引递增发出跨越的节拍和小节事件，并服从单次更新发出上限。
+## [br]
+## @api private
+## [br]
 func _emit_crossed_boundaries(
 	first_beat_index: int,
 	last_beat_index: int,
@@ -452,7 +525,10 @@ func _emit_crossed_boundaries(
 
 	var emitted_count: int = 0
 	var safe_first_beat_index: int = maxi(first_beat_index, 0)
-	for beat_index: int in range(safe_first_beat_index, last_beat_index + 1):
+	for beat_index: int in range(
+		safe_first_beat_index,
+		last_beat_index + 1
+	):
 		if emitted_count >= max_emitted_steps:
 			return
 
@@ -462,30 +538,57 @@ func _emit_crossed_boundaries(
 			seconds_per_beat,
 			snapshot_offset_seconds
 		)
-		beat_reached.emit(beat_index, beat_in_measure, position_seconds)
+		beat_reached.emit(
+			beat_index,
+			beat_in_measure,
+			position_seconds
+		)
 		if beat_in_measure == 0:
 			var measure_index: int = floori(float(beat_index) / float(safe_beats_per_measure))
-			measure_reached.emit(measure_index, beat_index, position_seconds)
+			measure_reached.emit(
+				measure_index,
+				beat_index,
+				position_seconds
+			)
 		emitted_count += 1
 
 
+## 将非负 beat 索引转换为扣除 offset 且不低于零的时间位置。
+## [br]
+## @api private
+## [br]
 func _beat_to_position_seconds_for_timing(
 	beat_index: int,
 	seconds_per_beat: float,
 	snapshot_offset_seconds: float
 ) -> float:
-	return maxf(float(maxi(beat_index, 0)) * maxf(seconds_per_beat, 0.0) - snapshot_offset_seconds, 0.0)
+	return maxf(
+		float(maxi(beat_index, 0)) * maxf(seconds_per_beat, 0.0) - snapshot_offset_seconds,
+		0.0
+	)
 
 
+## 判断 Variant 是否为整数或浮点数，不接受布尔值和数值文本。
+## [br]
+## @api private
+## [br]
 func _is_number(value: Variant) -> bool:
 	return value is int or value is float
 
 
+## 将非有限 BPM 回退到默认值，并把有限值夹在最小 BPM 以上。
+## [br]
+## @api private
+## [br]
 func _sanitize_bpm(value: float) -> float:
 	if is_nan(value) or is_inf(value):
 		return DEFAULT_BPM
 	return maxf(value, _MIN_BPM)
 
 
+## 将 NaN 或无穷值回退到指定默认值，其余数值原样返回。
+## [br]
+## @api private
+## [br]
 func _sanitize_finite(value: float, default_value: float) -> float:
 	return default_value if is_nan(value) or is_inf(value) else value

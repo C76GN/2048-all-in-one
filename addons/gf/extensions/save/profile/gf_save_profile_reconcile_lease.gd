@@ -66,27 +66,103 @@ const STATE_RESOLVED: StringName = &"resolved"
 ## @since 11.0.0
 const STATE_DISPOSED_UNRESOLVED: StringName = &"disposed_unresolved"
 
-const _MAX_EVIDENCE_DEPTH: int = 16
-const _MAX_EVIDENCE_ITEMS: int = 2048
-const _MAX_EVIDENCE_STRING_LENGTH: int = 2048
+## 复用本扩展的有界 evidence 校验，不共享调用期计数状态。
+## [br]
+## @api private
+## [br]
+const _GF_SAVE_PROFILE_EVIDENCE_VALIDATION_SCRIPT = preload("res://addons/gf/extensions/save/profile/gf_save_profile_evidence_validation.gd")
 
 
 # --- 私有变量 ---
 
+## 标记框架配置是否已经写入该 Lease。
+## [br]
+## @api private
+## [br]
 var _configured: bool = false
+
+## 本次对账 Lease 的标识。
+## [br]
+## @api private
+## [br]
 var _lease_id: int = 0
+
+## 创建该 Lease 的事务标识。
+## [br]
+## @api private
+## [br]
 var _transaction_id: int = 0
+
+## 产生不确定结果的原操作标识。
+## [br]
+## @api private
+## [br]
 var _operation: StringName = &""
+
+## 执行对账的 Profile ID。
+## [br]
+## @api private
+## [br]
 var _reconcile_profile_id: StringName = &""
+
+## 不确定结果涉及的源 Profile ID。
+## [br]
+## @api private
+## [br]
 var _source_profile_id: StringName = &""
+
+## 不确定结果涉及的目标 Profile ID。
+## [br]
+## @api private
+## [br]
 var _target_profile_id: StringName = &""
+
+## 创建 Lease 时记录的 Storage domain ID。
+## [br]
+## @api private
+## [br]
 var _domain_id: int = 0
+
+## 创建 Lease 时记录的 domain generation。
+## [br]
+## @api private
+## [br]
 var _domain_generation: int = 0
+
+## 创建 Lease 时记录的操作 epoch。
+## [br]
+## @api private
+## [br]
 var _epoch: int = 0
+
+## 与不确定 Storage 操作关联的请求 ID 列表。
+## [br]
+## @api private
+## [br]
 var _storage_request_ids: PackedInt64Array = PackedInt64Array()
+
+## 当前对账 Lease 状态。
+## [br]
+## @api private
+## [br]
 var _state: StringName = STATE_DISPOSED_UNRESOLVED
+
+## late settlement 阶段提交的证据字典。
+## [br]
+## @api private
+## [br]
 var _settlement_evidence: Dictionary = {}
+
+## 对账完成时提交的 resolution 证据字典。
+## [br]
+## @api private
+## [br]
 var _resolution_evidence: Dictionary = {}
+
+## 标记 settled 信号是否已发出。
+## [br]
+## @api private
+## [br]
 var _settled_signal_emitted: bool = false
 
 
@@ -477,6 +553,10 @@ func mark_disposed_unresolved_for_framework() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 检查请求 ID 数组中的每个值是否都大于零。
+## [br]
+## @api private
+## [br]
 static func _has_only_positive_request_ids(request_ids: PackedInt64Array) -> bool:
 	for request_id: int in request_ids:
 		if request_id <= 0:
@@ -484,122 +564,18 @@ static func _has_only_positive_request_ids(request_ids: PackedInt64Array) -> boo
 	return true
 
 
+## 使用共享校验器检查 evidence，保持本调用独立的预算与递归状态。
+## [br]
+## @api private
+## [br]
 static func _is_evidence_supported(evidence: Dictionary) -> bool:
-	var state: Dictionary = {
-		"items": 0,
-		"visited": [],
-	}
-	return _is_evidence_value_supported(evidence, 0, state)
+	return _GF_SAVE_PROFILE_EVIDENCE_VALIDATION_SCRIPT.is_supported_for_framework(evidence)
 
 
-static func _is_evidence_value_supported(
-	value: Variant,
-	depth: int,
-	state: Dictionary
-) -> bool:
-	if depth > _MAX_EVIDENCE_DEPTH:
-		return false
-	var item_count: int = GFVariantData.get_option_int(state, "items") + 1
-	state["items"] = item_count
-	if item_count > _MAX_EVIDENCE_ITEMS:
-		return false
-
-	match typeof(value):
-		TYPE_NIL, TYPE_BOOL, TYPE_INT:
-			return true
-		TYPE_FLOAT:
-			var number: float = value
-			return not is_nan(number) and not is_inf(number)
-		TYPE_STRING:
-			var text: String = value
-			return text.length() <= _MAX_EVIDENCE_STRING_LENGTH
-		TYPE_STRING_NAME:
-			var identifier: StringName = value
-			return String(identifier).length() <= _MAX_EVIDENCE_STRING_LENGTH
-		TYPE_PACKED_BYTE_ARRAY:
-			var values: PackedByteArray = value
-			return _consume_packed_items(values.size(), state)
-		TYPE_PACKED_INT32_ARRAY:
-			var values: PackedInt32Array = value
-			return _consume_packed_items(values.size(), state)
-		TYPE_PACKED_INT64_ARRAY:
-			var values: PackedInt64Array = value
-			return _consume_packed_items(values.size(), state)
-		TYPE_PACKED_FLOAT32_ARRAY:
-			var values: PackedFloat32Array = value
-			if not _consume_packed_items(values.size(), state):
-				return false
-			for number: float in values:
-				if is_nan(number) or is_inf(number):
-					return false
-			return true
-		TYPE_PACKED_FLOAT64_ARRAY:
-			var values: PackedFloat64Array = value
-			if not _consume_packed_items(values.size(), state):
-				return false
-			for number: float in values:
-				if is_nan(number) or is_inf(number):
-					return false
-			return true
-		TYPE_PACKED_STRING_ARRAY:
-			var values: PackedStringArray = value
-			if not _consume_packed_items(values.size(), state):
-				return false
-			for text: String in values:
-				if text.length() > _MAX_EVIDENCE_STRING_LENGTH:
-					return false
-			return true
-		TYPE_ARRAY:
-			var array_value: Array = value
-			var visited: Array = _get_visited(state)
-			if _contains_collection_identity(visited, array_value):
-				return false
-			visited.append(array_value)
-			for entry: Variant in array_value:
-				if not _is_evidence_value_supported(entry, depth + 1, state):
-					var _removed_array_failure: Variant = visited.pop_back()
-					return false
-			var _removed_array: Variant = visited.pop_back()
-			return true
-		TYPE_DICTIONARY:
-			var dictionary_value: Dictionary = value
-			var visited: Array = _get_visited(state)
-			if _contains_collection_identity(visited, dictionary_value):
-				return false
-			visited.append(dictionary_value)
-			for key: Variant in dictionary_value.keys():
-				if (
-					typeof(key) not in [TYPE_STRING, TYPE_STRING_NAME]
-					or not _is_evidence_value_supported(key, depth + 1, state)
-				):
-					var _removed_invalid_key: Variant = visited.pop_back()
-					return false
-				if not _is_evidence_value_supported(dictionary_value[key], depth + 1, state):
-					var _removed_dictionary_failure: Variant = visited.pop_back()
-					return false
-			var _removed_dictionary: Variant = visited.pop_back()
-			return true
-		_:
-			return false
-
-
-static func _consume_packed_items(item_count: int, state: Dictionary) -> bool:
-	var next_count: int = GFVariantData.get_option_int(state, "items") + item_count
-	state["items"] = next_count
-	return next_count <= _MAX_EVIDENCE_ITEMS
-
-
-static func _get_visited(state: Dictionary) -> Array:
-	return GFVariantData.as_array(GFVariantData.get_option_value(state, "visited"))
-
-
-static func _contains_collection_identity(collections: Array, candidate: Variant) -> bool:
-	for collection: Variant in collections:
-		if is_same(collection, candidate):
-			return true
-	return false
-
-
+## 首次调用时发出当前 Lease 状态的 settled 信号。
+## [br]
+## @api private
+## [br]
 func _emit_settled_for_framework() -> void:
 	if _settled_signal_emitted:
 		return

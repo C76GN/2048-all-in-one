@@ -36,7 +36,13 @@ extends Resource
 ## @schema new_value: Variant copied into the array after mutation.
 ## [br]
 ## @schema metadata: Dictionary copied from the mutation call.
-signal item_changed(operation: StringName, index: int, old_value: Variant, new_value: Variant, metadata: Dictionary)
+signal item_changed(
+	operation: StringName,
+	index: int,
+	old_value: Variant,
+	new_value: Variant,
+	metadata: Dictionary
+)
 
 ## 一批变更完成后发出；非 batch 单项变更也会作为单元素 changes 发出。
 ## [br]
@@ -115,10 +121,29 @@ const OPERATION_REPLACE: StringName = &"replace"
 
 # --- 私有变量 ---
 
+## 当前嵌套批量变更的深度。
+## [br]
+## @api private
 var _batch_depth: int = 0
+
+## 当前批次累计的元数据。
+## [br]
+## @api private
 var _batch_metadata: Dictionary = {}
+
+## 批次结束时待发布的变更报告。
+## [br]
+## @api private
 var _pending_changes: Array[Dictionary] = []
+
+## 等待按序派发的变更通知项。
+## [br]
+## @api private
 var _change_emission_queue: Array[Dictionary] = []
+
+## 指示变更通知队列当前是否正在派发。
+## [br]
+## @api private
 var _is_emitting_changes: bool = false
 
 
@@ -143,10 +168,20 @@ var _is_emitting_changes: bool = false
 ## @return 变更报告。
 ## [br]
 ## @schema return: Dictionary with ok, operation, index, old_value, new_value, metadata, and count.
-func set_items(values: Array, emit_change: bool = true, change_metadata: Dictionary = {}) -> Dictionary:
+func set_items(
+	values: Array,
+	emit_change: bool = true,
+	change_metadata: Dictionary = {}
+) -> Dictionary:
 	var old_items: Array = items.duplicate(true)
 	items = values.duplicate(true)
-	var change: Dictionary = _make_change(OPERATION_REPLACE, -1, old_items, items, change_metadata)
+	var change: Dictionary = _make_change(
+		OPERATION_REPLACE,
+		-1,
+		old_items,
+		items,
+		change_metadata
+	)
 	change["count"] = items.size()
 	if emit_change:
 		_record_change(change)
@@ -184,9 +219,19 @@ func get_items() -> Array:
 ## [br]
 ## @schema return: Dictionary with ok, operation, index, old_value, new_value, and metadata.
 func append_item(value: Variant, change_metadata: Dictionary = {}) -> Dictionary:
-	var copied_value: Variant = GFVariantData.duplicate_variant(value, true, true)
+	var copied_value: Variant = GFVariantData.duplicate_variant(
+		value,
+		true,
+		true
+	)
 	items.append(copied_value)
-	var change: Dictionary = _make_change(OPERATION_APPEND, items.size() - 1, null, copied_value, change_metadata)
+	var change: Dictionary = _make_change(
+		OPERATION_APPEND,
+		items.size() - 1,
+		null,
+		copied_value,
+		change_metadata
+	)
 	_record_change(change)
 	return change
 
@@ -210,13 +255,35 @@ func append_item(value: Variant, change_metadata: Dictionary = {}) -> Dictionary
 ## @return 变更报告。
 ## [br]
 ## @schema return: Dictionary with ok, operation, index, old_value, new_value, metadata, and optional error.
-func set_item(index: int, value: Variant, change_metadata: Dictionary = {}) -> Dictionary:
+func set_item(
+	index: int,
+	value: Variant,
+	change_metadata: Dictionary = {}
+) -> Dictionary:
 	if index < 0 or index >= items.size():
-		return _make_failure(OPERATION_SET, index, "index is outside the array.")
-	var old_value: Variant = GFVariantData.duplicate_variant(items[index], true, true)
-	var copied_value: Variant = GFVariantData.duplicate_variant(value, true, true)
+		return _make_failure(
+			OPERATION_SET,
+			index,
+			"index is outside the array."
+		)
+	var old_value: Variant = GFVariantData.duplicate_variant(
+		items[index],
+		true,
+		true
+	)
+	var copied_value: Variant = GFVariantData.duplicate_variant(
+		value,
+		true,
+		true
+	)
 	items[index] = copied_value
-	var change: Dictionary = _make_change(OPERATION_SET, index, old_value, copied_value, change_metadata)
+	var change: Dictionary = _make_change(
+		OPERATION_SET,
+		index,
+		old_value,
+		copied_value,
+		change_metadata
+	)
 	_record_change(change)
 	return change
 
@@ -238,10 +305,24 @@ func set_item(index: int, value: Variant, change_metadata: Dictionary = {}) -> D
 ## @schema return: Dictionary with ok, operation, index, old_value, new_value, metadata, and optional error.
 func erase_item_at(index: int, change_metadata: Dictionary = {}) -> Dictionary:
 	if index < 0 or index >= items.size():
-		return _make_failure(OPERATION_ERASE, index, "index is outside the array.")
-	var old_value: Variant = GFVariantData.duplicate_variant(items[index], true, true)
+		return _make_failure(
+			OPERATION_ERASE,
+			index,
+			"index is outside the array."
+		)
+	var old_value: Variant = GFVariantData.duplicate_variant(
+		items[index],
+		true,
+		true
+	)
 	items.remove_at(index)
-	var change: Dictionary = _make_change(OPERATION_ERASE, index, old_value, null, change_metadata)
+	var change: Dictionary = _make_change(
+		OPERATION_ERASE,
+		index,
+		old_value,
+		null,
+		change_metadata
+	)
 	_record_change(change)
 	return change
 
@@ -262,7 +343,13 @@ func erase_item_at(index: int, change_metadata: Dictionary = {}) -> Dictionary:
 func clear_items(change_metadata: Dictionary = {}) -> Dictionary:
 	var old_items: Array = items.duplicate(true)
 	items.clear()
-	var change: Dictionary = _make_change(OPERATION_CLEAR, -1, old_items, [], change_metadata)
+	var change: Dictionary = _make_change(
+		OPERATION_CLEAR,
+		-1,
+		old_items,
+		[],
+		change_metadata
+	)
 	change["count"] = old_items.size()
 	_record_change(change)
 	return change
@@ -282,7 +369,11 @@ func begin_batch(change_metadata: Dictionary = {}) -> void:
 		_batch_metadata = change_metadata.duplicate(true)
 		_pending_changes.clear()
 	else:
-		_batch_metadata = GFVariantData.merge_dictionary(_batch_metadata, change_metadata, true)
+		_batch_metadata = GFVariantData.merge_dictionary(
+			_batch_metadata,
+			change_metadata,
+			true
+		)
 	_batch_depth += 1
 
 
@@ -310,7 +401,11 @@ func end_batch(change_metadata: Dictionary = {}) -> Dictionary:
 		}
 
 	_batch_depth -= 1
-	_batch_metadata = GFVariantData.merge_dictionary(_batch_metadata, change_metadata, true)
+	_batch_metadata = GFVariantData.merge_dictionary(
+		_batch_metadata,
+		change_metadata,
+		true
+	)
 	if _batch_depth > 0:
 		return {
 			"ok": true,
@@ -324,7 +419,11 @@ func end_batch(change_metadata: Dictionary = {}) -> Dictionary:
 	_pending_changes.clear()
 	_batch_metadata.clear()
 	if not changes.is_empty():
-		_enqueue_change_emission(changes, batch_metadata, false)
+		_enqueue_change_emission(
+			changes,
+			batch_metadata,
+			false
+		)
 	return {
 		"ok": true,
 		"change_count": changes.size(),
@@ -376,6 +475,9 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 复制变更报告；批次内暂存，非批次内交给通知队列派发。
+## [br]
+## @api private
 func _record_change(change: Dictionary) -> void:
 	var copied_change: Dictionary = change.duplicate(true)
 	if _batch_depth > 0:
@@ -389,19 +491,28 @@ func _record_change(change: Dictionary) -> void:
 	)
 
 
+## 将变更列表和元数据封装成队列项，并启动通知队列处理。
+## [br]
+## @api private
 func _enqueue_change_emission(
 	changes: Array[Dictionary],
 	change_metadata: Dictionary,
 	emit_item_detail: bool
 ) -> void:
-	_change_emission_queue.append({
-		"changes": _copy_changes(changes),
-		"metadata": change_metadata.duplicate(true),
-		"emit_item_detail": emit_item_detail,
-	})
+	_change_emission_queue.append(
+		{
+			"changes": _copy_changes(changes),
+			"metadata": change_metadata.duplicate(true),
+			"emit_item_detail": emit_item_detail,
+		}
+	)
 	_drain_change_emission_queue()
 
 
+## 按 FIFO 依次发送单项详情、批量详情和 Resource.changed；回调产生的新变更追加到队尾，当前轮继续处理。
+## 发射标记阻止嵌套 drain，保证同一队列项的三类通知不会被新变更插入。
+## [br]
+## @api private
 func _drain_change_emission_queue() -> void:
 	if _is_emitting_changes:
 		return
@@ -414,7 +525,11 @@ func _drain_change_emission_queue() -> void:
 			var change: Dictionary = changes[0]
 			item_changed.emit(
 				GFVariantData.get_option_string_name(change, "operation"),
-				GFVariantData.get_option_int(change, "index", -1),
+				GFVariantData.get_option_int(
+					change,
+					"index",
+					-1
+				),
 				GFVariantData.get_option_value(change, "old_value"),
 				GFVariantData.get_option_value(change, "new_value"),
 				GFVariantData.get_option_dictionary(change, "metadata")
@@ -424,6 +539,9 @@ func _drain_change_emission_queue() -> void:
 	_is_emitting_changes = false
 
 
+## 从通知项中筛出 Dictionary 类型的变更报告。
+## [br]
+## @api private
 func _get_emission_changes(emission: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for change_value: Variant in GFVariantData.get_option_array(emission, "changes"):
@@ -433,6 +551,9 @@ func _get_emission_changes(emission: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+## 创建成功的变更报告，并通过 Variant 辅助函数处理旧值与新值。
+## [br]
+## @api private
 func _make_change(
 	operation: StringName,
 	index: int,
@@ -444,14 +565,29 @@ func _make_change(
 		"ok": true,
 		"operation": operation,
 		"index": index,
-		"old_value": GFVariantData.duplicate_variant(old_value, true, true),
-		"new_value": GFVariantData.duplicate_variant(new_value, true, true),
+		"old_value": GFVariantData.duplicate_variant(
+			old_value,
+			true,
+			true
+		),
+		"new_value": GFVariantData.duplicate_variant(
+			new_value,
+			true,
+			true
+		),
 		"metadata": change_metadata.duplicate(true),
 		"error": "",
 	}
 
 
-func _make_failure(operation: StringName, index: int, error: String) -> Dictionary:
+## 创建索引操作失败报告；旧值、新值为空且元数据为空字典。
+## [br]
+## @api private
+func _make_failure(
+	operation: StringName,
+	index: int,
+	error: String
+) -> Dictionary:
 	return {
 		"ok": false,
 		"operation": operation,
@@ -463,6 +599,9 @@ func _make_failure(operation: StringName, index: int, error: String) -> Dictiona
 	}
 
 
+## 复制变更报告数组中的每个 Dictionary。
+## [br]
+## @api private
 func _copy_changes(source_changes: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for change: Dictionary in source_changes:

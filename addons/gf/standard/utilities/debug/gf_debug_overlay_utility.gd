@@ -98,12 +98,46 @@ var debug_only: bool = true
 
 # --- 私有变量 ---
 
+## 当前创建的调试覆盖层 GUI 实例。
+## [br]
+## @api private
+## [br]
 var _overlay_gui: _GFDebugGUI
+
+## 按 ID 保存 Watch 的显示值与选项。
+## [br]
+## @api private
+## [br]
 var _watches: Dictionary = {}
+
+## 分配给新 Watch 项的显示顺序值。
+## [br]
+## @api private
+## [br]
 var _watch_order_counter: int = 0
+
+## 按 ID 保存自定义面板的内容与选项。
+## [br]
+## @api private
+## [br]
 var _panels: Dictionary = {}
+
+## 分配给新面板项的显示顺序值。
+## [br]
+## @api private
+## [br]
 var _panel_order_counter: int = 0
+
+## 按指标 ID 保存 Overlay 自己登记的指标序列。
+## [br]
+## @api private
+## [br]
 var _metric_series: Dictionary = {}
+
+## 标识当前计划中的 GUI 挂接代次，用于丢弃过期延迟回调。
+## [br]
+## @api private
+## [br]
 var _overlay_attach_generation: int = 0
 
 
@@ -132,7 +166,7 @@ func init() -> void:
 	_overlay_gui._watch_snapshot_provider = Callable(self, "get_watch_snapshot")
 	_overlay_gui._panel_snapshot_provider = Callable(self, "get_panel_snapshot")
 	_overlay_attach_generation += 1
-	
+
 	var tree: SceneTree = _get_main_scene_tree()
 	if tree != null:
 		call_deferred("_add_overlay_gui_if_current", _overlay_attach_generation)
@@ -228,6 +262,8 @@ func refresh_overlay() -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param id: 观察值唯一标识。
 ## [br]
 ## @param value: 要显示的当前值。
@@ -239,11 +275,19 @@ func refresh_overlay() -> void:
 ## @schema value: Variant，可为任意可显示值。
 ## [br]
 ## @schema options: Dictionary，支持 label、group 和 visible。
-func push_watch_value(id: StringName, value: Variant, options: Dictionary = {}) -> bool:
+func push_watch_value(
+	id: StringName,
+	value: Variant,
+	options: Dictionary = {}
+) -> bool:
 	if id == &"":
 		return false
 
-	_upsert_watch_entry(id, _bound_published_value(value), options)
+	_upsert_watch_entry(
+		id,
+		_bound_published_value(value),
+		options
+	)
 	return true
 
 
@@ -288,7 +332,11 @@ func get_watch_snapshot(include_hidden: bool = false) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for id: StringName in _watches:
 		var source_entry: Dictionary = GFVariantData.get_option_dictionary(_watches, id)
-		var is_visible: bool = GFVariantData.get_option_bool(source_entry, "visible", true)
+		var is_visible: bool = GFVariantData.get_option_bool(
+			source_entry,
+			"visible",
+			true
+		)
 		if not include_hidden and not is_visible:
 			continue
 
@@ -300,14 +348,36 @@ func get_watch_snapshot(include_hidden: bool = false) -> Array[Dictionary]:
 
 	var snapshot: Array[Dictionary] = []
 	for entry: Dictionary in entries:
-		snapshot.append({
-			"id": GFVariantData.get_option_string_name(entry, "id", &""),
-			"label": GFVariantData.get_option_string(entry, "label", GFVariantData.get_option_string(entry, "id", "")),
-			"group": GFVariantData.get_option_string(entry, "group", "Runtime"),
-			"value": GFVariantData.get_option_value(entry, "value", null),
-			"valid": true,
-			"error": "",
-		})
+		snapshot.append(
+			{
+				"id": GFVariantData.get_option_string_name(
+					entry,
+					"id",
+					&""
+				),
+				"label": GFVariantData.get_option_string(
+					entry,
+					"label",
+					GFVariantData.get_option_string(
+						entry,
+						"id",
+						""
+					)
+				),
+				"group": GFVariantData.get_option_string(
+					entry,
+					"group",
+					"Runtime"
+				),
+				"value": GFVariantData.get_option_value(
+					entry,
+					"value",
+					null
+				),
+				"valid": true,
+				"error": "",
+			}
+		)
 
 	if include_diagnostics_monitors:
 		_append_diagnostics_watch_snapshot(snapshot, include_hidden)
@@ -331,16 +401,26 @@ func get_watch_snapshot(include_hidden: bool = false) -> Array[Dictionary]:
 ## @schema content: 任意 Variant 报告值；写入前由 GFReportValueCodec 编码并受 Overlay 集合、节点、深度和文本长度预算约束。
 ## [br]
 ## @schema options: Dictionary，支持 label、group 和 visible。
-func push_panel_content(panel_id: StringName, content: Variant, options: Dictionary = {}) -> bool:
+func push_panel_content(
+	panel_id: StringName,
+	content: Variant,
+	options: Dictionary = {}
+) -> bool:
 	if panel_id == &"":
 		return false
-	_upsert_panel_entry(panel_id, _format_panel_content(_bound_published_value(content)), options)
+	_upsert_panel_entry(
+		panel_id,
+		_format_panel_content(_bound_published_value(content)),
+		options
+	)
 	return true
 
 
 ## 推送一个静态 Overlay 面板文本。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param panel_id: 面板唯一标识。
 ## [br]
@@ -351,8 +431,16 @@ func push_panel_content(panel_id: StringName, content: Variant, options: Diction
 ## @return 注册成功返回 true。
 ## [br]
 ## @schema options: Dictionary，支持 label、group 和 visible。
-func push_panel_text(panel_id: StringName, content: String, options: Dictionary = {}) -> bool:
-	return push_panel_content(panel_id, content, options)
+func push_panel_text(
+	panel_id: StringName,
+	content: String,
+	options: Dictionary = {}
+) -> bool:
+	return push_panel_content(
+		panel_id,
+		content,
+		options
+	)
 
 
 ## 移除一个 Overlay 面板。
@@ -396,7 +484,11 @@ func get_panel_snapshot(include_hidden: bool = false) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for panel_id: StringName in _panels:
 		var source_entry: Dictionary = GFVariantData.get_option_dictionary(_panels, panel_id)
-		if not include_hidden and not GFVariantData.get_option_bool(source_entry, "visible", true):
+		if not include_hidden and not GFVariantData.get_option_bool(
+			source_entry,
+			"visible",
+			true
+		):
 			continue
 
 		var entry: Dictionary = source_entry.duplicate()
@@ -420,6 +512,8 @@ func get_panel_snapshot(include_hidden: bool = false) -> Array[Dictionary]:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.23.0
+## [br]
 ## @param metric_id: 指标唯一标识。
 ## [br]
 ## @param value: 采样值。
@@ -429,7 +523,11 @@ func get_panel_snapshot(include_hidden: bool = false) -> Array[Dictionary]:
 ## @return 采样成功返回 true。
 ## [br]
 ## @schema options: Dictionary，支持 label、group、visible、max_samples、timestamp_seconds、metadata 和 sample_metadata。
-func record_metric_sample(metric_id: StringName, value: float, options: Dictionary = {}) -> bool:
+func record_metric_sample(
+	metric_id: StringName,
+	value: float,
+	options: Dictionary = {}
+) -> bool:
 	if is_nan(value) or is_inf(value):
 		return false
 	var series: GFMetricSeries = get_or_create_metric_series(metric_id, options)
@@ -437,13 +535,21 @@ func record_metric_sample(metric_id: StringName, value: float, options: Dictiona
 		return false
 
 	var sample_metadata: Dictionary = {}
-	var sample_metadata_value: Variant = GFVariantData.get_option_value(options, "sample_metadata", {})
+	var sample_metadata_value: Variant = GFVariantData.get_option_value(
+		options,
+		"sample_metadata",
+		{}
+	)
 	if sample_metadata_value is Dictionary:
 		var source_metadata: Dictionary = sample_metadata_value
 		sample_metadata = source_metadata.duplicate(true)
 	series.add_sample(
 		value,
-		GFVariantData.get_option_float(options, "timestamp_seconds", -1.0),
+		GFVariantData.get_option_float(
+			options,
+			"timestamp_seconds",
+			-1.0
+		),
 		sample_metadata
 	)
 	return true
@@ -467,7 +573,7 @@ func get_or_create_metric_series(metric_id: StringName, options: Dictionary = {}
 	var series: GFMetricSeries = _get_metric_series_or_null(metric_id)
 	if series == null:
 		if not _has_metric_series_capacity(metric_id):
-			push_warning("[GFDebugOverlayUtility] 指标序列数量已达到上限，已拒绝创建：%s" % String(metric_id))
+			push_warning("[GFDebugOverlayUtility][debug_overlay_utility.series_creation_limit] Metric series count limit reached; creation rejected: %s." % String(metric_id))
 			return null
 		series = GFMetricSeries.new()
 		_metric_series[metric_id] = series
@@ -486,7 +592,7 @@ func register_metric_series(series: GFMetricSeries) -> bool:
 	if series == null or series.id == &"":
 		return false
 	if not _has_metric_series_capacity(series.id):
-		push_warning("[GFDebugOverlayUtility] 指标序列数量已达到上限，已拒绝注册：%s" % String(series.id))
+		push_warning("[GFDebugOverlayUtility][debug_overlay_utility.series_registration_limit] Metric series count limit reached; registration rejected: %s." % String(series.id))
 		return false
 	if series.label.is_empty():
 		series.label = String(series.id)
@@ -585,6 +691,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 从 Engine 主循环取得 SceneTree；主循环不是场景树时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_main_scene_tree() -> SceneTree:
 	var main_loop: MainLoop = Engine.get_main_loop()
 	if main_loop is SceneTree:
@@ -593,6 +703,10 @@ func _get_main_scene_tree() -> SceneTree:
 	return null
 
 
+## 仅在代次仍匹配且 GUI、根节点有效时，将尚无父节点的 GUI 挂到场景根节点。
+## [br]
+## @api private
+## [br]
 func _add_overlay_gui_if_current(generation: int) -> void:
 	if generation != _overlay_attach_generation:
 		return
@@ -608,6 +722,10 @@ func _add_overlay_gui_if_current(generation: int) -> void:
 		tree.root.add_child(overlay_gui)
 
 
+## 获取已注册的 GFLogUtility；类型不符或不存在时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_log_utility() -> GFLogUtility:
 	var utility: Variant = get_utility(GFLogUtility)
 	if utility is GFLogUtility:
@@ -616,6 +734,10 @@ func _get_log_utility() -> GFLogUtility:
 	return null
 
 
+## 获取已注册的 GFDiagnosticsUtility；类型不符或不存在时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_diagnostics_utility() -> GFDiagnosticsUtility:
 	var utility: Variant = get_utility(GFDiagnosticsUtility)
 	if utility is GFDiagnosticsUtility:
@@ -624,6 +746,10 @@ func _get_diagnostics_utility() -> GFDiagnosticsUtility:
 	return null
 
 
+## 从指标表读取指定序列；值不是 GFMetricSeries 时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_metric_series_or_null(metric_id: StringName) -> GFMetricSeries:
 	var value: Variant = GFVariantData.get_option_value(_metric_series, metric_id)
 	if value is GFMetricSeries:
@@ -632,6 +758,10 @@ func _get_metric_series_or_null(metric_id: StringName) -> GFMetricSeries:
 	return null
 
 
+## 已登记的指标可继续更新；新指标仅在容量不限或尚未达到上限时允许登记。
+## [br]
+## @api private
+## [br]
 func _has_metric_series_capacity(metric_id: StringName) -> bool:
 	if _metric_series.has(metric_id):
 		return true
@@ -640,19 +770,35 @@ func _has_metric_series_capacity(metric_id: StringName) -> bool:
 	return _metric_series.size() < max_metric_series
 
 
+## 从字典移除指定键；字典 API 的返回值不向调用方传播。
+## [br]
+## @api private
+## [br]
 func _erase_dictionary_key(source: Dictionary, key: Variant) -> void:
 	var erased: bool = source.erase(key)
 	if erased:
 		return
 
 
+## 将一条文本追加到 PackedStringArray；数组 API 的返回值不向调用方传播。
+## [br]
+## @api private
+## [br]
 func _append_packed_string(target: PackedStringArray, value: String) -> void:
 	var appended: bool = target.append(value)
 	if appended:
 		return
 
 
-func _upsert_watch_entry(id: StringName, value: Variant, options: Dictionary) -> void:
+## 新建或更新 Watch 条目，补齐默认显示字段后写回 Watch 表。
+## [br]
+## @api private
+## [br]
+func _upsert_watch_entry(
+	id: StringName,
+	value: Variant,
+	options: Dictionary
+) -> void:
 	var entry: Dictionary = {}
 	if _watches.has(id):
 		entry = GFVariantData.get_option_dictionary(_watches, id).duplicate()
@@ -666,14 +812,34 @@ func _upsert_watch_entry(id: StringName, value: Variant, options: Dictionary) ->
 		_watch_order_counter += 1
 
 	entry["value"] = value
-	_apply_watch_options(entry, id, options)
+	_apply_watch_options(
+		entry,
+		id,
+		options
+	)
 	_watches[id] = entry
 
 
-func _apply_watch_options(entry: Dictionary, id: StringName, options: Dictionary) -> void:
-	if not entry.has("label") or GFVariantData.get_option_string(entry, "label", "").is_empty():
+## 为 Watch 条目补齐默认值，并仅应用非空标签/分组和布尔型可见选项。
+## [br]
+## @api private
+## [br]
+func _apply_watch_options(
+	entry: Dictionary,
+	id: StringName,
+	options: Dictionary
+) -> void:
+	if not entry.has("label") or GFVariantData.get_option_string(
+		entry,
+		"label",
+		""
+	).is_empty():
 		entry["label"] = String(id)
-	if not entry.has("group") or GFVariantData.get_option_string(entry, "group", "").is_empty():
+	if not entry.has("group") or GFVariantData.get_option_string(
+		entry,
+		"group",
+		""
+	).is_empty():
 		entry["group"] = "Runtime"
 	if not entry.has("visible"):
 		entry["visible"] = true
@@ -692,15 +858,43 @@ func _apply_watch_options(entry: Dictionary, id: StringName, options: Dictionary
 			entry["visible"] = visible_value
 
 
+## 按 Watch 顺序排序，同序时按 ID 文本排序。
+## [br]
+## @api private
+## [br]
 func _sort_watch_entries(left: Dictionary, right: Dictionary) -> bool:
-	var left_order: int = GFVariantData.get_option_int(left, "order", 0)
-	var right_order: int = GFVariantData.get_option_int(right, "order", 0)
+	var left_order: int = GFVariantData.get_option_int(
+		left,
+		"order",
+		0
+	)
+	var right_order: int = GFVariantData.get_option_int(
+		right,
+		"order",
+		0
+	)
 	if left_order != right_order:
 		return left_order < right_order
-	return GFVariantData.get_option_string(left, "id", "") < GFVariantData.get_option_string(right, "id", "")
+	return GFVariantData.get_option_string(
+		left,
+		"id",
+		""
+	) < GFVariantData.get_option_string(
+		right,
+		"id",
+		""
+	)
 
 
-func _upsert_panel_entry(panel_id: StringName, content: String, options: Dictionary) -> void:
+## 新建或更新面板条目，补齐默认显示字段后写回面板表。
+## [br]
+## @api private
+## [br]
+func _upsert_panel_entry(
+	panel_id: StringName,
+	content: String,
+	options: Dictionary
+) -> void:
 	var entry: Dictionary = {}
 	if _panels.has(panel_id):
 		entry = GFVariantData.get_option_dictionary(_panels, panel_id).duplicate()
@@ -714,14 +908,34 @@ func _upsert_panel_entry(panel_id: StringName, content: String, options: Diction
 		_panel_order_counter += 1
 
 	entry["content"] = content
-	_apply_panel_options(entry, panel_id, options)
+	_apply_panel_options(
+		entry,
+		panel_id,
+		options
+	)
 	_panels[panel_id] = entry
 
 
-func _apply_panel_options(entry: Dictionary, panel_id: StringName, options: Dictionary) -> void:
-	if not entry.has("label") or GFVariantData.get_option_string(entry, "label", "").is_empty():
+## 为面板条目补齐默认值，并仅应用非空标签/分组和布尔型可见选项。
+## [br]
+## @api private
+## [br]
+func _apply_panel_options(
+	entry: Dictionary,
+	panel_id: StringName,
+	options: Dictionary
+) -> void:
+	if not entry.has("label") or GFVariantData.get_option_string(
+		entry,
+		"label",
+		""
+	).is_empty():
 		entry["label"] = String(panel_id)
-	if not entry.has("group") or GFVariantData.get_option_string(entry, "group", "").is_empty():
+	if not entry.has("group") or GFVariantData.get_option_string(
+		entry,
+		"group",
+		""
+	).is_empty():
 		entry["group"] = "Runtime"
 	if not entry.has("visible"):
 		entry["visible"] = true
@@ -740,37 +954,117 @@ func _apply_panel_options(entry: Dictionary, panel_id: StringName, options: Dict
 			entry["visible"] = visible_value
 
 
+## 将内部面板条目投影为快照字段，并补上有效状态和空错误文本。
+## [br]
+## @api private
+## [br]
 func _build_panel_snapshot_entry(entry: Dictionary) -> Dictionary:
 	return {
-		"id": GFVariantData.get_option_string_name(entry, "id", &""),
-		"label": GFVariantData.get_option_string(entry, "label", GFVariantData.get_option_string(entry, "id", "")),
-		"group": GFVariantData.get_option_string(entry, "group", "Runtime"),
+		"id": GFVariantData.get_option_string_name(
+			entry,
+			"id",
+			&""
+		),
+		"label": GFVariantData.get_option_string(
+			entry,
+			"label",
+			GFVariantData.get_option_string(
+				entry,
+				"id",
+				""
+			)
+		),
+		"group": GFVariantData.get_option_string(
+			entry,
+			"group",
+			"Runtime"
+		),
 		"content": GFVariantData.get_option_string(entry, "content"),
 		"valid": true,
 		"error": "",
 	}
 
 
+## 按面板顺序排序，同序时按 ID 文本排序。
+## [br]
+## @api private
+## [br]
 func _sort_panel_entries(left: Dictionary, right: Dictionary) -> bool:
-	var left_order: int = GFVariantData.get_option_int(left, "order", 0)
-	var right_order: int = GFVariantData.get_option_int(right, "order", 0)
+	var left_order: int = GFVariantData.get_option_int(
+		left,
+		"order",
+		0
+	)
+	var right_order: int = GFVariantData.get_option_int(
+		right,
+		"order",
+		0
+	)
 	if left_order != right_order:
 		return left_order < right_order
-	return GFVariantData.get_option_string(left, "id", "") < GFVariantData.get_option_string(right, "id", "")
+	return GFVariantData.get_option_string(
+		left,
+		"id",
+		""
+	) < GFVariantData.get_option_string(
+		right,
+		"id",
+		""
+	)
 
 
+## 先按分组、再按标签、最后按 ID 文本排序指标条目。
+## [br]
+## @api private
+## [br]
 func _sort_metric_series_entries(left: Dictionary, right: Dictionary) -> bool:
-	var left_group: String = GFVariantData.get_option_string(left, "group", "Runtime")
-	var right_group: String = GFVariantData.get_option_string(right, "group", "Runtime")
+	var left_group: String = GFVariantData.get_option_string(
+		left,
+		"group",
+		"Runtime"
+	)
+	var right_group: String = GFVariantData.get_option_string(
+		right,
+		"group",
+		"Runtime"
+	)
 	if left_group != right_group:
 		return left_group < right_group
-	var left_label: String = GFVariantData.get_option_string(left, "label", GFVariantData.get_option_string(left, "id", ""))
-	var right_label: String = GFVariantData.get_option_string(right, "label", GFVariantData.get_option_string(right, "id", ""))
+	var left_label: String = GFVariantData.get_option_string(
+		left,
+		"label",
+		GFVariantData.get_option_string(
+			left,
+			"id",
+			""
+		)
+	)
+	var right_label: String = GFVariantData.get_option_string(
+		right,
+		"label",
+		GFVariantData.get_option_string(
+			right,
+			"id",
+			""
+		)
+	)
 	if left_label != right_label:
 		return left_label < right_label
-	return GFVariantData.get_option_string(left, "id", "") < GFVariantData.get_option_string(right, "id", "")
+	return GFVariantData.get_option_string(
+		left,
+		"id",
+		""
+	) < GFVariantData.get_option_string(
+		right,
+		"id",
+		""
+	)
 
 
+## 将集合值转为 JSON 兼容文本、其他值转为字符串，并按面板字符上限截断。
+## [br]
+## @api private
+## [br]
 func _format_panel_content(value: Variant) -> String:
 	var content: String = ""
 	if value is Dictionary or value is Array:
@@ -782,18 +1076,29 @@ func _format_panel_content(value: Variant) -> String:
 	return "%s\n<truncated>" % content.substr(0, max_panel_content_chars)
 
 
+## 使用调试脱敏配置和集合、节点、深度、字符串预算编码推送值。
+## [br]
+## @api private
+## [br]
 func _bound_published_value(value: Variant) -> Variant:
 	return GFReportValueCodec.to_json_compatible(
 		value,
-		GFReportValueCodec.make_redaction_options(GFReportValueCodec.REDACTION_PROFILE_DEBUG, {
-			"max_collection_items": max_value_collection_items,
-			"max_total_nodes": max_value_snapshot_nodes,
-			"max_depth": 8,
-			"max_string_length": max_panel_content_chars,
-		})
+		GFReportValueCodec.make_redaction_options(
+			GFReportValueCodec.REDACTION_PROFILE_DEBUG,
+			{
+				"max_collection_items": max_value_collection_items,
+				"max_total_nodes": max_value_snapshot_nodes,
+				"max_depth": 8,
+				"max_string_length": max_panel_content_chars,
+			}
+		)
 	)
 
 
+## 将指标快照的最新值、平均值、最小值、最大值和 sparkline 汇总为面板项。
+## [br]
+## @api private
+## [br]
 func _append_metric_series_panel(snapshot: Array[Dictionary], include_hidden: bool) -> void:
 	var metrics: Array[Dictionary] = get_metric_series_snapshot(include_hidden)
 	if metrics.is_empty():
@@ -801,28 +1106,78 @@ func _append_metric_series_panel(snapshot: Array[Dictionary], include_hidden: bo
 
 	var lines: PackedStringArray = PackedStringArray()
 	for metric: Dictionary in metrics:
-		_append_packed_string(lines, "%s: latest=%s avg=%s min=%s max=%s %s" % [
-			GFVariantData.get_option_string(metric, "label", GFVariantData.get_option_string(metric, "id", "")),
-			_format_metric_number(GFVariantData.get_option_float(metric, "latest_value", 0.0)),
-			_format_metric_number(GFVariantData.get_option_float(metric, "average_value", 0.0)),
-			_format_metric_number(GFVariantData.get_option_float(metric, "min_value", 0.0)),
-			_format_metric_number(GFVariantData.get_option_float(metric, "max_value", 0.0)),
-			GFVariantData.get_option_string(metric, "sparkline", ""),
-		])
+		_append_packed_string(
+			lines,
+			"%s: latest=%s avg=%s min=%s max=%s %s"
+			% [
+				GFVariantData.get_option_string(
+					metric,
+					"label",
+					GFVariantData.get_option_string(
+						metric,
+						"id",
+						""
+					)
+				),
+				_format_metric_number(
+					GFVariantData.get_option_float(
+						metric,
+						"latest_value",
+						0.0
+					)
+				),
+				_format_metric_number(
+					GFVariantData.get_option_float(
+						metric,
+						"average_value",
+						0.0
+					)
+				),
+				_format_metric_number(
+					GFVariantData.get_option_float(
+						metric,
+						"min_value",
+						0.0
+					)
+				),
+				_format_metric_number(
+					GFVariantData.get_option_float(
+						metric,
+						"max_value",
+						0.0
+					)
+				),
+				GFVariantData.get_option_string(
+					metric,
+					"sparkline",
+					""
+				),
+			]
+		)
 
-	snapshot.append({
-		"id": &"gf.metrics",
-		"label": "Metric Series",
-		"group": "Diagnostics",
-		"content": "\n".join(lines),
-		"valid": true,
-	})
+	snapshot.append(
+		{
+			"id": &"gf.metrics",
+			"label": "Metric Series",
+			"group": "Diagnostics",
+			"content": "\n".join(lines),
+			"valid": true,
+		}
+	)
 
 
+## 将指标数值格式化为保留三位小数的文本。
+## [br]
+## @api private
+## [br]
 func _format_metric_number(value: float) -> String:
 	return "%.3f" % value
 
 
+## 读取最近日志并在存在条目时追加 Diagnostics 分组面板。
+## [br]
+## @api private
+## [br]
 func _append_recent_log_panel(snapshot: Array[Dictionary], include_hidden: bool) -> void:
 	var log_utility: GFLogUtility = _get_log_utility()
 	if log_utility == null:
@@ -832,23 +1187,45 @@ func _append_recent_log_panel(snapshot: Array[Dictionary], include_hidden: bool)
 
 	var lines: PackedStringArray = PackedStringArray()
 	for entry: Dictionary in log_utility.get_recent_entries(recent_log_count):
-		_append_packed_string(lines, "[%s][%s] %s" % [
-			GFVariantData.get_option_string(entry, "level_name", ""),
-			GFVariantData.get_option_string(entry, "tag", ""),
-			GFVariantData.get_option_string(entry, "message", ""),
-		])
+		_append_packed_string(
+			lines,
+			"[%s][%s] %s"
+			% [
+				GFVariantData.get_option_string(
+					entry,
+					"level_name",
+					""
+				),
+				GFVariantData.get_option_string(
+					entry,
+					"tag",
+					""
+				),
+				GFVariantData.get_option_string(
+					entry,
+					"message",
+					""
+				),
+			]
+		)
 	if lines.is_empty():
 		return
 
-	snapshot.append({
-		"id": &"gf.logs",
-		"label": "Recent Logs",
-		"group": "Diagnostics",
-		"content": "\n".join(lines),
-		"valid": true,
-	})
+	snapshot.append(
+		{
+			"id": &"gf.logs",
+			"label": "Recent Logs",
+			"group": "Diagnostics",
+			"content": "\n".join(lines),
+			"valid": true,
+		}
+	)
 
 
+## 读取配置的监控预设或全量监控快照，将有效监控按 ID 顺序追加到快照。
+## [br]
+## @api private
+## [br]
 func _append_diagnostics_watch_snapshot(snapshot: Array[Dictionary], include_hidden: bool) -> void:
 	var diagnostics: GFDiagnosticsUtility = _get_diagnostics_utility()
 	if diagnostics == null:
@@ -858,50 +1235,117 @@ func _append_diagnostics_watch_snapshot(snapshot: Array[Dictionary], include_hid
 	if diagnostics_monitor_preset != &"":
 		monitor_snapshot = diagnostics.collect_monitor_preset(diagnostics_monitor_preset, include_hidden)
 	else:
-		monitor_snapshot = diagnostics.collect_monitor_snapshot(PackedStringArray(), include_hidden)
+		monitor_snapshot = diagnostics.collect_monitor_snapshot(
+			PackedStringArray(),
+			include_hidden
+		)
 	var monitors: Dictionary = GFVariantData.get_option_dictionary(monitor_snapshot, "monitors")
 	if monitors == null or monitors.is_empty():
 		return
 
 	var ids: PackedStringArray = PackedStringArray()
 	for monitor_id: Variant in monitors.keys():
-		_append_packed_string(ids, str(monitor_id))
+		_append_packed_string(
+			ids,
+			str(monitor_id)
+		)
 	ids.sort()
 	for id_text: String in ids:
-		var monitor: Dictionary = GFVariantData.get_option_dictionary(monitors, StringName(id_text))
+		var monitor: Dictionary = GFVariantData.get_option_dictionary(
+			monitors,
+			StringName(id_text)
+		)
 		if monitor.is_empty():
 			continue
-		snapshot.append({
-			"id": StringName(id_text),
-			"label": GFVariantData.get_option_string(monitor, "label", id_text),
-			"group": GFVariantData.get_option_string(monitor, "group", "Diagnostics"),
-			"value": GFVariantData.get_option_value(monitor, "value", null),
-			"valid": GFVariantData.get_option_bool(monitor, "valid", false),
-		})
+		snapshot.append(
+			{
+				"id": StringName(id_text),
+				"label": GFVariantData.get_option_string(
+					monitor,
+					"label",
+					id_text
+				),
+				"group": GFVariantData.get_option_string(
+					monitor,
+					"group",
+					"Diagnostics"
+				),
+				"value": GFVariantData.get_option_value(
+					monitor,
+					"value",
+					null
+				),
+				"valid": GFVariantData.get_option_bool(
+					monitor,
+					"valid",
+					false
+				),
+			}
+		)
 
 
 # --- 内部类 ---
 
+## 显示调试监控、面板和模型属性的私有 GUI 实现。
+## [br]
+## @api private
+## [br]
 class _GFDebugGUI extends CanvasLayer:
+
+
+	# --- 私有变量 ---
+
+	## 承载标题与富文本的垂直容器，由 GUI 构造并随节点树释放。
+	## [br]
+	## @api private
 	var _container: VBoxContainer
+
+	## 显示最近生成的 BBCode 调试文本；文本未变化时不重复赋值。
+	## [br]
+	## @api private
 	var _label: RichTextLabel
+
+	## 由外层工具设置的开关按键，只处理按下且非回声的事件。
+	## [br]
+	## @api private
 	var _toggle_key: Key
+
+	## 可见时刷新间隔；非正值表示每帧刷新，由外层工具同步配置。
+	## [br]
+	## @api private
 	var _refresh_interval_seconds: float = 0.25
+
+	## 同步取得当前架构的回调；不把一次取得的架构永久缓存。
+	## [br]
+	## @api private
 	var _architecture_provider: Callable
+
+	## 同步提供 watch 数组快照的回调；无效或返回非数组时隐藏该部分。
+	## [br]
+	## @api private
 	var _watch_snapshot_provider: Callable
+
+	## 同步提供自定义面板快照的回调；渲染时转义内容。
+	## [br]
+	## @api private
 	var _panel_snapshot_provider: Callable
+
+	## 距上次刷新的累计时间；隐藏或刚显示时设为间隔值，使下一可见帧立即刷新。
+	## [br]
+	## @api private
 	var _refresh_elapsed: float = 0.25
 
-	func _append_packed_string(target: PackedStringArray, value: String) -> void:
-		var appended: bool = target.append(value)
-		if appended:
-			return
-	
+
+	# --- Godot 生命周期方法 ---
+
+	## 构建初始隐藏、忽略鼠标的覆盖层控件树；ALWAYS 模式使暂停期间仍可切换和刷新。
+	## [br]
+	## @api private
 	func _init() -> void:
-		layer = 120 # 确保在所有 UI 之上
+		layer = 120  # 确保在所有 UI 之上
 		visible = false
-		process_mode = Node.PROCESS_MODE_ALWAYS as Node.ProcessMode # 即使主游戏暂停也能工作
-		
+		process_mode = Node.PROCESS_MODE_ALWAYS as Node.ProcessMode  # 即使主游戏暂停也能工作
+
 		var margin: MarginContainer = MarginContainer.new()
 		margin.add_theme_constant_override("margin_left", 10)
 		margin.add_theme_constant_override("margin_top", 10)
@@ -910,22 +1354,31 @@ class _GFDebugGUI extends CanvasLayer:
 		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE as Control.MouseFilter
 		add_child(margin)
-		
+
 		var panel: PanelContainer = PanelContainer.new()
-		panel.self_modulate = Color(0, 0, 0, 0.6)
+		panel.self_modulate = Color(
+			0,
+			0,
+			0,
+			0.6
+		)
 		panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE as Control.MouseFilter
 		margin.add_child(panel)
-		
+
 		_container = VBoxContainer.new()
 		panel.add_child(_container)
-		
+
 		var header: Label = Label.new()
 		header.text = "[ GF Debug Overlay ]"
-		header.modulate = Color(0.4, 0.8, 1.0)
+		header.modulate = Color(
+			0.4,
+			0.8,
+			1.0
+		)
 		_container.add_child(header)
-		
+
 		_label = RichTextLabel.new()
 		_label.fit_content = true
 		_label.autowrap_mode = TextServer.AUTOWRAP_OFF as TextServer.AutowrapMode
@@ -935,6 +1388,9 @@ class _GFDebugGUI extends CanvasLayer:
 		_container.add_child(_label)
 
 
+	## 仅处理开关按键的首次按下；打开时使刷新计时到期，并消费该事件。
+	## [br]
+	## @api private
 	func _input(event: InputEvent) -> void:
 		if event is InputEventKey:
 			var key_event: InputEventKey = event
@@ -947,6 +1403,9 @@ class _GFDebugGUI extends CanvasLayer:
 				get_viewport().set_input_as_handled()
 
 
+	## 隐藏时不生成调试文本；可见时按间隔累计，间隔非正则每帧刷新。
+	## [br]
+	## @api private
 	func _process(delta: float) -> void:
 		if not visible:
 			_refresh_elapsed = _refresh_interval_seconds
@@ -961,16 +1420,27 @@ class _GFDebugGUI extends CanvasLayer:
 		_refresh_now()
 
 
+	# --- 私有/辅助方法 ---
+
+	## 同步读取提供者并构建文本，仅在内容变化时写 RichTextLabel，减少无变化重排。
+	## [br]
+	## @api private
 	func _refresh_now() -> void:
 		var text: String = _build_debug_text()
 		if _label.text != text:
 			_label.text = text
 
 
+	## 返回当前已渲染文本而不触发刷新，供外层调试快照读取。
+	## [br]
+	## @api private
 	func _get_rendered_text() -> String:
 		return _label.text if _label != null else ""
 
 
+	## 依次取 watch、面板和架构数据，按 watch、model、panel 顺序组合；无内容时区分无架构与无模型提示。
+	## [br]
+	## @api private
 	func _build_debug_text() -> String:
 		var watch_text: String = _build_watch_text()
 		var panel_text: String = _build_panel_text()
@@ -985,11 +1455,26 @@ class _GFDebugGUI extends CanvasLayer:
 			return _join_non_empty(PackedStringArray([watch_text, panel_text]))
 
 		var model_text: String = _build_model_text(arch)
-		if watch_text.is_empty() and model_text.is_empty() and panel_text.is_empty():
+		if (
+			watch_text.is_empty()
+			and model_text.is_empty()
+			and panel_text.is_empty()
+		):
 			return "No GFModels registered."
-		return _join_non_empty(PackedStringArray([watch_text, model_text, panel_text]))
+		return _join_non_empty(
+			PackedStringArray(
+				[
+					watch_text,
+					model_text,
+					panel_text,
+				]
+			)
+		)
 
 
+	## 按快照首次出现的组顺序组织 watch，失效值显示占位符；标签与值均转义后进入 BBCode。
+	## [br]
+	## @api private
 	func _build_watch_text() -> String:
 		if not _watch_snapshot_provider.is_valid():
 			return ""
@@ -1009,7 +1494,11 @@ class _GFDebugGUI extends CanvasLayer:
 				continue
 			var watch: Dictionary = watch_variant
 
-			var group: String = GFVariantData.get_option_string(watch, "group", "Runtime")
+			var group: String = GFVariantData.get_option_string(
+				watch,
+				"group",
+				"Runtime"
+			)
 			if group.is_empty():
 				group = "Runtime"
 			if not groups.has(group):
@@ -1031,22 +1520,45 @@ class _GFDebugGUI extends CanvasLayer:
 				var watch: Dictionary = GFVariantData.as_dictionary(watch_variant)
 				if watch.is_empty():
 					continue
-				var label: String = GFVariantData.get_option_string(watch, "label", GFVariantData.get_option_string(watch, "id", "watch"))
+				var label: String = GFVariantData.get_option_string(
+					watch,
+					"label",
+					GFVariantData.get_option_string(
+						watch,
+						"id",
+						"watch"
+					)
+				)
 				if label.is_empty():
-					label = GFVariantData.get_option_string(watch, "id", "watch")
-				var is_valid: bool = GFVariantData.get_option_bool(watch, "valid", true)
-				var value: Variant = GFVariantData.get_option_value(watch, "value", null)
+					label = GFVariantData.get_option_string(
+						watch,
+						"id",
+						"watch"
+					)
+				var is_valid: bool = GFVariantData.get_option_bool(
+					watch,
+					"valid",
+					true
+				)
+				var value: Variant = GFVariantData.get_option_value(
+					watch,
+					"value",
+					null
+				)
 				var value_text: String = str(value)
 				if not is_valid:
 					value_text = "<invalid>"
-				text += "  [color=lightblue]%s[/color]: %s\n" % [
-					_escape_bbcode(label),
-					_escape_bbcode(value_text),
-				]
+				text += (
+					"  [color=lightblue]%s[/color]: %s\n"
+					% [_escape_bbcode(label), _escape_bbcode(value_text),]
+				)
 
 		return text
 
 
+	## 按快照顺序拼接自定义面板，失效项显示占位符；把面板内容作为普通文本转义。
+	## [br]
+	## @api private
 	func _build_panel_text() -> String:
 		if not _panel_snapshot_provider.is_valid():
 			return ""
@@ -1066,27 +1578,56 @@ class _GFDebugGUI extends CanvasLayer:
 			var panel: Dictionary = panel_variant
 			if not text.is_empty():
 				text += "\n"
-			var label: String = GFVariantData.get_option_string(panel, "label", GFVariantData.get_option_string(panel, "id", "panel"))
-			var group: String = GFVariantData.get_option_string(panel, "group", "Runtime")
-			var content: String = GFVariantData.get_option_string(panel, "content", "")
-			if not GFVariantData.get_option_bool(panel, "valid", true):
+			var label: String = GFVariantData.get_option_string(
+				panel,
+				"label",
+				GFVariantData.get_option_string(
+					panel,
+					"id",
+					"panel"
+				)
+			)
+			var group: String = GFVariantData.get_option_string(
+				panel,
+				"group",
+				"Runtime"
+			)
+			var content: String = GFVariantData.get_option_string(
+				panel,
+				"content",
+				""
+			)
+			if not GFVariantData.get_option_bool(
+				panel,
+				"valid",
+				true
+			):
 				content = "<invalid>"
-			text += "[color=yellow]=== Panel: %s / %s ===[/color]\n%s\n" % [
-				_escape_bbcode(group),
-				_escape_bbcode(label),
-				_escape_bbcode(content),
-			]
+			text += (
+				"[color=yellow]=== Panel: %s / %s ===[/color]\n%s\n"
+				% [
+					_escape_bbcode(group),
+					_escape_bbcode(label),
+					_escape_bbcode(content),
+				]
+			)
 		return text
 
 
+	## 读取架构模型索引与模型脚本变量，不缓存属性值；输出类型标题及转义后的属性和值。
+	## [br]
+	## @api private
 	func _build_model_text(arch: Object) -> String:
-		var models_value: Variant = GFObjectPropertyTools.read_property(arch, NodePath("_models"))
+		var models_value: Variant = GFObjectPropertyTools.read_property(
+			arch,
+			NodePath("_models")
+		)
 		if not (models_value is Dictionary):
 			return ""
 		var models: Dictionary = models_value
 		if models.is_empty():
 			return ""
-			
+
 		var text: String = ""
 		for script_cls: Script in models:
 			var model_value: Variant = models[script_cls]
@@ -1094,7 +1635,7 @@ class _GFDebugGUI extends CanvasLayer:
 				continue
 			var model: Object = model_value
 			var class_title: String = ""
-			
+
 			var global_name: StringName = script_cls.get_global_name()
 			if global_name != &"":
 				class_title = String(global_name)
@@ -1104,26 +1645,32 @@ class _GFDebugGUI extends CanvasLayer:
 					class_title = "AnonymousModel"
 				else:
 					class_title = class_title.capitalize().replace(" ", "")
-				
+
 			text += "[color=yellow]=== %s ===[/color]\n" % _escape_bbcode(class_title)
-			
+
 			var prop_list: Array[Dictionary] = model.get_property_list()
 			for prop: Dictionary in prop_list:
 				var usage: int = prop.usage
 				# 过滤 Godot 内置变量，只显示脚本中声明的用户变量
 				if (usage & PROPERTY_USAGE_SCRIPT_VARIABLE) != 0:
 					var var_name: String = prop.name
-					var var_val: Variant = GFObjectPropertyTools.read_property(model, NodePath(var_name))
-					text += "  [color=lightblue]%s[/color]: %s\n" % [
-						_escape_bbcode(var_name),
-						_escape_bbcode(str(var_val)),
-					]
-			
+					var var_val: Variant = GFObjectPropertyTools.read_property(
+						model,
+						NodePath(var_name)
+					)
+					text += (
+						"  [color=lightblue]%s[/color]: %s\n"
+						% [_escape_bbcode(var_name), _escape_bbcode(str(var_val)),]
+					)
+
 			text += "\n"
 
 		return text
 
 
+	## 过滤空段再以换行连接，避免缺失 watch/model/panel 时产生额外分隔行。
+	## [br]
+	## @api private
 	func _join_non_empty(parts: PackedStringArray) -> String:
 		var non_empty: PackedStringArray = PackedStringArray()
 		for part: String in parts:
@@ -1132,6 +1679,9 @@ class _GFDebugGUI extends CanvasLayer:
 		return "\n".join(non_empty)
 
 
+	## 逐字符把方括号替换为 BBCode 字面转义，防止监控值或用户标签注入格式。
+	## [br]
+	## @api private
 	func _escape_bbcode(text: String) -> String:
 		var escaped: PackedStringArray = PackedStringArray()
 		for index: int in range(text.length()):
@@ -1143,3 +1693,14 @@ class _GFDebugGUI extends CanvasLayer:
 			else:
 				_append_packed_string(escaped, character)
 		return "".join(escaped)
+
+
+	# --- 私有/辅助方法 ---
+
+	## 为分组顺序和转义片段原地追加文本，并显式消费 append 的返回值。
+	## [br]
+	## @api private
+	func _append_packed_string(target: PackedStringArray, value: String) -> void:
+		var appended: bool = target.append(value)
+		if appended:
+			return

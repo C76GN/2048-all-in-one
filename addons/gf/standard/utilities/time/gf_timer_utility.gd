@@ -14,18 +14,47 @@ extends GFUtility
 
 # --- 常量 ---
 
+## 单个到期重复计时器在一次补跑中的最大回调次数。
+## [br]
+## @api private
 const _MAX_CATCH_UP_EXECUTIONS: int = 1024
 
 
 # --- 私有变量 ---
 
-# 待执行的延时任务列表。每项包含 `id`、`remaining`、`interval`、`repeat_count` 与 `callback` 字段。
+## 保存尚未到期的任务记录；tick 会更新其剩余时间，到期后移入 ready 队列。
+## [br]
+## @api private
 var _pending_timers: Array[Dictionary] = []
+
+## 保存本次 tick 已到期、尚待按顺序执行的任务，供回调取消同帧后续任务。
+## [br]
+## @api private
 var _ready_timers: Dictionary = {}
+
+## 下一个要分配的正数句柄；init() 和 dispose() 会重置为 1。
+## [br]
+## @api private
 var _next_timer_id: int = 1
+
+## 标记当前正在调用回调的句柄，以支持执行期间取消。
+## [br]
+## @api private
 var _executing_handles: Dictionary = {}
+
+## 按执行中句柄保存对应任务记录，供 owner 查询和取消使用。
+## [br]
+## @api private
 var _executing_timers: Dictionary = {}
+
+## 暂存执行中任务的取消标记，回调返回后据此阻止重复排队。
+## [br]
+## @api private
 var _cancelled_handles: Dictionary = {}
+
+## 在 init() 或 dispose() 时递增，使当前 tick 放弃旧队列代次的剩余工作。
+## [br]
+## @api private
 var _lifecycle_generation: int = 0
 
 
@@ -63,13 +92,22 @@ func dispose() -> void:
 ## [br]
 ## @param delta: 本帧时间增量（秒）。
 func tick(delta: float) -> void:
-	if _pending_timers.is_empty() or delta <= 0.0 or is_nan(delta) or is_inf(delta):
+	if (
+		_pending_timers.is_empty()
+		or delta <= 0.0
+		or is_nan(delta)
+		or is_inf(delta)
+	):
 		return
 
 	var lifecycle_generation: int = _lifecycle_generation
 	var ready_handles: Array[int] = []
 
-	for index: int in range(_pending_timers.size() - 1, -1, -1):
+	for index: int in range(
+		_pending_timers.size() - 1,
+		-1,
+		-1
+	):
 		var timer_data: Dictionary = _pending_timers[index]
 		if _timer_owner_is_released(timer_data):
 			_pending_timers.remove_at(index)
@@ -115,17 +153,23 @@ func tick(delta: float) -> void:
 ## @return 已排队定时器的句柄；无效回调或立即执行时返回 `0`。
 func execute_after(delay: float, callback: Callable) -> int:
 	if not callback.is_valid():
-		push_error("[GFTimerUtility] execute_after 失败：传入的 callback 无效。")
+		push_error("[GFTimerUtility][timer_utility.after_callback_invalid] Cannot execute_after: the supplied callback is invalid.")
 		return 0
 	if not _is_finite_time_value(delay):
-		push_error("[GFTimerUtility] execute_after 失败：delay 必须是有限值。")
+		push_error("[GFTimerUtility][timer_utility.after_delay_non_finite] Cannot execute_after: delay must be finite.")
 		return 0
 
 	if delay <= 0.0:
 		var _result: Variant = callback.call()
 		return 0
 
-	return _queue_timer(delay, callback, 0.0, 1, null)
+	return _queue_timer(
+		delay,
+		callback,
+		0.0,
+		1,
+		null
+	)
 
 
 ## 在指定延迟后执行一次 owner 绑定回调。owner 释放后任务会自动丢弃。
@@ -141,22 +185,32 @@ func execute_after(delay: float, callback: Callable) -> int:
 ## @param callback: 延迟结束后执行的无参回调函数。
 ## [br]
 ## @return 已排队定时器的句柄；无效输入或立即执行时返回 `0`。
-func execute_after_owned(owner: Object, delay: float, callback: Callable) -> int:
+func execute_after_owned(
+	owner: Object,
+	delay: float,
+	callback: Callable
+) -> int:
 	if owner == null:
-		push_error("[GFTimerUtility] execute_after_owned 失败：owner 为空。")
+		push_error("[GFTimerUtility][timer_utility.after_owner_null] Cannot execute_after_owned: owner is null.")
 		return 0
 	if not callback.is_valid():
-		push_error("[GFTimerUtility] execute_after_owned 失败：传入的 callback 无效。")
+		push_error("[GFTimerUtility][timer_utility.after_owned_callback_invalid] Cannot execute_after_owned: the supplied callback is invalid.")
 		return 0
 	if not _is_finite_time_value(delay):
-		push_error("[GFTimerUtility] execute_after_owned 失败：delay 必须是有限值。")
+		push_error("[GFTimerUtility][timer_utility.after_owned_delay_non_finite] Cannot execute_after_owned: delay must be finite.")
 		return 0
 
 	if delay <= 0.0:
 		var _result: Variant = callback.call()
 		return 0
 
-	return _queue_timer(delay, callback, 0.0, 1, owner)
+	return _queue_timer(
+		delay,
+		callback,
+		0.0,
+		1,
+		owner
+	)
 
 
 ## 按固定间隔重复执行回调。
@@ -181,22 +235,28 @@ func execute_repeating(
 	initial_delay: float = -1.0
 ) -> int:
 	if not callback.is_valid():
-		push_error("[GFTimerUtility] execute_repeating 失败：传入的 callback 无效。")
+		push_error("[GFTimerUtility][timer_utility.repeating_callback_invalid] Cannot execute_repeating: the supplied callback is invalid.")
 		return 0
 	if not _is_finite_time_value(interval):
-		push_error("[GFTimerUtility] execute_repeating 失败：interval 必须是有限值。")
+		push_error("[GFTimerUtility][timer_utility.repeating_interval_non_finite] Cannot execute_repeating: interval must be finite.")
 		return 0
 	if interval <= 0.0:
-		push_error("[GFTimerUtility] execute_repeating 失败：interval 必须大于 0。")
+		push_error("[GFTimerUtility][timer_utility.repeating_interval_nonpositive] Cannot execute_repeating: interval must be greater than zero.")
 		return 0
 	if not _is_finite_time_value(initial_delay):
-		push_error("[GFTimerUtility] execute_repeating 失败：initial_delay 必须是有限值。")
+		push_error("[GFTimerUtility][timer_utility.repeating_initial_delay_non_finite] Cannot execute_repeating: initial_delay must be finite.")
 		return 0
 	if repeat_count == 0:
 		return 0
 
 	var delay: float = initial_delay if initial_delay >= 0.0 else interval
-	return _queue_timer(delay, callback, interval, repeat_count, null)
+	return _queue_timer(
+		delay,
+		callback,
+		interval,
+		repeat_count,
+		null
+	)
 
 
 ## 按固定间隔重复执行 owner 绑定回调。owner 释放后任务会自动丢弃。
@@ -224,25 +284,31 @@ func execute_repeating_owned(
 	initial_delay: float = -1.0
 ) -> int:
 	if owner == null:
-		push_error("[GFTimerUtility] execute_repeating_owned 失败：owner 为空。")
+		push_error("[GFTimerUtility][timer_utility.repeating_owner_null] Cannot execute_repeating_owned: owner is null.")
 		return 0
 	if not callback.is_valid():
-		push_error("[GFTimerUtility] execute_repeating_owned 失败：传入的 callback 无效。")
+		push_error("[GFTimerUtility][timer_utility.repeating_owned_callback_invalid] Cannot execute_repeating_owned: the supplied callback is invalid.")
 		return 0
 	if not _is_finite_time_value(interval):
-		push_error("[GFTimerUtility] execute_repeating_owned 失败：interval 必须是有限值。")
+		push_error("[GFTimerUtility][timer_utility.repeating_owned_interval_non_finite] Cannot execute_repeating_owned: interval must be finite.")
 		return 0
 	if interval <= 0.0:
-		push_error("[GFTimerUtility] execute_repeating_owned 失败：interval 必须大于 0。")
+		push_error("[GFTimerUtility][timer_utility.repeating_owned_interval_nonpositive] Cannot execute_repeating_owned: interval must be greater than zero.")
 		return 0
 	if not _is_finite_time_value(initial_delay):
-		push_error("[GFTimerUtility] execute_repeating_owned 失败：initial_delay 必须是有限值。")
+		push_error("[GFTimerUtility][timer_utility.repeating_owned_initial_delay_non_finite] Cannot execute_repeating_owned: initial_delay must be finite.")
 		return 0
 	if repeat_count == 0:
 		return 0
 
 	var delay: float = initial_delay if initial_delay >= 0.0 else interval
-	return _queue_timer(delay, callback, interval, repeat_count, owner)
+	return _queue_timer(
+		delay,
+		callback,
+		interval,
+		repeat_count,
+		owner
+	)
 
 
 ## 取消一个尚未触发的延时任务。
@@ -256,7 +322,11 @@ func cancel(handle: int) -> bool:
 	if handle <= 0:
 		return false
 
-	for index: int in range(_pending_timers.size() - 1, -1, -1):
+	for index: int in range(
+		_pending_timers.size() - 1,
+		-1,
+		-1
+	):
 		if _get_timer_id(_pending_timers[index]) == handle:
 			_pending_timers.remove_at(index)
 			return true
@@ -282,7 +352,11 @@ func cancel_owner(owner: Object) -> int:
 
 	var owner_id: int = owner.get_instance_id()
 	var removed: int = 0
-	for index: int in range(_pending_timers.size() - 1, -1, -1):
+	for index: int in range(
+		_pending_timers.size() - 1,
+		-1,
+		-1
+	):
 		var timer_data: Dictionary = _pending_timers[index]
 		if _get_timer_owner_id(timer_data) == owner_id:
 			_pending_timers.remove_at(index)
@@ -316,13 +390,25 @@ func cancel_owner(owner: Object) -> int:
 ## [br]
 ## @return: handle 与 owner 身份均匹配时返回 true。
 func has_owned_timer_for_framework(handle: int, owner: Object) -> bool:
-	if handle <= 0 or owner == null or not is_instance_valid(owner):
+	if (
+		handle <= 0
+		or owner == null
+		or not is_instance_valid(owner)
+	):
 		return false
 	for timer_data: Dictionary in _pending_timers:
 		if _get_timer_id(timer_data) == handle and _timer_is_owned_by(timer_data, owner):
 			return true
+	if _ready_timers.has(handle):
+		return _timer_is_owned_by(
+			_get_ready_timer(handle),
+			owner
+		)
 	if _executing_handles.has(handle):
-		return _timer_is_owned_by(_get_executing_timer(handle), owner)
+		return _timer_is_owned_by(
+			_get_executing_timer(handle),
+			owner
+		)
 	return false
 
 
@@ -358,10 +444,16 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 判断时间值是否既非 NaN 也非正负无穷。
+## [br]
+## @api private
 func _is_finite_time_value(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)
 
 
+## 分配句柄并创建含剩余时间、重复配置、回调与 owner 弱引用的待执行记录。
+## [br]
+## @api private
 func _queue_timer(
 	delay: float,
 	callback: Callable,
@@ -371,21 +463,34 @@ func _queue_timer(
 ) -> int:
 	var handle: int = _next_timer_id
 	_next_timer_id += 1
-	_pending_timers.append({
-		"id": handle,
-		"remaining": maxf(delay, 0.0),
-		"interval": maxf(interval, 0.0),
-		"repeat_count": repeat_count,
-		"callback": callback,
-		"owner_ref": weakref(owner) if owner != null else null,
-		"owner_id": owner.get_instance_id() if owner != null else 0,
-	})
+	_pending_timers.append(
+		{
+			"id": handle,
+			"remaining": maxf(delay, 0.0),
+			"interval": maxf(interval, 0.0),
+			"repeat_count": repeat_count,
+			"callback": callback,
+			"owner_ref": weakref(owner) if owner != null else null,
+			"owner_id": owner.get_instance_id() if owner != null else 0,
+		}
+	)
 	return handle
 
 
+## 执行一个到期记录，并处理回调中的取消、owner 释放和生命周期重置。
+## 重复任务按超时量补跑，达到单次上限后重新排入 pending；回调返回值不参与判定。
+## [br]
+## @api private
 func _execute_ready_timer(timer_data: Dictionary, lifecycle_generation: int) -> void:
 	var handle: int = _get_timer_id(timer_data)
-	var overshoot: float = maxf(GFVariantData.get_option_float(timer_data, "overshoot", 0.0), 0.0)
+	var overshoot: float = maxf(
+		GFVariantData.get_option_float(
+			timer_data,
+			"overshoot",
+			0.0
+		),
+		0.0
+	)
 	var catch_up_count: int = 0
 	while true:
 		if lifecycle_generation != _lifecycle_generation:
@@ -432,6 +537,9 @@ func _execute_ready_timer(timer_data: Dictionary, lifecycle_generation: int) -> 
 		overshoot -= interval
 
 
+## 判断 owner 弱引用是否已失效；没有 owner 引用的普通任务返回 false。
+## [br]
+## @api private
 func _timer_owner_is_released(timer_data: Dictionary) -> bool:
 	if not _timer_has_owner_ref(timer_data):
 		return false
@@ -439,56 +547,127 @@ func _timer_owner_is_released(timer_data: Dictionary) -> bool:
 	return owner_ref == null or owner_ref.get_ref() == null
 
 
+## 从任务记录读取句柄编号，缺失或类型不符时返回 0。
+## [br]
+## @api private
 func _get_timer_id(timer_data: Dictionary) -> int:
-	return GFVariantData.get_option_int(timer_data, "id", 0)
+	return GFVariantData.get_option_int(
+		timer_data,
+		"id",
+		0
+	)
 
 
+## 读取正在执行的任务记录；缺失或类型不符时返回空字典。
+## [br]
+## @api private
 func _get_executing_timer(handle: int) -> Dictionary:
-	var timer_value: Variant = GFVariantData.get_option_value(_executing_timers, handle, {})
+	var timer_value: Variant = GFVariantData.get_option_value(
+		_executing_timers,
+		handle,
+		{}
+	)
 	if timer_value is Dictionary:
 		var timer_data: Dictionary = timer_value
 		return timer_data
 	return {}
 
 
+## 读取已到期任务记录；缺失或类型不符时返回空字典。
+## [br]
+## @api private
 func _get_ready_timer(handle: int) -> Dictionary:
-	var timer_value: Variant = GFVariantData.get_option_value(_ready_timers, handle, {})
+	var timer_value: Variant = GFVariantData.get_option_value(
+		_ready_timers,
+		handle,
+		{}
+	)
 	if timer_value is Dictionary:
 		var timer_data: Dictionary = timer_value
 		return timer_data
 	return {}
 
 
+## 从任务记录读取剩余秒数，缺失时返回 0.0。
+## [br]
+## @api private
 func _get_timer_remaining(timer_data: Dictionary) -> float:
-	return GFVariantData.get_option_float(timer_data, "remaining", 0.0)
+	return GFVariantData.get_option_float(
+		timer_data,
+		"remaining",
+		0.0
+	)
 
 
+## 从任务记录读取重复间隔秒数，缺失时返回 0.0。
+## [br]
+## @api private
 func _get_timer_interval(timer_data: Dictionary) -> float:
-	return GFVariantData.get_option_float(timer_data, "interval", 0.0)
+	return GFVariantData.get_option_float(
+		timer_data,
+		"interval",
+		0.0
+	)
 
 
+## 从任务记录读取剩余触发次数，缺失时返回 0。
+## [br]
+## @api private
 func _get_timer_repeat_count(timer_data: Dictionary) -> int:
-	return GFVariantData.get_option_int(timer_data, "repeat_count", 0)
+	return GFVariantData.get_option_int(
+		timer_data,
+		"repeat_count",
+		0
+	)
 
 
+## 从任务记录读取 owner 实例编号，缺失时返回 0。
+## [br]
+## @api private
 func _get_timer_owner_id(timer_data: Dictionary) -> int:
-	return GFVariantData.get_option_int(timer_data, "owner_id", 0)
+	return GFVariantData.get_option_int(
+		timer_data,
+		"owner_id",
+		0
+	)
 
 
+## 从任务记录读取并验证回调；字段无效时返回无效 Callable。
+## [br]
+## @api private
 func _get_timer_callback(timer_data: Dictionary) -> Callable:
-	return _variant_to_callable(GFVariantData.get_option_value(timer_data, "callback", Callable()))
+	return _variant_to_callable(
+		GFVariantData.get_option_value(
+			timer_data,
+			"callback",
+			Callable()
+		)
+	)
 
 
+## 从任务记录读取 owner 弱引用；字段类型不符时返回 null。
+## [br]
+## @api private
 func _get_timer_owner_ref(timer_data: Dictionary) -> WeakRef:
 	return _variant_to_weak_ref(GFVariantData.get_option_value(timer_data, "owner_ref"))
 
 
+## 检查任务记录是否包含非 null 的 owner_ref 字段。
+## [br]
+## @api private
 func _timer_has_owner_ref(timer_data: Dictionary) -> bool:
 	return GFVariantData.get_option_value(timer_data, "owner_ref") != null
 
 
+## 通过实例编号和弱引用解析出的对象身份共同匹配 owner。
+## [br]
+## @api private
 func _timer_is_owned_by(timer_data: Dictionary, owner: Object) -> bool:
-	if timer_data.is_empty() or owner == null or not is_instance_valid(owner):
+	if (
+		timer_data.is_empty()
+		or owner == null
+		or not is_instance_valid(owner)
+	):
 		return false
 	if _get_timer_owner_id(timer_data) != owner.get_instance_id():
 		return false
@@ -496,6 +675,9 @@ func _timer_is_owned_by(timer_data: Dictionary, owner: Object) -> bool:
 	return owner_ref != null and owner_ref.get_ref() == owner
 
 
+## 将 Callable Variant 收窄为 Callable；其他类型返回无效 Callable。
+## [br]
+## @api private
 func _variant_to_callable(value: Variant) -> Callable:
 	if value is Callable:
 		var callback: Callable = value
@@ -503,6 +685,9 @@ func _variant_to_callable(value: Variant) -> Callable:
 	return Callable()
 
 
+## 将 WeakRef Variant 收窄为 WeakRef；其他类型返回 null。
+## [br]
+## @api private
 func _variant_to_weak_ref(value: Variant) -> WeakRef:
 	if value is WeakRef:
 		var owner_ref: WeakRef = value

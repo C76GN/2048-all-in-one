@@ -26,6 +26,10 @@ enum Format {
 
 # --- 常量 ---
 
+## 在网络消息载荷序列化或解码前检查传输安全性的脚本资源。
+## [br]
+## @api private
+## [br]
 const _TRANSPORT_VALUE_VALIDATOR = preload("res://addons/gf/extensions/network/runtime/gf_network_transport_value_validator.gd")
 
 
@@ -116,7 +120,7 @@ func deserialize_message_result(bytes: PackedByteArray) -> Dictionary:
 func serialize_dictionary(data: Dictionary) -> PackedByteArray:
 	match format:
 		Format.JSON:
-			var json_value: Variant = GFVariantJsonCodec.variant_to_json_compatible(data, json_codec_options) if use_typed_json_codec else data
+			var json_value: Variant = (GFVariantJsonCodec.variant_to_json_compatible(data, json_codec_options) if use_typed_json_codec else data)
 			return JSON.stringify(json_value).to_utf8_buffer()
 		_:
 			return var_to_bytes(data)
@@ -152,6 +156,10 @@ func deserialize_dictionary_result(bytes: PackedByteArray) -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 构造包含成功标志、数据和空错误文本的序列化结果。
+## [br]
+## @api private
+## [br]
 func _make_success(data: Variant) -> Dictionary:
 	return {
 		"ok": true,
@@ -160,6 +168,10 @@ func _make_success(data: Variant) -> Dictionary:
 	}
 
 
+## 构造包含失败标志、空数据和错误标识的序列化结果。
+## [br]
+## @api private
+## [br]
 func _make_failure(error: String) -> Dictionary:
 	return {
 		"ok": false,
@@ -168,6 +180,10 @@ func _make_failure(error: String) -> Dictionary:
 	}
 
 
+## 检查消息类型、载荷、元信息字段及载荷传输安全性并返回首个错误。
+## [br]
+## @api private
+## [br]
 func _get_message_schema_error(data: Dictionary) -> String:
 	var type_value: Variant = GFVariantData.get_option_value(data, "type")
 	if not (type_value is String) and not (type_value is StringName):
@@ -177,7 +193,11 @@ func _get_message_schema_error(data: Dictionary) -> String:
 
 	if data.has("payload") and not (data["payload"] is Dictionary):
 		return "payload_not_dictionary"
-	for field_name: String in ["sequence", "tick", "sender_id"]:
+	for field_name: String in [
+		"sequence",
+		"tick",
+		"sender_id",
+	]:
 		if data.has(field_name) and not _is_integer_value(data[field_name]):
 			return "%s_not_integer" % field_name
 	if data.has("channel_id"):
@@ -185,22 +205,38 @@ func _get_message_schema_error(data: Dictionary) -> String:
 		if not (channel_value is String) and not (channel_value is StringName):
 			return "channel_id_not_string"
 
-	var payload_value: Variant = GFVariantData.get_option_value(data, "payload", {})
+	var payload_value: Variant = GFVariantData.get_option_value(
+		data,
+		"payload",
+		{}
+	)
 	var transport_report: Dictionary = _TRANSPORT_VALUE_VALIDATOR.validate(payload_value)
 	if not GFVariantData.get_option_bool(transport_report, "ok"):
 		return "payload_not_transport_safe"
 	return ""
 
 
+## 接受 int 或有限且为整数值的 float。
+## [br]
+## @api private
+## [br]
 func _is_integer_value(value: Variant) -> bool:
 	if typeof(value) == TYPE_INT:
 		return true
 	if typeof(value) != TYPE_FLOAT:
 		return false
 	var number: float = GFVariantData.to_float(value)
-	return not is_nan(number) and not is_inf(number) and number == floor(number)
+	return (
+		not is_nan(number)
+		and not is_inf(number)
+		and number == floor(number)
+	)
 
 
+## 仅当 Variant 是 GFNetworkMessage 时返回该消息。
+## [br]
+## @api private
+## [br]
 func _get_network_message_value(value: Variant) -> GFNetworkMessage:
 	if value is GFNetworkMessage:
 		var message: GFNetworkMessage = value

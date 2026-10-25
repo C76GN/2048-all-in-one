@@ -6,20 +6,73 @@ extends EditorProperty
 
 # --- 常量 ---
 
+## 属性列表筛选时用来排除只读属性的 usage 标志。
+## [br]
+## @api private
+## [br]
 const _PROPERTY_USAGE_READ_ONLY: int = 268435456
+
+## 属性选择列表滚动区域的最大高度。
+## [br]
+## @api private
+## [br]
 const _MAX_LIST_HEIGHT: float = 180.0
 
 
 # --- 私有变量 ---
 
+## Inspector 属性编辑器的根容器。
+## [br]
+## @api private
+## [br]
 var _root: VBoxContainer
+
+## 显示当前目标节点的标签。
+## [br]
+## @api private
+## [br]
 var _target_label: Label
+
+## 属性名过滤输入框。
+## [br]
+## @api private
+## [br]
 var _search_edit: LineEdit
+
+## 包围属性选择列表的滚动容器。
+## [br]
+## @api private
+## [br]
 var _list_scroll: ScrollContainer
+
+## 显示属性复选框的容器。
+## [br]
+## @api private
+## [br]
 var _list: VBoxContainer
+
+## 当前筛选结果为空时显示的标签。
+## [br]
+## @api private
+## [br]
 var _empty_label: Label
+
+## 编辑开始时读取的属性白名单。
+## [br]
+## @api private
+## [br]
 var _current_properties: PackedStringArray = PackedStringArray()
+
+## 当前目标可选择的属性名列表。
+## [br]
+## @api private
+## [br]
 var _available_properties: PackedStringArray = PackedStringArray()
+
+## 标记属性列表正在重建期间。
+## [br]
+## @api private
+## [br]
 var _is_updating: bool = false
 
 
@@ -32,7 +85,11 @@ func _init() -> void:
 
 	_target_label = Label.new()
 	_target_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART as TextServer.AutowrapMode
-	_target_label.modulate = Color(0.75, 0.75, 0.75)
+	_target_label.modulate = Color(
+		0.75,
+		0.75,
+		0.75
+	)
 	_root.add_child(_target_label)
 
 	var toolbar: HBoxContainer = HBoxContainer.new()
@@ -69,7 +126,11 @@ func _init() -> void:
 
 	_empty_label = Label.new()
 	_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART as TextServer.AutowrapMode
-	_empty_label.modulate = Color(0.75, 0.75, 0.75)
+	_empty_label.modulate = Color(
+		0.75,
+		0.75,
+		0.75
+	)
 	_root.add_child(_empty_label)
 
 
@@ -123,6 +184,10 @@ static func collect_storable_property_names(target: Object) -> PackedStringArray
 
 # --- 私有/辅助方法 ---
 
+## 检查属性是否为非私有、可存储、可编辑且有具体类型的字段。
+## [br]
+## @api private
+## [br]
 static func _is_selectable_property(property_info: Dictionary) -> bool:
 	var property_name: String = GFVariantData.get_option_string(property_info, "name")
 	if property_name.is_empty():
@@ -140,10 +205,18 @@ static func _is_selectable_property(property_info: Dictionary) -> bool:
 	if (usage & _PROPERTY_USAGE_READ_ONLY) != 0:
 		return false
 
-	var property_type: int = GFVariantData.get_option_int(property_info, "type", TYPE_NIL)
+	var property_type: int = GFVariantData.get_option_int(
+		property_info,
+		"type",
+		TYPE_NIL
+	)
 	return property_type != TYPE_NIL
 
 
+## 将当前 Inspector 对象转为 GFPersistPropertiesSource。
+## [br]
+## @api private
+## [br]
 func _get_source() -> GFPersistPropertiesSource:
 	var edited_object: Object = get_edited_object()
 	if edited_object is GFPersistPropertiesSource:
@@ -152,10 +225,18 @@ func _get_source() -> GFPersistPropertiesSource:
 	return null
 
 
+## 读取 Source 中当前的属性白名单。
+## [br]
+## @api private
+## [br]
 func _read_current_properties(source: GFPersistPropertiesSource) -> PackedStringArray:
 	return source.properties.duplicate()
 
 
+## 更新目标节点标签；优先显示场景树路径。
+## [br]
+## @api private
+## [br]
 func _update_target_label(source: GFPersistPropertiesSource, target: Node) -> void:
 	if target == null:
 		_target_label.text = "目标节点：未找到"
@@ -172,6 +253,10 @@ func _update_target_label(source: GFPersistPropertiesSource, target: Node) -> vo
 	_target_label.text = "目标节点：%s" % target_text
 
 
+## 按筛选文本重建可用和当前已选属性的复选框列表。
+## [br]
+## @api private
+## [br]
 func _rebuild_property_list() -> void:
 	_clear_list()
 
@@ -183,13 +268,25 @@ func _rebuild_property_list() -> void:
 	for property_name: String in _available_properties:
 		if not _passes_filter(property_name, filter):
 			continue
-		_list.add_child(_make_property_checkbox(property_name, true, selected_lookup.has(property_name)))
+		_list.add_child(
+			_make_property_checkbox(
+				property_name,
+				true,
+				selected_lookup.has(property_name)
+			)
+		)
 		rendered_count += 1
 
 	for property_name: String in _current_properties:
 		if available_lookup.has(property_name) or not _passes_filter(property_name, filter):
 			continue
-		_list.add_child(_make_property_checkbox(property_name, false, true))
+		_list.add_child(
+			_make_property_checkbox(
+				property_name,
+				false,
+				true
+			)
+		)
 		rendered_count += 1
 
 	_empty_label.visible = rendered_count == 0
@@ -198,28 +295,52 @@ func _rebuild_property_list() -> void:
 		_empty_label.text = "没有可选择属性。" if filter.is_empty() else "没有匹配的属性。"
 
 
+## 移除并释放当前列表中的子控件。
+## [br]
+## @api private
+## [br]
 func _clear_list() -> void:
 	for child: Node in _list.get_children():
 		_list.remove_child(child)
 		child.queue_free()
 
 
-func _make_property_checkbox(property_name: String, available: bool, should_select: bool) -> CheckBox:
+## 创建一个属性复选框，并绑定对应属性名的切换回调。
+## [br]
+## @api private
+## [br]
+func _make_property_checkbox(
+	property_name: String,
+	available: bool,
+	should_select: bool
+) -> CheckBox:
 	var checkbox: CheckBox = CheckBox.new()
 	checkbox.text = property_name if available else "%s（未找到）" % property_name
 	checkbox.tooltip_text = "保存并恢复目标节点属性：%s" % property_name if available else "该属性当前不在目标节点上。"
 	checkbox.button_pressed = should_select
 	checkbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if not available:
-		checkbox.modulate = Color(1.0, 0.78, 0.35)
+		checkbox.modulate = Color(
+			1.0,
+			0.78,
+			0.35
+		)
 	var _checkbox_connected: int = checkbox.toggled.connect(_on_property_toggled.bind(property_name))
 	return checkbox
 
 
+## 判断属性名是否符合空筛选或不区分大小写的子串筛选。
+## [br]
+## @api private
+## [br]
 func _passes_filter(property_name: String, filter: String) -> bool:
 	return filter.is_empty() or property_name.to_lower().contains(filter)
 
 
+## 将属性名列表转换为以属性名为键的查找字典。
+## [br]
+## @api private
+## [br]
 func _make_property_lookup(properties: PackedStringArray) -> Dictionary:
 	var lookup: Dictionary = {}
 	for property_name: String in properties:
@@ -227,6 +348,10 @@ func _make_property_lookup(properties: PackedStringArray) -> Dictionary:
 	return lookup
 
 
+## 属性白名单改变时发出属性更新并刷新列表。
+## [br]
+## @api private
+## [br]
 func _commit_properties(next_properties: PackedStringArray) -> void:
 	if _packed_string_arrays_equal(_current_properties, next_properties):
 		return
@@ -235,6 +360,10 @@ func _commit_properties(next_properties: PackedStringArray) -> void:
 	_rebuild_property_list()
 
 
+## 按元素顺序比较两个 PackedStringArray。
+## [br]
+## @api private
+## [br]
 func _packed_string_arrays_equal(left: PackedStringArray, right: PackedStringArray) -> bool:
 	if left.size() != right.size():
 		return false
@@ -244,6 +373,10 @@ func _packed_string_arrays_equal(left: PackedStringArray, right: PackedStringArr
 	return true
 
 
+## 将属性名按启用状态加入白名单或移除。
+## [br]
+## @api private
+## [br]
 func _with_property_toggled(property_name: String, enabled: bool) -> PackedStringArray:
 	var next_properties: PackedStringArray = _current_properties.duplicate()
 	var index: int = next_properties.find(property_name)
@@ -257,20 +390,36 @@ func _with_property_toggled(property_name: String, enabled: bool) -> PackedStrin
 
 # --- 信号处理函数 ---
 
+## 搜索文本变化时刷新属性列表。
+## [br]
+## @api private
+## [br]
 func _on_search_changed(_new_text: String) -> void:
 	if _is_updating:
 		return
 	_rebuild_property_list()
 
 
+## 刷新按钮回调，重新读取目标属性。
+## [br]
+## @api private
+## [br]
 func _on_refresh_pressed() -> void:
 	_update_property()
 
 
+## 清空按钮回调，提交空属性白名单。
+## [br]
+## @api private
+## [br]
 func _on_clear_pressed() -> void:
 	_commit_properties(PackedStringArray())
 
 
+## 属性复选框回调，提交更新后的白名单。
+## [br]
+## @api private
+## [br]
 func _on_property_toggled(enabled: bool, property_name: String) -> void:
 	if _is_updating:
 		return

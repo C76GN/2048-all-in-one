@@ -14,11 +14,19 @@ extends GFUtility
 
 # --- 常量 ---
 
+## 生成配置校验报告的类脚本引用。
+## [br]
+## @api private
+## [br]
 const _CONFIG_VALIDATION_REPORT = preload("res://addons/gf/standard/utilities/config/gf_config_validation_report.gd")
 
 
 # --- 私有变量 ---
 
+## 按表名登记的配置表 schema。
+## [br]
+## @api private
+## [br]
 var _schemas: Dictionary = {}
 
 
@@ -27,6 +35,8 @@ var _schemas: Dictionary = {}
 ## 根据表名和 ID 获取单条记录。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param _table_name: 表名。
 ## [br]
@@ -38,7 +48,7 @@ var _schemas: Dictionary = {}
 ## [br]
 ## @schema return: Variant，子类通常返回记录 Dictionary 或项目自定义记录对象；未命中时可返回 null。
 func get_record(_table_name: StringName, _id: Variant) -> Variant:
-	push_error("[GFConfigProvider] 子类必须实现 get_record() 方法。")
+	push_error("[GFConfigProvider][config_provider.get_record_unimplemented] Subclasses must implement get_record().")
 	return null
 
 
@@ -46,13 +56,15 @@ func get_record(_table_name: StringName, _id: Variant) -> Variant:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _table_name: 表名。
 ## [br]
 ## @return 返回整张表的数据，默认返回 null 并报错。
 ## [br]
 ## @schema return: Variant，子类通常返回 Array[Dictionary]、Dictionary 或项目自定义表容器；未命中时可返回 null。
 func get_table(_table_name: StringName) -> Variant:
-	push_error("[GFConfigProvider] 子类必须实现 get_table() 方法。")
+	push_error("[GFConfigProvider][config_provider.get_table_unimplemented] Subclasses must implement get_table().")
 	return null
 
 
@@ -60,21 +72,28 @@ func get_table(_table_name: StringName) -> Variant:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param schema: 表结构声明。
 ## [br]
-## @return 注册成功返回 true。
+## @return 注册成功返回 true；schema 无法复制时返回 false，并保留同名旧声明。
 func register_schema(schema: GFConfigTableSchema) -> bool:
 	if schema == null or schema.get_table_key() == &"":
-		push_error("[GFConfigProvider] register_schema 失败：schema 为空或 table_name 为空。")
+		push_error("[GFConfigProvider][config_provider.schema_registration_invalid] Cannot register_schema: schema is null or table_name is empty.")
 		return false
 
-	_schemas[schema.get_table_key()] = schema.duplicate_schema()
+	var copied: GFConfigTableSchema = schema.duplicate_schema()
+	if copied == null:
+		return false
+	_schemas[schema.get_table_key()] = copied
 	return true
 
 
 ## 注销导表结构声明。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param table_name: 表名。
 func unregister_schema(table_name: StringName) -> void:
@@ -84,6 +103,8 @@ func unregister_schema(table_name: StringName) -> void:
 ## 检查是否注册了导表结构声明。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param table_name: 表名。
 ## [br]
@@ -96,9 +117,11 @@ func has_schema(table_name: StringName) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param table_name: 表名。
 ## [br]
-## @return 已注册时返回 schema 拷贝，否则返回 null。
+## @return 已注册时返回 schema 拷贝；未注册或复制失败时返回 null。
 func get_schema(table_name: StringName) -> GFConfigTableSchema:
 	var schema: GFConfigTableSchema = _get_schema_reference(table_name)
 	return schema.duplicate_schema() if schema != null else null
@@ -107,6 +130,8 @@ func get_schema(table_name: StringName) -> GFConfigTableSchema:
 ## 获取已注册的导表结构标识。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @return 表名列表。
 func get_schema_ids() -> PackedStringArray:
@@ -120,6 +145,8 @@ func get_schema_ids() -> PackedStringArray:
 ## 使用已注册 schema 校验单条记录。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param table_name: 表名。
 ## [br]
@@ -147,12 +174,18 @@ func validate_record(
 	var schema: GFConfigTableSchema = get_schema(table_name)
 	if schema == null:
 		return _make_missing_schema_report(table_name)
-	return schema.validate_record(record, row_key, options)
+	return schema.validate_record(
+		record,
+		row_key,
+		options
+	)
 
 
 ## 使用已注册 schema 校验整张表。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param table_name: 表名。
 ## [br]
@@ -167,7 +200,11 @@ func validate_record(
 ## @return 校验报告字典。
 ## [br]
 ## @schema return: GFConfigValidationReport 兼容 Dictionary。
-func validate_table(table_name: StringName, table_data: Variant = null, options: Dictionary = {}) -> Dictionary:
+func validate_table(
+	table_name: StringName,
+	table_data: Variant = null,
+	options: Dictionary = {}
+) -> Dictionary:
 	var schema: GFConfigTableSchema = get_schema(table_name)
 	if schema == null:
 		return _make_missing_schema_report(table_name)
@@ -181,6 +218,8 @@ func validate_table(table_name: StringName, table_data: Variant = null, options:
 ## 使用已注册 schema 转换单条记录。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param table_name: 表名。
 ## [br]
@@ -200,14 +239,32 @@ func coerce_record(table_name: StringName, record: Dictionary) -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 为未注册 schema 的表名构造错误报告。
+## [br]
+## @api private
+## [br]
 func _make_missing_schema_report(table_name: StringName) -> Dictionary:
-	return _CONFIG_VALIDATION_REPORT.new().make_error_report(table_name, "missing_schema", "未注册导表结构声明：%s。" % String(table_name))
+	return (
+		_CONFIG_VALIDATION_REPORT.new().make_error_report(
+			table_name,
+			"missing_schema",
+			"未注册导表结构声明：%s。" % String(table_name)
+		)
+	)
 
 
+## 按表名读取并类型校验已登记的 schema。
+## [br]
+## @api private
+## [br]
 func _get_schema_reference(table_name: StringName) -> GFConfigTableSchema:
 	return _variant_to_schema(GFVariantData.get_option_value(_schemas, table_name))
 
 
+## 仅当 Variant 值为 GFConfigTableSchema 时返回该 schema。
+## [br]
+## @api private
+## [br]
 func _variant_to_schema(value: Variant) -> GFConfigTableSchema:
 	if value is GFConfigTableSchema:
 		var schema: GFConfigTableSchema = value

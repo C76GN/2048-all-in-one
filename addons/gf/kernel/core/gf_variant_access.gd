@@ -5,21 +5,84 @@
 # @layer kernel/core
 extends RefCounted
 
+
+# --- 常量 ---
+
+## 混合整数与浮点比较允许的 int64 下界，包含该值。
+## [br]
+## @api private
 const _INT64_MIN_AS_FLOAT: float = -9_223_372_036_854_775_808.0
+
+## 混合整数与浮点比较的 int64 排他上界，避免把浮点舍入后的 2^63 转成整数。
+## [br]
+## @api private
 const _INT64_MAX_EXCLUSIVE_AS_FLOAT: float = 9_223_372_036_854_775_808.0
+
+## JSON 兼容转换遇到当前递归路径循环时写入的固定文本标记。
+## [br]
+## @api private
 const _JSON_CIRCULAR_MARKER: String = "<circular_reference>"
+
+## JSON 兼容转换超过递归深度预算的失败标记。
+## [br]
+## @api private
 const _JSON_DEPTH_BUDGET_MARKER: String = "<max_depth>"
+
+## JSON 兼容转换耗尽累计节点预算的失败标记。
+## [br]
+## @api private
 const _JSON_NODE_BUDGET_MARKER: String = "<max_nodes>"
+
+## JSON 兼容转换耗尽累计集合条目预算的失败标记。
+## [br]
+## @api private
 const _JSON_COLLECTION_BUDGET_MARKER: String = "<max_collection_items>"
+
+## JSON 兼容转换无法预留输出字节时的失败标记。
+## [br]
+## @api private
 const _JSON_BYTE_BUDGET_MARKER: String = "<max_bytes>"
+
+## 字典含 String/StringName 之外键类型时使用的失败标记。
+## [br]
+## @api private
 const _JSON_INVALID_DICTIONARY_KEY_MARKER: String = "<invalid_dictionary_key>"
+
+## 字典键转换为文本后发生同名冲突时使用的失败标记。
+## [br]
+## @api private
 const _JSON_DICTIONARY_KEY_COLLISION_MARKER: String = "<dictionary_key_collision>"
+
+## JSON 转换默认累计访问节点上限，供未指定预算时使用。
+## [br]
+## @api private
 const _JSON_DEFAULT_MAX_NODES: int = 16_384
+
+## JSON 转换默认累计集合条目上限，限制宽容器遍历量。
+## [br]
+## @api private
 const _JSON_DEFAULT_MAX_COLLECTION_ITEMS: int = 65_536
+
+## JSON 转换默认输出字节预算，包含结构符号、键和值。
+## [br]
+## @api private
 const _JSON_DEFAULT_MAX_BYTES: int = 4 * 1024 * 1024
+
+## 字典合并源预检默认递归深度上限，根位于零层。
+## [br]
+## @api private
 const _MERGE_DEFAULT_MAX_DEPTH: int = 64
+
+## 字典合并源预检默认累计节点上限，字典键和值分别计数。
+## [br]
+## @api private
 const _MERGE_DEFAULT_MAX_NODES: int = 16_384
+
+## 字典合并源预检默认累计集合条目上限。
+## [br]
+## @api private
 const _MERGE_DEFAULT_MAX_COLLECTION_ITEMS: int = 65_536
+
 
 # --- 框架内部方法 ---
 
@@ -42,17 +105,29 @@ const _MERGE_DEFAULT_MAX_COLLECTION_ITEMS: int = 65_536
 ## @return 两个值按 GF 通用 Variant 语义等价时返回 true。
 ## [br]
 ## @schema return: bool。
-static func values_equal(left: Variant, right: Variant, options: Dictionary = {}) -> bool:
+static func values_equal(
+	left: Variant,
+	right: Variant,
+	options: Dictionary = {}
+) -> bool:
 	var left_type: int = typeof(left)
 	var right_type: int = typeof(right)
 	if left_type == right_type:
 		if left_type == TYPE_FLOAT:
-			return _float_values_equal(left, right, options)
+			return _float_values_equal(
+				left,
+				right,
+				options
+			)
 		return left == right
 	if _is_numeric_variant_type(left_type) and _is_numeric_variant_type(right_type):
 		return _mixed_integer_float_values_equal(left, right)
 	if (
-		get_option_bool(options, "match_string_names", false)
+		get_option_bool(
+			options,
+			"match_string_names",
+			false
+		)
 		and _is_string_like_value(left)
 		and _is_string_like_value(right)
 	):
@@ -79,17 +154,29 @@ static func values_equal(left: Variant, right: Variant, options: Dictionary = {}
 ## @return 支持复制时返回副本，否则返回原值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func duplicate_variant(value: Variant, deep: bool = true, duplicate_resources: bool = false) -> Variant:
+static func duplicate_variant(
+	value: Variant,
+	deep: bool = true,
+	duplicate_resources: bool = false
+) -> Variant:
 	if value is Dictionary:
 		var dictionary: Dictionary = value
 		if not deep:
 			return dictionary.duplicate(false)
-		return _duplicate_variant_safe(dictionary, duplicate_resources, [])
+		return _duplicate_variant_safe(
+			dictionary,
+			duplicate_resources,
+			[]
+		)
 	if value is Array:
 		var array: Array = value
 		if not deep:
 			return array.duplicate(false)
-		return _duplicate_variant_safe(array, duplicate_resources, [])
+		return _duplicate_variant_safe(
+			array,
+			duplicate_resources,
+			[]
+		)
 	if deep and _is_packed_array_type(typeof(value)):
 		return _duplicate_packed_array(value)
 	if duplicate_resources and value is Resource:
@@ -137,9 +224,17 @@ static func duplicate_collection(value: Variant, deep: bool = true) -> Variant:
 ## @return JSON 兼容值；非有限 float 使用稳定文本表示。
 ## [br]
 ## @schema return: JSON 兼容 Variant；预算耗尽、非法 Dictionary key 或 key 碰撞时返回稳定 marker。
-static func to_json_compatible(value: Variant, max_depth: int = 32, options: Dictionary = {}) -> Variant:
+static func to_json_compatible(
+	value: Variant,
+	max_depth: int = 32,
+	options: Dictionary = {}
+) -> Variant:
 	var state: Dictionary = _make_json_conversion_state(max_depth, options)
-	var converted: Variant = _to_json_compatible(value, state, 0)
+	var converted: Variant = _to_json_compatible(
+		value,
+		state,
+		0
+	)
 	var failure_marker: String = get_option_string(state, "failure_marker")
 	return failure_marker if not failure_marker.is_empty() else converted
 
@@ -163,7 +258,11 @@ static func to_json_compatible(value: Variant, max_depth: int = 32, options: Dic
 ## @return Dictionary 副本或兜底值副本。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func to_dictionary(value: Variant, default_value: Dictionary = {}, deep: bool = true) -> Dictionary:
+static func to_dictionary(
+	value: Variant,
+	default_value: Dictionary = {},
+	deep: bool = true
+) -> Dictionary:
 	return as_dictionary(value, default_value).duplicate(deep)
 
 
@@ -211,7 +310,11 @@ static func as_dictionary(value: Variant, default_value: Variant = null) -> Dict
 ## @return Array 副本或兜底值副本。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func to_array(value: Variant, default_value: Array = [], deep: bool = true) -> Array:
+static func to_array(
+	value: Variant,
+	default_value: Array = [],
+	deep: bool = true
+) -> Array:
 	return as_array(value, default_value).duplicate(deep)
 
 
@@ -238,6 +341,7 @@ static func as_array(value: Variant, default_value: Variant = null) -> Array:
 		var fallback_array: Array = default_value
 		return fallback_array
 	return []
+
 
 # --- 框架内部方法（类型收窄） ---
 
@@ -268,9 +372,19 @@ static func to_bool(value: Variant, default_value: bool = false) -> bool:
 		return not is_zero_approx(float_value)
 	if value is String or value is StringName:
 		var text: String = to_text(value).strip_edges().to_lower()
-		if text == "false" or text == "0" or text == "no" or text == "off":
+		if (
+			text == "false"
+			or text == "0"
+			or text == "no"
+			or text == "off"
+		):
 			return false
-		if text == "true" or text == "1" or text == "yes" or text == "on":
+		if (
+			text == "true"
+			or text == "1"
+			or text == "yes"
+			or text == "on"
+		):
 			return true
 	return default_value
 
@@ -423,17 +537,34 @@ static func to_vector2(value: Variant, default_value: Vector2 = Vector2.ZERO) ->
 		return Vector2(vector_3i.x, vector_3i.y)
 	if value is Dictionary:
 		var data: Dictionary = value
-		if _has_any_key(data, ["x", "y"]):
+		if _has_any_key(
+			data,
+			["x", "y"]
+		):
 			return Vector2(
-				get_option_float(data, "x", default_value.x),
-				get_option_float(data, "y", default_value.y)
+				get_option_float(
+					data,
+					"x",
+					default_value.x
+				),
+				get_option_float(
+					data,
+					"y",
+					default_value.y
+				)
 			)
 	if value is Array:
 		var values: Array = value
 		if values.size() >= 2:
 			return Vector2(
-				to_float(values[0], default_value.x),
-				to_float(values[1], default_value.y)
+				to_float(
+					values[0],
+					default_value.x
+				),
+				to_float(
+					values[1],
+					default_value.y
+				)
 			)
 	return default_value
 
@@ -459,33 +590,79 @@ static func to_vector3(value: Variant, default_value: Vector3 = Vector3.ZERO) ->
 		return vector_3
 	if value is Vector3i:
 		var vector_3i: Vector3i = value
-		return Vector3(vector_3i.x, vector_3i.y, vector_3i.z)
+		return Vector3(
+			vector_3i.x,
+			vector_3i.y,
+			vector_3i.z
+		)
 	if value is Vector2:
 		var vector_2: Vector2 = value
-		return Vector3(vector_2.x, vector_2.y, default_value.z)
+		return Vector3(
+			vector_2.x,
+			vector_2.y,
+			default_value.z
+		)
 	if value is Vector2i:
 		var vector_2i: Vector2i = value
-		return Vector3(vector_2i.x, vector_2i.y, default_value.z)
+		return Vector3(
+			vector_2i.x,
+			vector_2i.y,
+			default_value.z
+		)
 	if value is Dictionary:
 		var data: Dictionary = value
-		if _has_any_key(data, ["x", "y", "z"]):
+		if _has_any_key(
+			data,
+			[
+				"x",
+				"y",
+				"z",
+			]
+		):
 			return Vector3(
-				get_option_float(data, "x", default_value.x),
-				get_option_float(data, "y", default_value.y),
-				get_option_float(data, "z", default_value.z)
+				get_option_float(
+					data,
+					"x",
+					default_value.x
+				),
+				get_option_float(
+					data,
+					"y",
+					default_value.y
+				),
+				get_option_float(
+					data,
+					"z",
+					default_value.z
+				)
 			)
 	if value is Array:
 		var values: Array = value
 		if values.size() >= 3:
 			return Vector3(
-				to_float(values[0], default_value.x),
-				to_float(values[1], default_value.y),
-				to_float(values[2], default_value.z)
+				to_float(
+					values[0],
+					default_value.x
+				),
+				to_float(
+					values[1],
+					default_value.y
+				),
+				to_float(
+					values[2],
+					default_value.z
+				)
 			)
 		if values.size() >= 2:
 			return Vector3(
-				to_float(values[0], default_value.x),
-				to_float(values[1], default_value.y),
+				to_float(
+					values[0],
+					default_value.x
+				),
+				to_float(
+					values[1],
+					default_value.y
+				),
 				default_value.z
 			)
 	return default_value
@@ -589,7 +766,11 @@ static func to_int_array(value: Variant, default_value: Array[int] = []) -> Arra
 		for item: Variant in values:
 			result.append(to_int(item))
 		return result
-	if value is int or value is bool or value is float:
+	if (
+		value is int
+		or value is bool
+		or value is float
+	):
 		result.append(to_int(value))
 		return result
 	if value is String or value is StringName:
@@ -637,12 +818,16 @@ static func merge_dictionary(
 ) -> Dictionary:
 	var budget_failure: String = _validate_merge_source_budget(source, budget_options)
 	if not budget_failure.is_empty():
-		push_error(
-			"[GFVariantAccess] merge_dictionary 失败：source 超出 %s 预算，target 未修改。"
-			% budget_failure
-		)
+		push_error("[GFVariantAccess][variant_access.merge_budget_exceeded] merge_dictionary failed: source exceeded the %s budget; target was not modified." % budget_failure)
 		return target
-	return _merge_dictionary(target, source, overwrite, recursive, [], [])
+	return _merge_dictionary(
+		target,
+		source,
+		overwrite,
+		recursive,
+		[],
+		[]
+	)
 
 
 ## 读取选项字段，并支持 String 与 StringName 等价键。
@@ -664,8 +849,16 @@ static func merge_dictionary(
 ## @return 原始选项值或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_value(options: Dictionary, key: Variant, default_value: Variant = null) -> Variant:
-	return _get_key_value(options, key, default_value)
+static func get_option_value(
+	options: Dictionary,
+	key: Variant,
+	default_value: Variant = null
+) -> Variant:
+	return _get_key_value(
+		options,
+		key,
+		default_value
+	)
 
 
 ## 读取并收窄 bool 选项。
@@ -687,8 +880,19 @@ static func get_option_value(options: Dictionary, key: Variant, default_value: V
 ## @return 收窄后的 bool 或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_bool(options: Dictionary, key: Variant, default_value: bool = false) -> bool:
-	return to_bool(_get_key_value(options, key, default_value), default_value)
+static func get_option_bool(
+	options: Dictionary,
+	key: Variant,
+	default_value: bool = false
+) -> bool:
+	return to_bool(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 int 选项。
@@ -710,8 +914,19 @@ static func get_option_bool(options: Dictionary, key: Variant, default_value: bo
 ## @return 收窄后的 int 或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_int(options: Dictionary, key: Variant, default_value: int = 0) -> int:
-	return to_int(_get_key_value(options, key, default_value), default_value)
+static func get_option_int(
+	options: Dictionary,
+	key: Variant,
+	default_value: int = 0
+) -> int:
+	return to_int(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 float 选项。
@@ -733,8 +948,19 @@ static func get_option_int(options: Dictionary, key: Variant, default_value: int
 ## @return 收窄后的 float 或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_float(options: Dictionary, key: Variant, default_value: float = 0.0) -> float:
-	return to_float(_get_key_value(options, key, default_value), default_value)
+static func get_option_float(
+	options: Dictionary,
+	key: Variant,
+	default_value: float = 0.0
+) -> float:
+	return to_float(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 String 选项。
@@ -756,8 +982,19 @@ static func get_option_float(options: Dictionary, key: Variant, default_value: f
 ## @return 收窄后的 String 或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_string(options: Dictionary, key: Variant, default_value: String = "") -> String:
-	return to_text(_get_key_value(options, key, default_value), default_value)
+static func get_option_string(
+	options: Dictionary,
+	key: Variant,
+	default_value: String = ""
+) -> String:
+	return to_text(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 StringName 选项。
@@ -779,8 +1016,19 @@ static func get_option_string(options: Dictionary, key: Variant, default_value: 
 ## @return 收窄后的 StringName 或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_string_name(options: Dictionary, key: Variant, default_value: StringName = &"") -> StringName:
-	return to_string_name(_get_key_value(options, key, default_value), default_value)
+static func get_option_string_name(
+	options: Dictionary,
+	key: Variant,
+	default_value: StringName = &""
+) -> StringName:
+	return to_string_name(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 Vector2 选项。
@@ -802,8 +1050,19 @@ static func get_option_string_name(options: Dictionary, key: Variant, default_va
 ## @return Vector2 选项值或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_vector2(options: Dictionary, key: Variant, default_value: Vector2 = Vector2.ZERO) -> Vector2:
-	return to_vector2(_get_key_value(options, key, default_value), default_value)
+static func get_option_vector2(
+	options: Dictionary,
+	key: Variant,
+	default_value: Vector2 = Vector2.ZERO
+) -> Vector2:
+	return to_vector2(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 Vector3 选项。
@@ -825,8 +1084,19 @@ static func get_option_vector2(options: Dictionary, key: Variant, default_value:
 ## @return Vector3 选项值或兜底值。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_vector3(options: Dictionary, key: Variant, default_value: Vector3 = Vector3.ZERO) -> Vector3:
-	return to_vector3(_get_key_value(options, key, default_value), default_value)
+static func get_option_vector3(
+	options: Dictionary,
+	key: Variant,
+	default_value: Vector3 = Vector3.ZERO
+) -> Vector3:
+	return to_vector3(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 Dictionary 选项副本。
@@ -848,8 +1118,19 @@ static func get_option_vector3(options: Dictionary, key: Variant, default_value:
 ## @return Dictionary 选项副本或兜底值副本。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_dictionary(options: Dictionary, key: Variant, default_value: Dictionary = {}) -> Dictionary:
-	return to_dictionary(_get_key_value(options, key, default_value), default_value)
+static func get_option_dictionary(
+	options: Dictionary,
+	key: Variant,
+	default_value: Dictionary = {}
+) -> Dictionary:
+	return to_dictionary(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 Array 选项副本。
@@ -871,8 +1152,19 @@ static func get_option_dictionary(options: Dictionary, key: Variant, default_val
 ## @return Array 选项副本或兜底值副本。
 ## [br]
 ## @schema return: 内部 Variant 访问辅助结果；返回形态由当前函数契约定义。
-static func get_option_array(options: Dictionary, key: Variant, default_value: Array = []) -> Array:
-	return to_array(_get_key_value(options, key, default_value), default_value)
+static func get_option_array(
+	options: Dictionary,
+	key: Variant,
+	default_value: Array = []
+) -> Array:
+	return to_array(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 String 数组选项副本。
@@ -899,7 +1191,14 @@ static func get_option_string_array(
 	key: Variant,
 	default_value: Array[String] = []
 ) -> Array[String]:
-	return to_string_array(_get_key_value(options, key, default_value), default_value)
+	return to_string_array(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 StringName 数组选项副本。
@@ -926,7 +1225,14 @@ static func get_option_string_name_array(
 	key: Variant,
 	default_value: Array[StringName] = []
 ) -> Array[StringName]:
-	return to_string_name_array(_get_key_value(options, key, default_value), default_value)
+	return to_string_name_array(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 int 数组选项副本。
@@ -953,7 +1259,14 @@ static func get_option_int_array(
 	key: Variant,
 	default_value: Array[int] = []
 ) -> Array[int]:
-	return to_int_array(_get_key_value(options, key, default_value), default_value)
+	return to_int_array(
+		_get_key_value(
+			options,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
 ## 读取并收窄 PackedStringArray 选项副本。
@@ -980,7 +1293,11 @@ static func get_option_packed_string_array(
 	key: Variant,
 	default_value: PackedStringArray = PackedStringArray()
 ) -> PackedStringArray:
-	var value: Variant = _get_key_value(options, key, default_value)
+	var value: Variant = _get_key_value(
+		options,
+		key,
+		default_value
+	)
 	if value is PackedStringArray:
 		var packed_strings: PackedStringArray = value
 		return packed_strings.duplicate()
@@ -997,8 +1314,12 @@ static func get_option_packed_string_array(
 		result = default_value.duplicate()
 	return result
 
+
 # --- 私有/辅助方法 ---
 
+## 原地合并源字典，递归时按目标与源的引用配对避免循环；已有嵌套字典继续合并，其他值按覆盖选项安全复制。
+## [br]
+## @api private
 static func _merge_dictionary(
 	target: Dictionary,
 	source: Dictionary,
@@ -1008,7 +1329,12 @@ static func _merge_dictionary(
 	visited_sources: Array
 ) -> Dictionary:
 	if recursive:
-		if _has_visited_dictionary_pair(visited_targets, visited_sources, target, source):
+		if _has_visited_dictionary_pair(
+			visited_targets,
+			visited_sources,
+			target,
+			source
+		):
 			return target
 		visited_targets.append(target)
 		visited_sources.append(source)
@@ -1038,22 +1364,53 @@ static func _merge_dictionary(
 	return target
 
 
+## 逐一比较源与目标的引用身份配对，防止递归合并重复进入同一对字典。
+## [br]
+## @api private
 static func _has_visited_dictionary_pair(
 	visited_targets: Array,
 	visited_sources: Array,
 	target: Dictionary,
 	source: Dictionary
 ) -> bool:
-	for index: int in range(mini(visited_targets.size(), visited_sources.size())):
-		if is_same(visited_targets[index], target) and is_same(visited_sources[index], source):
+	for index: int in range(
+		mini(
+			visited_targets.size(),
+			visited_sources.size()
+		)
+	):
+		if is_same(
+			visited_targets[index],
+			target
+		) and is_same(
+			visited_sources[index],
+			source
+		):
 			return true
 	return false
 
 
+## 为源字典建立独立深度、节点及集合预算状态并预遍历，返回首个超限原因；不修改合并目标。
+## [br]
+## @api private
 static func _validate_merge_source_budget(source: Dictionary, budget_options: Dictionary) -> String:
 	var state: Dictionary = {
-		"max_depth": maxi(get_option_int(budget_options, "max_depth", _MERGE_DEFAULT_MAX_DEPTH), 0),
-		"max_nodes": maxi(get_option_int(budget_options, "max_nodes", _MERGE_DEFAULT_MAX_NODES), 0),
+		"max_depth": maxi(
+			get_option_int(
+				budget_options,
+				"max_depth",
+				_MERGE_DEFAULT_MAX_DEPTH
+			),
+			0
+		),
+		"max_nodes": maxi(
+			get_option_int(
+				budget_options,
+				"max_nodes",
+				_MERGE_DEFAULT_MAX_NODES
+			),
+			0
+		),
 		"max_collection_items": maxi(
 			get_option_int(
 				budget_options,
@@ -1066,10 +1423,21 @@ static func _validate_merge_source_budget(source: Dictionary, budget_options: Di
 		"collection_item_count": 0,
 		"active_collections": [],
 	}
-	return _visit_merge_source_budget(source, state, 0)
+	return _visit_merge_source_budget(
+		source,
+		state,
+		0
+	)
 
 
-static func _visit_merge_source_budget(value: Variant, state: Dictionary, depth: int) -> String:
+## 递归计数源字典的键值及数组元素，当前路径循环不再展开；Packed Array 以长度批量计数，返回首个预算失败原因。
+## [br]
+## @api private
+static func _visit_merge_source_budget(
+	value: Variant,
+	state: Dictionary,
+	depth: int
+) -> String:
 	if depth > get_option_int(state, "max_depth"):
 		return "max_depth"
 	if not _consume_merge_nodes(state, 1):
@@ -1096,23 +1464,41 @@ static func _visit_merge_source_budget(value: Variant, state: Dictionary, depth:
 	var failure: String
 	if value is Dictionary:
 		var dictionary: Dictionary = value
-		if not _consume_merge_collection_items(state, dictionary.size()):
+		if not _consume_merge_collection_items(
+			state,
+			dictionary.size()
+		):
 			failure = "max_collection_items"
 		else:
 			for key: Variant in dictionary.keys():
-				failure = _visit_merge_source_budget(key, state, depth + 1)
+				failure = _visit_merge_source_budget(
+					key,
+					state,
+					depth + 1
+				)
 				if not failure.is_empty():
 					break
-				failure = _visit_merge_source_budget(dictionary[key], state, depth + 1)
+				failure = _visit_merge_source_budget(
+					dictionary[key],
+					state,
+					depth + 1
+				)
 				if not failure.is_empty():
 					break
 	else:
 		var array: Array = value
-		if not _consume_merge_collection_items(state, array.size()):
+		if not _consume_merge_collection_items(
+			state,
+			array.size()
+		):
 			failure = "max_collection_items"
 		else:
 			for item: Variant in array:
-				failure = _visit_merge_source_budget(item, state, depth + 1)
+				failure = _visit_merge_source_budget(
+					item,
+					state,
+					depth + 1
+				)
 				if not failure.is_empty():
 					break
 
@@ -1120,18 +1506,27 @@ static func _visit_merge_source_budget(value: Variant, state: Dictionary, depth:
 	return failure
 
 
+## 将非负节点量累加到合并状态，并检查累计值是否不超上限。
+## [br]
+## @api private
 static func _consume_merge_nodes(state: Dictionary, amount: int) -> bool:
 	var node_count: int = get_option_int(state, "node_count") + maxi(amount, 0)
 	state["node_count"] = node_count
 	return node_count <= get_option_int(state, "max_nodes")
 
 
+## 将非负集合项数累加到合并状态，并检查累计值是否不超上限。
+## [br]
+## @api private
 static func _consume_merge_collection_items(state: Dictionary, amount: int) -> bool:
 	var item_count: int = get_option_int(state, "collection_item_count") + maxi(amount, 0)
 	state["collection_item_count"] = item_count
 	return item_count <= get_option_int(state, "max_collection_items")
 
 
+## 读取合并预算状态中的活动集合数组；值缺失或类型不符时新建并保存。
+## [br]
+## @api private
 static func _get_merge_active_collections(state: Dictionary) -> Array:
 	var active_value: Variant = state.get("active_collections", [])
 	if active_value is Array:
@@ -1142,33 +1537,50 @@ static func _get_merge_active_collections(state: Dictionary) -> Array:
 	return created_active_collections
 
 
-static func _duplicate_variant_safe(value: Variant, duplicate_resources: bool, visited: Array) -> Variant:
+## 按引用映射复制字典与数组并保留共享或循环关系，Packed Array 独立复制；可选 Resource 深复制，其他对象仍保留原引用。
+## [br]
+## @api private
+static func _duplicate_variant_safe(
+	value: Variant,
+	duplicate_resources: bool,
+	visited: Array
+) -> Variant:
 	if value is Dictionary:
 		var dictionary: Dictionary = value
 		var existing_dictionary: Variant = _get_visited_duplicate(visited, dictionary)
 		if existing_dictionary is Dictionary:
 			return existing_dictionary
-		var dictionary_copy: Dictionary = {}
-		visited.append({
-			"source": dictionary,
-			"copy": dictionary_copy,
-		})
+		var dictionary_copy: Dictionary = dictionary.duplicate(false)
+		dictionary_copy.clear()
+		visited.append({ "source": dictionary, "copy": dictionary_copy, })
 		for key: Variant in dictionary.keys():
-			var copied_key: Variant = _duplicate_variant_safe(key, duplicate_resources, visited)
-			dictionary_copy[copied_key] = _duplicate_variant_safe(dictionary[key], duplicate_resources, visited)
+			var copied_key: Variant = _duplicate_variant_safe(
+				key,
+				duplicate_resources,
+				visited
+			)
+			dictionary_copy[copied_key] = _duplicate_variant_safe(
+				dictionary[key],
+				duplicate_resources,
+				visited
+			)
 		return dictionary_copy
 	if value is Array:
 		var array: Array = value
 		var existing_array: Variant = _get_visited_duplicate(visited, array)
 		if existing_array is Array:
 			return existing_array
-		var array_copy: Array = []
-		visited.append({
-			"source": array,
-			"copy": array_copy,
-		})
+		var array_copy: Array = array.duplicate(false)
+		array_copy.clear()
+		visited.append({ "source": array, "copy": array_copy, })
 		for item: Variant in array:
-			array_copy.append(_duplicate_variant_safe(item, duplicate_resources, visited))
+			array_copy.append(
+				_duplicate_variant_safe(
+					item,
+					duplicate_resources,
+					visited
+				)
+			)
 		return array_copy
 	if _is_packed_array_type(typeof(value)):
 		return _duplicate_packed_array(value)
@@ -1180,14 +1592,14 @@ static func _duplicate_variant_safe(value: Variant, duplicate_resources: bool, v
 		var resource_copy: Resource = resource.duplicate(true)
 		if resource_copy == null:
 			return null
-		visited.append({
-			"source": resource,
-			"copy": resource_copy,
-		})
+		visited.append({ "source": resource, "copy": resource_copy, })
 		return resource_copy
 	return value
 
 
+## 为支持的 Packed Array 类型返回 duplicate() 结果，其他值原样返回。
+## [br]
+## @api private
 static func _duplicate_packed_array(value: Variant) -> Variant:
 	if value is PackedByteArray:
 		var packed_bytes: PackedByteArray = value
@@ -1222,29 +1634,57 @@ static func _duplicate_packed_array(value: Variant) -> Variant:
 	return value
 
 
+## 从复制记录中按源引用身份取回已创建副本；忽略非字典记录，未命中返回 null。
+## [br]
+## @api private
 static func _get_visited_duplicate(visited: Array, source: Variant) -> Variant:
 	for record_value: Variant in visited:
 		if not record_value is Dictionary:
 			continue
 		var record: Dictionary = record_value
-		if is_same(_get_key_value(record, "source"), source):
+		if is_same(
+			_get_key_value(record, "source"),
+			source
+		):
 			return _get_key_value(record, "copy")
 	return null
 
 
-static func _float_values_equal(left: Variant, right: Variant, options: Dictionary) -> bool:
+## 先比较浮点精确相等；有限且不等时才应用非负 numeric_epsilon。
+## [br]
+## @api private
+static func _float_values_equal(
+	left: Variant,
+	right: Variant,
+	options: Dictionary
+) -> bool:
 	if not left is float or not right is float:
 		return false
 	var left_number: float = left
 	var right_number: float = right
 	if left_number == right_number:
 		return true
-	if is_nan(left_number) or is_nan(right_number) or is_inf(left_number) or is_inf(right_number):
+	if (
+		is_nan(left_number)
+		or is_nan(right_number)
+		or is_inf(left_number)
+		or is_inf(right_number)
+	):
 		return false
-	var epsilon: float = maxf(get_option_float(options, "numeric_epsilon", 0.0), 0.0)
+	var epsilon: float = maxf(
+		get_option_float(
+			options,
+			"numeric_epsilon",
+			0.0
+		),
+		0.0
+	)
 	return epsilon > 0.0 and absf(left_number - right_number) <= epsilon
 
 
+## 仅当浮点有限、无小数且处于 int64 可转换范围时执行双向回转比较，避免大整数被浮点舍入后误判相等。
+## [br]
+## @api private
 static func _mixed_integer_float_values_equal(left: Variant, right: Variant) -> bool:
 	var integer_value: int
 	var float_value: float
@@ -1266,10 +1706,16 @@ static func _mixed_integer_float_values_equal(left: Variant, right: Variant) -> 
 	return round_trip_integer == integer_value and float(round_trip_integer) == float_value
 
 
+## 判断 Variant 类型编号是否为 int 或 float。
+## [br]
+## @api private
 static func _is_numeric_variant_type(variant_type: int) -> bool:
 	return variant_type == TYPE_INT or variant_type == TYPE_FLOAT
 
 
+## 判断 Variant 类型编号是否为支持复制或 JSON 转换的 Packed Array。
+## [br]
+## @api private
 static func _is_packed_array_type(variant_type: int) -> bool:
 	return (
 		variant_type == TYPE_PACKED_BYTE_ARRAY
@@ -1285,11 +1731,21 @@ static func _is_packed_array_type(variant_type: int) -> bool:
 	)
 
 
+## 判断值是否为 String 或 StringName。
+## [br]
+## @api private
 static func _is_string_like_value(value: Variant) -> bool:
 	return value is String or value is StringName
 
 
-static func _to_json_compatible(value: Variant, state: Dictionary, depth: int) -> Variant:
+## 在共享预算内递归转换 Variant，首个失败标记会阻止后续转换；集合交由专用 helper，常用向量和颜色转为组件字典，其他类型转文本。
+## [br]
+## @api private
+static func _to_json_compatible(
+	value: Variant,
+	state: Dictionary,
+	depth: int
+) -> Variant:
 	var existing_failure: String = get_option_string(state, "failure_marker")
 	if not existing_failure.is_empty():
 		return existing_failure
@@ -1309,10 +1765,7 @@ static func _to_json_compatible(value: Variant, state: Dictionary, depth: int) -
 			converted = str(value)
 		TYPE_VECTOR2:
 			var vector2_value: Vector2 = value
-			converted = {
-				"x": _to_json_compatible_float(vector2_value.x),
-				"y": _to_json_compatible_float(vector2_value.y),
-			}
+			converted = { "x": _to_json_compatible_float(vector2_value.x), "y": _to_json_compatible_float(vector2_value.y), }
 		TYPE_VECTOR3:
 			var vector3_value: Vector3 = value
 			converted = {
@@ -1338,40 +1791,88 @@ static func _to_json_compatible(value: Variant, state: Dictionary, depth: int) -
 			}
 		TYPE_DICTIONARY:
 			var dictionary: Dictionary = value
-			return _json_dictionary_to_compatible(dictionary, state, depth)
+			return _json_dictionary_to_compatible(
+				dictionary,
+				state,
+				depth
+			)
 		TYPE_ARRAY:
 			var array: Array = value
-			return _json_array_to_compatible(array, state, depth)
+			return _json_array_to_compatible(
+				array,
+				state,
+				depth
+			)
 		TYPE_PACKED_BYTE_ARRAY:
 			var packed_bytes: PackedByteArray = value
-			return _json_packed_array_to_compatible(packed_bytes, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_bytes,
+				state,
+				depth
+			)
 		TYPE_PACKED_INT32_ARRAY:
 			var packed_int32: PackedInt32Array = value
-			return _json_packed_array_to_compatible(packed_int32, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_int32,
+				state,
+				depth
+			)
 		TYPE_PACKED_INT64_ARRAY:
 			var packed_int64: PackedInt64Array = value
-			return _json_packed_array_to_compatible(packed_int64, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_int64,
+				state,
+				depth
+			)
 		TYPE_PACKED_STRING_ARRAY:
 			var packed_strings: PackedStringArray = value
-			return _json_packed_array_to_compatible(packed_strings, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_strings,
+				state,
+				depth
+			)
 		TYPE_PACKED_FLOAT32_ARRAY:
 			var packed_float32: PackedFloat32Array = value
-			return _json_packed_array_to_compatible(packed_float32, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_float32,
+				state,
+				depth
+			)
 		TYPE_PACKED_FLOAT64_ARRAY:
 			var packed_float64: PackedFloat64Array = value
-			return _json_packed_array_to_compatible(packed_float64, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_float64,
+				state,
+				depth
+			)
 		TYPE_PACKED_VECTOR2_ARRAY:
 			var packed_vector2: PackedVector2Array = value
-			return _json_packed_array_to_compatible(packed_vector2, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_vector2,
+				state,
+				depth
+			)
 		TYPE_PACKED_VECTOR3_ARRAY:
 			var packed_vector3: PackedVector3Array = value
-			return _json_packed_array_to_compatible(packed_vector3, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_vector3,
+				state,
+				depth
+			)
 		TYPE_PACKED_VECTOR4_ARRAY:
 			var packed_vector4: PackedVector4Array = value
-			return _json_packed_array_to_compatible(packed_vector4, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_vector4,
+				state,
+				depth
+			)
 		TYPE_PACKED_COLOR_ARRAY:
 			var packed_colors: PackedColorArray = value
-			return _json_packed_array_to_compatible(packed_colors, state, depth)
+			return _json_packed_array_to_compatible(
+				packed_colors,
+				state,
+				depth
+			)
 		_:
 			converted = str(value)
 	if not _reserve_json_value_bytes(state, converted):
@@ -1379,13 +1880,29 @@ static func _to_json_compatible(value: Variant, state: Dictionary, depth: int) -
 	return converted
 
 
-static func _json_dictionary_to_compatible(dictionary: Dictionary, state: Dictionary, depth: int) -> Variant:
+## 检查当前路径循环、集合与字节预算并预检字符串键及碰撞，再递归转换值；失败写入共享状态，调用方据此处理部分结果。
+## [br]
+## @api private
+static func _json_dictionary_to_compatible(
+	dictionary: Dictionary,
+	state: Dictionary,
+	depth: int
+) -> Variant:
 	var active_collections: Array = _get_json_active_collections(state)
 	if _has_active_collection(active_collections, dictionary):
 		return _json_marker_value(state, _JSON_CIRCULAR_MARKER)
-	if not _consume_json_collection_items(state, dictionary.size()):
+	if not _consume_json_collection_items(
+		state,
+		dictionary.size()
+	):
 		return get_option_string(state, "failure_marker")
-	if not _reserve_json_bytes(state, 2 + maxi(dictionary.size() - 1, 0)):
+	if not _reserve_json_bytes(
+		state,
+		2 + maxi(
+			dictionary.size() - 1,
+			0
+		)
+	):
 		return get_option_string(state, "failure_marker")
 
 	var source_keys: Array = dictionary.keys()
@@ -1405,7 +1922,10 @@ static func _json_dictionary_to_compatible(dictionary: Dictionary, state: Dictio
 		seen_key_texts[key_text] = true
 		key_texts.append(key_text)
 		var encoded_key: String = JSON.stringify(key_text)
-		if not _reserve_json_bytes(state, encoded_key.to_utf8_buffer().size() + 1):
+		if not _reserve_json_bytes(
+			state,
+			encoded_key.to_utf8_buffer().size() + 1
+		):
 			return get_option_string(state, "failure_marker")
 
 	active_collections.append(dictionary)
@@ -1413,61 +1933,138 @@ static func _json_dictionary_to_compatible(dictionary: Dictionary, state: Dictio
 	for key_index: int in range(source_keys.size()):
 		var key: Variant = source_keys[key_index]
 		var key_text: String = key_texts[key_index]
-		result[key_text] = _to_json_compatible(dictionary[key], state, depth + 1)
+		result[key_text] = _to_json_compatible(
+			dictionary[key],
+			state,
+			depth + 1
+		)
 		if not get_option_string(state, "failure_marker").is_empty():
 			break
 	var _removed_dictionary: Variant = active_collections.pop_back()
 	return result
 
 
-static func _json_array_to_compatible(array: Array, state: Dictionary, depth: int) -> Variant:
+## 用当前递归路径检测数组循环，再委托序列转换并弹出路径记录；同一数组在不同分支重用不算循环。
+## [br]
+## @api private
+static func _json_array_to_compatible(
+	array: Array,
+	state: Dictionary,
+	depth: int
+) -> Variant:
 	var active_collections: Array = _get_json_active_collections(state)
 	if _has_active_collection(active_collections, array):
 		return _json_marker_value(state, _JSON_CIRCULAR_MARKER)
 	active_collections.append(array)
-	var result: Variant = _json_sequence_to_compatible(array, state, depth)
+	var result: Variant = _json_sequence_to_compatible(
+		array,
+		state,
+		depth
+	)
 	var _removed_array: Variant = active_collections.pop_back()
 	return result
 
 
-static func _json_packed_array_to_compatible(value: Variant, state: Dictionary, depth: int) -> Variant:
+## 先为 Packed Array 预留条目与结构字节，再逐项转为普通数组；共享失败状态出现后停止追加。
+## [br]
+## @api private
+static func _json_packed_array_to_compatible(
+	value: Variant,
+	state: Dictionary,
+	depth: int
+) -> Variant:
 	var item_count: int = len(value)
 	if not _consume_json_collection_items(state, item_count):
 		return get_option_string(state, "failure_marker")
-	if not _reserve_json_bytes(state, 2 + maxi(item_count - 1, 0)):
+	if not _reserve_json_bytes(
+		state,
+		2 + maxi(
+			item_count - 1,
+			0
+		)
+	):
 		return get_option_string(state, "failure_marker")
 
 	var result: Array = []
 	for index: int in range(item_count):
-		result.append(_to_json_compatible(value[index], state, depth + 1))
+		result.append(
+			_to_json_compatible(
+				value[index],
+				state,
+				depth + 1
+			)
+		)
 		if not get_option_string(state, "failure_marker").is_empty():
 			break
 	return result
 
 
-static func _json_sequence_to_compatible(values: Array, state: Dictionary, depth: int) -> Variant:
-	if not _consume_json_collection_items(state, values.size()):
+## 先预留普通数组条目和结构字节，再在共享预算下递归转换元素；首个失败后停止，留给上层读取失败标记。
+## [br]
+## @api private
+static func _json_sequence_to_compatible(
+	values: Array,
+	state: Dictionary,
+	depth: int
+) -> Variant:
+	if not _consume_json_collection_items(
+		state,
+		values.size()
+	):
 		return get_option_string(state, "failure_marker")
-	if not _reserve_json_bytes(state, 2 + maxi(values.size() - 1, 0)):
+	if not _reserve_json_bytes(
+		state,
+		2 + maxi(
+			values.size() - 1,
+			0
+		)
+	):
 		return get_option_string(state, "failure_marker")
 
 	var result: Array = []
 	for item: Variant in values:
-		result.append(_to_json_compatible(item, state, depth + 1))
+		result.append(
+			_to_json_compatible(
+				item,
+				state,
+				depth + 1
+			)
+		)
 		if not get_option_string(state, "failure_marker").is_empty():
 			break
 	return result
 
 
+## 创建 JSON 转换状态，并将深度、节点、集合项及字节预算限制为非负值。
+## [br]
+## @api private
 static func _make_json_conversion_state(max_depth: int, options: Dictionary) -> Dictionary:
 	return {
 		"max_depth": maxi(max_depth, 0),
-		"max_nodes": maxi(get_option_int(options, "max_nodes", _JSON_DEFAULT_MAX_NODES), 0),
-		"max_collection_items": maxi(
-			get_option_int(options, "max_collection_items", _JSON_DEFAULT_MAX_COLLECTION_ITEMS),
+		"max_nodes": maxi(
+			get_option_int(
+				options,
+				"max_nodes",
+				_JSON_DEFAULT_MAX_NODES
+			),
 			0
 		),
-		"max_bytes": maxi(get_option_int(options, "max_bytes", _JSON_DEFAULT_MAX_BYTES), 0),
+		"max_collection_items": maxi(
+			get_option_int(
+				options,
+				"max_collection_items",
+				_JSON_DEFAULT_MAX_COLLECTION_ITEMS
+			),
+			0
+		),
+		"max_bytes": maxi(
+			get_option_int(
+				options,
+				"max_bytes",
+				_JSON_DEFAULT_MAX_BYTES
+			),
+			0
+		),
 		"node_count": 0,
 		"collection_item_count": 0,
 		"byte_count": 0,
@@ -1476,6 +2073,9 @@ static func _make_json_conversion_state(max_depth: int, options: Dictionary) -> 
 	}
 
 
+## 增加 JSON 转换节点计数；超过上限时记录节点预算失败。
+## [br]
+## @api private
 static func _consume_json_node(state: Dictionary) -> bool:
 	var node_count: int = get_option_int(state, "node_count") + 1
 	state["node_count"] = node_count
@@ -1485,6 +2085,9 @@ static func _consume_json_node(state: Dictionary) -> bool:
 	return true
 
 
+## 增加 JSON 集合项计数；超过上限时记录集合预算失败。
+## [br]
+## @api private
 static func _consume_json_collection_items(state: Dictionary, item_count: int) -> bool:
 	var collection_item_count: int = get_option_int(state, "collection_item_count") + maxi(item_count, 0)
 	state["collection_item_count"] = collection_item_count
@@ -1494,11 +2097,20 @@ static func _consume_json_collection_items(state: Dictionary, item_count: int) -
 	return true
 
 
+## JSON.stringify 值并按其 UTF-8 长度预留字节预算。
+## [br]
+## @api private
 static func _reserve_json_value_bytes(state: Dictionary, value: Variant) -> bool:
 	var encoded: String = JSON.stringify(value)
-	return _reserve_json_bytes(state, encoded.to_utf8_buffer().size())
+	return _reserve_json_bytes(
+		state,
+		encoded.to_utf8_buffer().size()
+	)
 
 
+## 累加非负字节数；超过预算时记录字节预算失败。
+## [br]
+## @api private
 static func _reserve_json_bytes(state: Dictionary, byte_count: int) -> bool:
 	var total_bytes: int = get_option_int(state, "byte_count") + maxi(byte_count, 0)
 	state["byte_count"] = total_bytes
@@ -1508,18 +2120,27 @@ static func _reserve_json_bytes(state: Dictionary, byte_count: int) -> bool:
 	return true
 
 
+## 为 marker 文本预留字节预算，超限时返回状态中的失败 marker。
+## [br]
+## @api private
 static func _json_marker_value(state: Dictionary, marker: String) -> String:
 	if not _reserve_json_value_bytes(state, marker):
 		return get_option_string(state, "failure_marker")
 	return marker
 
 
+## 仅在尚无失败原因时保存 marker，并返回当前保存的失败值。
+## [br]
+## @api private
 static func _fail_json_conversion(state: Dictionary, marker: String) -> String:
 	if get_option_string(state, "failure_marker").is_empty():
 		state["failure_marker"] = marker
 	return get_option_string(state, "failure_marker")
 
 
+## 读取 JSON 转换状态中的活动集合数组；缺失或类型错误时新建并保存。
+## [br]
+## @api private
 static func _get_json_active_collections(state: Dictionary) -> Array:
 	var active_value: Variant = state.get("active_collections", [])
 	if active_value is Array:
@@ -1530,6 +2151,9 @@ static func _get_json_active_collections(state: Dictionary) -> Array:
 	return created_active_collections
 
 
+## 通过 is_same 按引用身份检查候选值是否已在活动集合栈中。
+## [br]
+## @api private
 static func _has_active_collection(active_collections: Array, candidate: Variant) -> bool:
 	for active_value: Variant in active_collections:
 		if is_same(active_value, candidate):
@@ -1537,6 +2161,9 @@ static func _has_active_collection(active_collections: Array, candidate: Variant
 	return false
 
 
+## 将 NaN 和正负无穷转换为文本，其余浮点值原样返回。
+## [br]
+## @api private
 static func _to_json_compatible_float(value: float) -> Variant:
 	if is_nan(value):
 		return "NaN"
@@ -1545,7 +2172,14 @@ static func _to_json_compatible_float(value: float) -> Variant:
 	return value
 
 
-static func _get_key_value(data: Dictionary, key: Variant, default_value: Variant = null) -> Variant:
+## 读取精确键；String 与 StringName 可互相回退匹配，否则返回默认值。
+## [br]
+## @api private
+static func _get_key_value(
+	data: Dictionary,
+	key: Variant,
+	default_value: Variant = null
+) -> Variant:
 	if data.has(key):
 		return data[key]
 	if key is StringName:
@@ -1561,6 +2195,9 @@ static func _get_key_value(data: Dictionary, key: Variant, default_value: Varian
 	return default_value
 
 
+## 检查字典中是否存在精确键或 String/StringName 文本等价键。
+## [br]
+## @api private
 static func _has_equivalent_key(data: Dictionary, key: Variant) -> bool:
 	if data.has(key):
 		return true
@@ -1573,6 +2210,9 @@ static func _has_equivalent_key(data: Dictionary, key: Variant) -> bool:
 	return false
 
 
+## 返回精确或文本等价的实际键；未命中时返回输入键。
+## [br]
+## @api private
 static func _get_equivalent_key(data: Dictionary, key: Variant) -> Variant:
 	if data.has(key):
 		return key
@@ -1589,6 +2229,9 @@ static func _get_equivalent_key(data: Dictionary, key: Variant) -> Variant:
 	return key
 
 
+## 判断候选键列表中是否至少有一个键在字典中等价存在。
+## [br]
+## @api private
 static func _has_any_key(data: Dictionary, keys: Array) -> bool:
 	for key: Variant in keys:
 		if _has_equivalent_key(data, key):
@@ -1596,6 +2239,9 @@ static func _has_any_key(data: Dictionary, keys: Array) -> bool:
 	return false
 
 
+## 逐项复制 String 数组。
+## [br]
+## @api private
 static func _copy_string_array(values: Array[String]) -> Array[String]:
 	var result: Array[String] = []
 	for value: String in values:
@@ -1603,6 +2249,9 @@ static func _copy_string_array(values: Array[String]) -> Array[String]:
 	return result
 
 
+## 逐项复制 StringName 数组。
+## [br]
+## @api private
 static func _copy_string_name_array(values: Array[StringName]) -> Array[StringName]:
 	var result: Array[StringName] = []
 	for value: StringName in values:
@@ -1610,6 +2259,9 @@ static func _copy_string_name_array(values: Array[StringName]) -> Array[StringNa
 	return result
 
 
+## 逐项复制 int 数组。
+## [br]
+## @api private
 static func _copy_int_array(values: Array[int]) -> Array[int]:
 	var result: Array[int] = []
 	for value: int in values:

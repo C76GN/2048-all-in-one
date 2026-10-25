@@ -27,11 +27,17 @@ signal field_changed(key: StringName, value: Variant)
 
 # --- 常量 ---
 
+## 提供通过弱引用查找仍有效 Control 的内部帮助脚本。
+## [br]
+## @api private
 const _INSTANCE_GUARD = preload("res://addons/gf/kernel/core/gf_instance_guard.gd")
 
 
 # --- 私有变量 ---
 
+## 按字段键保存控件弱引用、读取回退值及两类信号连接信息。
+## [br]
+## @api private
 var _fields: Dictionary = {}
 
 
@@ -41,6 +47,8 @@ var _fields: Dictionary = {}
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param key: 字段键。
 ## [br]
 ## @param control: 控件节点。
@@ -48,17 +56,23 @@ var _fields: Dictionary = {}
 ## @param default_value: 控件失效或读取失败时的默认值。
 ## [br]
 ## @schema default_value: Variant，控件失效或读取失败时返回的默认值。
-func bind_field(key: StringName, control: Control, default_value: Variant = null) -> void:
+func bind_field(
+	key: StringName,
+	control: Control,
+	default_value: Variant = null
+) -> void:
 	if key == &"":
-		push_error("[GFFormBinder] bind_field 失败：字段键为空。")
+		push_error("[GFFormBinder][form_binder.field_key_empty] Cannot bind_field: field key is empty.")
 		return
 	if not is_instance_valid(control):
-		push_error("[GFFormBinder] bind_field 失败：控件无效。")
+		push_error("[GFFormBinder][form_binder.control_invalid] Cannot bind_field: control is invalid.")
 		return
 
 	unbind_field(key)
-	var value_changed_connections: Array[Dictionary] = GFControlValueAdapter.connect_value_changed_with_handles(control, func() -> void:
-		_on_field_changed(key)
+	var value_changed_connections: Array[Dictionary] = GFControlValueAdapter.connect_value_changed_with_handles(
+		control,
+		func() -> void:
+			_on_field_changed(key)
 	)
 	var tree_exited_callback: Callable = func() -> void:
 		unbind_field(key)
@@ -130,7 +144,11 @@ func get_field_value(key: StringName, fallback: Variant = null) -> Variant:
 		return fallback
 
 	var info: Dictionary = _get_field_info(key)
-	var default_value: Variant = GFVariantData.get_option_value(info, "default_value", fallback)
+	var default_value: Variant = GFVariantData.get_option_value(
+		info,
+		"default_value",
+		fallback
+	)
 	return GFControlValueAdapter.get_value(control, default_value)
 
 
@@ -180,13 +198,19 @@ func write_values(data: Dictionary, ignore_missing_fields: bool = true) -> void:
 		var key: StringName = GFVariantData.to_string_name(key_variant)
 		if not _fields.has(key):
 			if not ignore_missing_fields:
-				push_warning("[GFFormBinder] 未绑定字段：%s" % String(key))
+				push_warning("[GFFormBinder][form_binder.field_unbound] Field is not bound: %s." % String(key))
 			continue
-		var _set_field_value_result_182: Variant = set_field_value(key, data[key_variant])
+		var _set_field_value_result_182: Variant = set_field_value(
+			key,
+			data[key_variant]
+		)
 
 
 # --- 私有/辅助方法 ---
 
+## 解析字段绑定的弱引用控件；控件已失效时清理该字段并返回 null。
+## [br]
+## @api private
 func _get_control(key: StringName) -> Control:
 	var info: Dictionary = _get_field_info(key)
 	if info.is_empty():
@@ -200,20 +224,24 @@ func _get_control(key: StringName) -> Control:
 	return control
 
 
-func _on_field_changed(key: StringName) -> void:
-	if not _fields.has(key):
-		return
-	field_changed.emit(key, get_field_value(key))
-
-
+## 按字段键读取绑定记录；缺失或值不是 Dictionary 时返回空字典。
+## [br]
+## @api private
 func _get_field_info(key: StringName) -> Dictionary:
-	var info_variant: Variant = GFVariantData.get_option_value(_fields, key, {})
+	var info_variant: Variant = GFVariantData.get_option_value(
+		_fields,
+		key,
+		{}
+	)
 	if info_variant is Dictionary:
 		var info: Dictionary = info_variant
 		return info
 	return {}
 
 
+## 断开值变化连接，并在控件仍有效时断开记录的 tree_exited 回调。
+## [br]
+## @api private
 func _disconnect_field_info(info: Dictionary) -> void:
 	if info.is_empty():
 		return
@@ -232,6 +260,9 @@ func _disconnect_field_info(info: Dictionary) -> void:
 		control.tree_exited.disconnect(tree_exited_callable)
 
 
+## 将 WeakRef Variant 收窄为 WeakRef；其他类型返回 null。
+## [br]
+## @api private
 func _variant_to_weak_ref(value: Variant) -> WeakRef:
 	if value is WeakRef:
 		var control_ref: WeakRef = value
@@ -239,8 +270,25 @@ func _variant_to_weak_ref(value: Variant) -> WeakRef:
 	return null
 
 
+## 将 Callable Variant 收窄为 Callable；其他类型返回无效 Callable。
+## [br]
+## @api private
 func _variant_to_callable(value: Variant) -> Callable:
 	if value is Callable:
 		var callable: Callable = value
 		return callable
 	return Callable()
+
+
+# --- 信号处理函数 ---
+
+## 只转发仍登记字段的变更，发信号时重新读取当前字段值，避免使用连接时的旧值。
+## [br]
+## @api private
+func _on_field_changed(key: StringName) -> void:
+	if not _fields.has(key):
+		return
+	field_changed.emit(
+		key,
+		get_field_value(key)
+	)

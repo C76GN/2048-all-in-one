@@ -77,7 +77,10 @@ func get_fixed_scene_paths() -> PackedStringArray:
 		_append_unique_path(result, raw_path)
 	for entry: GFScenePreloadEntry in entries:
 		if entry != null and entry.fixed:
-			_append_unique_path(result, entry.get_scene_path())
+			_append_unique_path(
+				result,
+				entry.get_scene_path()
+			)
 	return result
 
 
@@ -112,9 +115,7 @@ func get_neighbor_scene_paths(
 	if effective_radius <= 0:
 		return result
 
-	var visited: Dictionary = {
-		source_cache_key: true,
-	}
+	var visited: Dictionary = { source_cache_key: true, }
 	var queue: Array[Dictionary] = [
 		{
 			"path": source_path,
@@ -124,8 +125,16 @@ func get_neighbor_scene_paths(
 	]
 	while not queue.is_empty():
 		var current: Dictionary = queue.pop_front()
-		var current_path: String = GFVariantData.get_option_string(current, "path", "")
-		var depth: int = GFVariantData.get_option_int(current, "depth", 0)
+		var current_path: String = GFVariantData.get_option_string(
+			current,
+			"path",
+			""
+		)
+		var depth: int = GFVariantData.get_option_int(
+			current,
+			"depth",
+			0
+		)
 		if depth >= effective_radius:
 			continue
 
@@ -140,11 +149,13 @@ func get_neighbor_scene_paths(
 			_append_unique_path(result, adjacent_path)
 			if _is_schedule_limit_reached(result):
 				return result
-			queue.append({
-				"path": adjacent_path,
-				"cache_key": adjacent_cache_key,
-				"depth": depth + 1,
-			})
+			queue.append(
+				{
+					"path": adjacent_path,
+					"cache_key": adjacent_cache_key,
+					"depth": depth + 1,
+				}
+			)
 	return result
 
 
@@ -177,7 +188,10 @@ func get_preload_plan(
 
 	var temporary_paths: PackedStringArray = PackedStringArray()
 	for neighbor_path: String in get_neighbor_scene_paths(source_path, effective_radius):
-		if _paths_have_cache_key(fixed_paths, _get_scene_cache_key(neighbor_path)):
+		if _paths_have_cache_key(
+			fixed_paths,
+			_get_scene_cache_key(neighbor_path)
+		):
 			continue
 		var entry: GFScenePreloadEntry = get_entry(neighbor_path)
 		if entry != null and entry.fixed:
@@ -223,40 +237,72 @@ func validate_map(options: Dictionary = {}) -> Dictionary:
 	var check_exists: bool = GFVariantData.get_option_bool(options, "check_exists")
 	var seen_paths: Dictionary = {}
 	for fixed_path: String in get_fixed_scene_paths():
-		_validate_scene_path(report, fixed_path, "fixed_scene_paths", check_exists)
+		_validate_scene_path(
+			report,
+			fixed_path,
+			"fixed_scene_paths",
+			check_exists
+		)
 
 	for index: int in range(entries.size()):
 		var entry: GFScenePreloadEntry = entries[index]
 		if entry == null:
-			var _add_warning_result_216: Variant = report.add_warning(&"null_entry", "Scene preload map contains a null entry.", str(index))
+			var _add_warning_result_216: Variant = report.add_warning(
+				&"null_entry",
+				"Scene preload map contains a null entry.",
+				str(index)
+			)
 			continue
 
 		var entry_path: String = entry.get_scene_path()
 		var entry_cache_key: String = entry.get_cache_key()
 		if entry_path.is_empty():
-			var _add_error_result_221: Variant = report.add_error(&"empty_scene_path", "Scene preload entry requires scene_path.", str(index))
+			var _add_error_result_221: Variant = report.add_error(
+				&"empty_scene_path",
+				"Scene preload entry requires scene_path.",
+				str(index)
+			)
 			continue
-		_validate_scene_path(report, entry_path, str(index), check_exists)
+		_validate_scene_path(
+			report,
+			entry_path,
+			str(index),
+			check_exists
+		)
 		if seen_paths.has(entry_cache_key):
-			var _add_warning_result_225: Variant = report.add_warning(&"duplicate_scene_path", "Scene preload map contains duplicate scene_path entries.", entry_path)
+			var _add_warning_result_225: Variant = report.add_warning(
+				&"duplicate_scene_path",
+				"Scene preload map contains duplicate scene_path entries.",
+				entry_path
+			)
 		seen_paths[entry_cache_key] = true
 
 		for adjacent_path: String in entry.adjacent_scene_paths:
 			var adjacent_identity: GFResourceIdentity = _make_scene_identity(adjacent_path)
 			var normalized_adjacent_path: String = _get_identity_scene_path(adjacent_identity)
 			if normalized_adjacent_path.is_empty():
-				var _add_warning_result_231: Variant = report.add_warning(&"empty_adjacent_path", "Scene preload entry contains an empty adjacent path.", entry_path)
+				var _add_warning_result_231: Variant = report.add_warning(
+					&"empty_adjacent_path",
+					"Scene preload entry contains an empty adjacent path.",
+					entry_path
+				)
 				continue
 			if adjacent_identity.cache_key == entry_cache_key:
-				var _add_warning_result_234: Variant = report.add_warning(&"self_adjacent_path", "Scene preload entry references itself.", entry_path)
+				var _add_warning_result_234: Variant = report.add_warning(
+					&"self_adjacent_path",
+					"Scene preload entry references itself.",
+					entry_path
+				)
 				continue
-			_validate_scene_path(report, normalized_adjacent_path, entry_path, check_exists)
+			_validate_scene_path(
+				report,
+				normalized_adjacent_path,
+				entry_path,
+				check_exists
+			)
 
 	return report.to_dict(
-		{
-			"entry_count": entries.size(),
-			"fixed_count": get_fixed_scene_paths().size(),
-		},
+		{ "entry_count": entries.size(), "fixed_count": get_fixed_scene_paths().size(), },
 		{
 			"include_subject": false,
 			"include_metadata": false,
@@ -270,14 +316,29 @@ func validate_map(options: Dictionary = {}) -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 返回调用参数或 default_radius 经过非负规范化后的搜索半径。
+## [br]
+## @api private
+## [br]
 func _get_effective_radius(radius: int) -> int:
-	return maxi(default_radius if radius < 0 else radius, 0)
+	return maxi(
+		default_radius if radius < 0 else radius,
+		0
+	)
 
 
+## 判断临时相邻场景列表是否达到正数数量上限。
+## [br]
+## @api private
+## [br]
 func _is_schedule_limit_reached(paths: PackedStringArray) -> bool:
 	return max_scheduled_scenes > 0 and paths.size() >= max_scheduled_scenes
 
 
+## 根据存在性选项为路径追加空路径错误或资源缺失警告。
+## [br]
+## @api private
+## [br]
 func _validate_scene_path(
 	report: GFValidationReport,
 	scene_path: String,
@@ -285,14 +346,27 @@ func _validate_scene_path(
 	check_exists: bool
 ) -> void:
 	if scene_path.is_empty():
-		var _add_error_result_271: Variant = report.add_error(&"empty_scene_path", "Scene path is empty.", key)
+		var _add_error_result_271: Variant = report.add_error(
+			&"empty_scene_path",
+			"Scene path is empty.",
+			key
+		)
 		return
 	if not check_exists:
 		return
 	if not ResourceLoader.exists(scene_path):
-		var _add_warning_result_276: Variant = report.add_warning(&"missing_scene_resource", "Scene resource does not exist.", key, scene_path)
+		var _add_warning_result_276: Variant = report.add_warning(
+			&"missing_scene_resource",
+			"Scene resource does not exist.",
+			key,
+			scene_path
+		)
 
 
+## 返回场景预加载图谱各问题类型对应的建议处理文本。
+## [br]
+## @api private
+## [br]
 func _get_next_actions() -> Dictionary:
 	return {
 		"null_entry": "Remove the null entry or assign a GFScenePreloadEntry resource.",
@@ -304,23 +378,48 @@ func _get_next_actions() -> Dictionary:
 	}
 
 
+## 规范化路径后仅在新资源身份键有效且未出现时追加路径。
+## [br]
+## @api private
+## [br]
 static func _append_unique_path(paths: PackedStringArray, raw_path: String) -> void:
 	var identity: GFResourceIdentity = _make_scene_identity(raw_path)
 	var path: String = _get_identity_scene_path(identity)
-	if path.is_empty() or identity.cache_key.is_empty() or _paths_have_cache_key(paths, identity.cache_key):
+	if (
+		path.is_empty()
+		or identity.cache_key.is_empty()
+		or _paths_have_cache_key(paths, identity.cache_key)
+	):
 		return
 	var _appended: bool = paths.append(path)
 
 
+## 以资源身份的规范路径或原始路径规范化场景路径。
+## [br]
+## @api private
+## [br]
 static func _normalize_scene_path(raw_path: String) -> String:
 	var identity: GFResourceIdentity = _make_scene_identity(raw_path)
 	return _get_identity_scene_path(identity)
 
 
+## 创建不检查文件存在性的 PackedScene 资源身份。
+## [br]
+## @api private
+## [br]
 static func _make_scene_identity(raw_path: String) -> GFResourceIdentity:
-	return GFResourceIdentity.from_path(raw_path, &"", "PackedScene", { "check_exists": false })
+	return GFResourceIdentity.from_path(
+		raw_path,
+		&"",
+		"PackedScene",
+		{ "check_exists": false }
+	)
 
 
+## 优先返回身份规范路径；不存在时回退为身份原始路径。
+## [br]
+## @api private
+## [br]
 static func _get_identity_scene_path(identity: GFResourceIdentity) -> String:
 	if identity == null:
 		return ""
@@ -329,10 +428,18 @@ static func _get_identity_scene_path(identity: GFResourceIdentity) -> String:
 	return identity.raw_path
 
 
+## 根据场景路径返回资源身份缓存键。
+## [br]
+## @api private
+## [br]
 static func _get_scene_cache_key(raw_path: String) -> String:
 	return _make_scene_identity(raw_path).cache_key
 
 
+## 检查路径集合中是否已有指定的非空资源身份缓存键。
+## [br]
+## @api private
+## [br]
 static func _paths_have_cache_key(paths: PackedStringArray, cache_key: String) -> bool:
 	if cache_key.is_empty():
 		return false
@@ -342,6 +449,10 @@ static func _paths_have_cache_key(paths: PackedStringArray, cache_key: String) -
 	return false
 
 
+## 按输入路径顺序生成去重后的非空缓存键列表。
+## [br]
+## @api private
+## [br]
 static func _make_cache_key_list(paths: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for path: String in paths:
@@ -352,6 +463,10 @@ static func _make_cache_key_list(paths: PackedStringArray) -> PackedStringArray:
 	return result
 
 
+## 按缓存键建立路径列表对应的资源身份字典快照。
+## [br]
+## @api private
+## [br]
 static func _make_resource_identity_snapshot(paths: PackedStringArray) -> Dictionary:
 	var result: Dictionary = {}
 	for path: String in paths:

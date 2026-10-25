@@ -61,11 +61,40 @@ const MAX_TRANSPORT_METRICS_ENRICHMENT_MSEC: int = 10
 
 # --- 私有变量 ---
 
+## 当前连接累计发送的字节数。
+## [br]
+## @api private
+## [br]
 var _transport_bytes_sent: int = 0
+
+## 当前连接累计接收并派发的字节数。
+## [br]
+## @api private
+## [br]
 var _transport_bytes_received: int = 0
+
+## 当前连接累计成功发送的 packet 数。
+## [br]
+## @api private
+## [br]
 var _transport_packets_sent: int = 0
+
+## 当前连接累计派发的接收 packet 数。
+## [br]
+## @api private
+## [br]
 var _transport_packets_received: int = 0
+
+## 标记传输连接是否已进入 connected 状态。
+## [br]
+## @api private
+## [br]
 var _transport_connected: bool = false
+
+## 当前连接进入 connected 状态时的毫秒时间戳。
+## [br]
+## @api private
+## [br]
 var _transport_connected_at_msec: int = 0
 
 
@@ -110,6 +139,8 @@ func disconnect_backend() -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _peer_id: 目标 peer；后端可约定 -1 表示广播。
 ## [br]
 ## @param _bytes: 消息 bytes。
@@ -119,7 +150,11 @@ func disconnect_backend() -> void:
 ## @return Godot 错误码。
 ## [br]
 ## @schema _options: Dictionary，后端自定义发送选项。
-func send_bytes(_peer_id: int, _bytes: PackedByteArray, _options: Dictionary = {}) -> Error:
+func send_bytes(
+	_peer_id: int,
+	_bytes: PackedByteArray,
+	_options: Dictionary = {}
+) -> Error:
 	return ERR_UNAVAILABLE
 
 
@@ -210,30 +245,24 @@ func get_transport_metrics() -> GFNetworkTransportMetrics:
 	if _transport_connected:
 		var _connection_age_set: bool = metrics.set_metric(
 			GFNetworkTransportMetrics.CONNECTION_AGE_MSEC,
-			float(maxi(now_msec - _transport_connected_at_msec, 0))
+			float(
+				maxi(
+					now_msec - _transport_connected_at_msec,
+					0
+				)
+			)
 		)
 	var base_metrics: GFNetworkTransportMetrics = metrics.duplicate_metrics()
-	var enrichment_budget: GFExecutionBudget = GFExecutionBudget.new({
-		"max_steps": GFNetworkTransportMetrics.ABSOLUTE_MAX_METRIC_COUNT,
-		"max_elapsed_msec": MAX_TRANSPORT_METRICS_ENRICHMENT_MSEC,
-	})
+	var enrichment_budget: GFExecutionBudget = GFExecutionBudget.new({ "max_steps": GFNetworkTransportMetrics.ABSOLUTE_MAX_METRIC_COUNT, "max_elapsed_msec": MAX_TRANSPORT_METRICS_ENRICHMENT_MSEC, })
 	_enrich_transport_metrics(metrics, enrichment_budget)
 	if not enrichment_budget.check():
 		return base_metrics
-	if (
-		metrics.sample_time_msec != base_metrics.sample_time_msec
-		or metrics.sample_window_msec != base_metrics.sample_window_msec
-	):
+	if (metrics.sample_time_msec != base_metrics.sample_time_msec or metrics.sample_window_msec != base_metrics.sample_window_msec):
 		return base_metrics
 	var base_metric_ids: PackedStringArray = base_metrics.get_metric_ids()
 	for base_metric_id_text: String in base_metric_ids:
 		var base_metric_id: StringName = StringName(base_metric_id_text)
-		if (
-			not metrics.has_metric(base_metric_id)
-			or metrics.get_metric(base_metric_id) != base_metrics.get_metric(
-				base_metric_id
-			)
-		):
+		if (not metrics.has_metric(base_metric_id) or (metrics.get_metric(base_metric_id) != (base_metrics.get_metric(base_metric_id)))):
 			return base_metrics
 	var added_metric_count: int = 0
 	for current_metric_id_text: String in metrics.get_metric_ids():
@@ -261,10 +290,7 @@ func get_transport_metrics() -> GFNetworkTransportMetrics:
 ## @param _metrics: 可追加已知指标的有界快照。
 ## [br]
 ## @param _budget: 必须在每次可选指标写入前消费的协作式执行预算。
-func _enrich_transport_metrics(
-	_metrics: GFNetworkTransportMetrics,
-	_budget: GFExecutionBudget
-) -> void:
+func _enrich_transport_metrics(_metrics: GFNetworkTransportMetrics, _budget: GFExecutionBudget) -> void:
 	pass
 
 
@@ -292,8 +318,22 @@ func _reset_transport_metrics() -> void:
 	_transport_packets_received = 0
 
 
+## 清除旧连接状态，供后端在派发断开回调前提交释放结果。
+## [br]
+## @api protected
+## [br]
+## @since unreleased
+func _reset_transport_connection() -> void:
+	_transport_connected = false
+	_transport_connected_at_msec = 0
+
+
 # --- 私有/辅助方法 ---
 
+## 更新连接状态并在首次建立时初始化连接指标。
+## [br]
+## @api private
+## [br]
 func _emit_connected() -> void:
 	if not _transport_connected:
 		_reset_transport_metrics()
@@ -302,20 +342,35 @@ func _emit_connected() -> void:
 	connected.emit()
 
 
+## 清除连接状态后发出断开信号。
+## [br]
+## @api private
+## [br]
 func _emit_disconnected(reason: String) -> void:
-	_transport_connected = false
-	_transport_connected_at_msec = 0
+	_reset_transport_connection()
 	disconnected.emit(reason)
 
 
+## 发出远端 peer 已连接信号。
+## [br]
+## @api private
+## [br]
 func _emit_peer_connected(peer_id: int) -> void:
 	peer_connected.emit(peer_id)
 
 
+## 发出远端 peer 已断开信号。
+## [br]
+## @api private
+## [br]
 func _emit_peer_disconnected(peer_id: int) -> void:
 	peer_disconnected.emit(peer_id)
 
 
+## 累加接收指标并派发原始消息信号。
+## [br]
+## @api private
+## [br]
 func _emit_message_received(peer_id: int, bytes: PackedByteArray) -> void:
 	_transport_bytes_received += bytes.size()
 	_transport_packets_received += 1

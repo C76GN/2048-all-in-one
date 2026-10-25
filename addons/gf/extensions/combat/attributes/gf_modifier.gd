@@ -30,6 +30,9 @@ enum Type {
 
 # --- 常量 ---
 
+## 为修饰器数值 setter 和数值状态检查提供有限浮点数判断。
+## [br]
+## @api private
 const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/gf_combat_finite_math.gd")
 
 
@@ -66,7 +69,14 @@ var source_id: StringName = &""
 
 # --- 私有变量 ---
 
+## 保存最近一次有限 value 赋值；非有限赋值不会覆盖此值。
+## [br]
+## @api private
 var _value: float = 0.0
+
+## 记录最近一次 value 赋值是否有限；duplicate_modifier 会保留此有效性状态。
+## [br]
+## @api private
 var _value_is_valid: bool = true
 
 
@@ -102,7 +112,12 @@ static func create_base_add(
 	p_attribute_id: StringName = &"",
 	p_source_id: StringName = &""
 ) -> GFModifier:
-	return GFModifier.new(Type.BASE_ADD, p_value, p_attribute_id, p_source_id)
+	return GFModifier.new(
+		Type.BASE_ADD,
+		p_value,
+		p_attribute_id,
+		p_source_id
+	)
 
 
 ## 静态工厂方法：创建百分比加值修饰器。
@@ -121,7 +136,12 @@ static func create_percent_add(
 	p_attribute_id: StringName = &"",
 	p_source_id: StringName = &""
 ) -> GFModifier:
-	return GFModifier.new(Type.PERCENT_ADD, p_value, p_attribute_id, p_source_id)
+	return GFModifier.new(
+		Type.PERCENT_ADD,
+		p_value,
+		p_attribute_id,
+		p_source_id
+	)
 
 
 ## 静态工厂方法：创建最终加值修饰器。
@@ -140,7 +160,12 @@ static func create_final_add(
 	p_attribute_id: StringName = &"",
 	p_source_id: StringName = &""
 ) -> GFModifier:
-	return GFModifier.new(Type.FINAL_ADD, p_value, p_attribute_id, p_source_id)
+	return GFModifier.new(
+		Type.FINAL_ADD,
+		p_value,
+		p_attribute_id,
+		p_source_id
+	)
 
 
 ## 创建修饰器副本。
@@ -151,7 +176,12 @@ static func create_final_add(
 ## [br]
 ## @return 新修饰器。
 func duplicate_modifier() -> GFModifier:
-	var modifier: GFModifier = GFModifier.new(type, value, attribute_id, source_id)
+	var modifier: GFModifier = GFModifier.new(
+		type,
+		value,
+		attribute_id,
+		source_id
+	)
 	modifier._value_is_valid = _value_is_valid
 	return modifier
 
@@ -195,10 +225,28 @@ func to_dictionary() -> Dictionary:
 ## [br]
 ## @schema data: Dictionary with optional type, value, attribute_id, and source_id.
 func apply_dictionary(data: Dictionary) -> void:
-	type = _normalize_type(GFVariantData.get_option_value(data, "type", type))
-	value = GFVariantData.get_option_float(data, "value", value)
-	attribute_id = GFVariantData.get_option_string_name(data, "attribute_id", attribute_id)
-	source_id = GFVariantData.get_option_string_name(data, "source_id", source_id)
+	type = _normalize_type(
+		GFVariantData.get_option_value(
+			data,
+			"type",
+			type
+		)
+	)
+	value = GFVariantData.get_option_float(
+		data,
+		"value",
+		value
+	)
+	attribute_id = GFVariantData.get_option_string_name(
+		data,
+		"attribute_id",
+		attribute_id
+	)
+	source_id = GFVariantData.get_option_string_name(
+		data,
+		"source_id",
+		source_id
+	)
 
 
 ## 从字典创建修饰器。
@@ -220,6 +268,9 @@ static func from_dictionary(data: Dictionary) -> GFModifier:
 
 # --- 私有/辅助方法 ---
 
+## 将整数类型索引交给范围归一化；其他值按忽略大小写和首尾空白的名称别名解析。
+## [br]
+## @api private
 static func _normalize_type(raw_value: Variant) -> Type:
 	if raw_value is int:
 		var type_value: int = raw_value
@@ -233,8 +284,15 @@ static func _normalize_type(raw_value: Variant) -> Type:
 			return Type.BASE_ADD
 
 
+## 将整数限制到 Type 范围，并把未显式映射的值归为 BASE_ADD。
+## [br]
+## @api private
 static func _int_to_type(type_index: int) -> Type:
-	match clampi(type_index, Type.BASE_ADD, Type.FINAL_ADD):
+	match clampi(
+		type_index,
+		Type.BASE_ADD,
+		Type.FINAL_ADD
+	):
 		Type.PERCENT_ADD:
 			return Type.PERCENT_ADD
 		Type.FINAL_ADD:

@@ -28,6 +28,9 @@ const MATCH_ANY: StringName = &"any"
 ## @since 7.0.0
 const MATCH_ALL: StringName = &"all"
 
+## 未指定有效报告主题时使用的默认主题。
+## [br]
+## @api private
 const _DEFAULT_SUBJECT: String = "Compatibility preflight"
 
 
@@ -230,7 +233,13 @@ func require_platforms(
 	mode: StringName = MATCH_ANY,
 	options: Dictionary = {}
 ) -> Dictionary:
-	return _require_string_set(&"platform", _get_profile_platforms(), required_platforms, mode, options)
+	return _require_string_set(
+		&"platform",
+		_get_profile_platforms(),
+		required_platforms,
+		mode,
+		options
+	)
 
 
 ## 要求功能能力满足候选集合。
@@ -255,7 +264,13 @@ func require_features(
 	mode: StringName = MATCH_ALL,
 	options: Dictionary = {}
 ) -> Dictionary:
-	return _require_string_set(&"feature", _get_profile_features(), required_features, mode, options)
+	return _require_string_set(
+		&"feature",
+		_get_profile_features(),
+		required_features,
+		mode,
+		options
+	)
 
 
 ## 要求包存在并可选满足版本范围。
@@ -286,7 +301,11 @@ func require_package(
 	var package_entry: Dictionary = _get_profile_package(package_id)
 	if package_entry.is_empty():
 		var check: Dictionary = _append_check(
-			GFVariantData.get_option_string_name(options, "check_id", StringName("package:%s" % String(package_id))),
+			GFVariantData.get_option_string_name(
+				options,
+				"check_id",
+				StringName("package:%s" % String(package_id))
+			),
 			&"package",
 			false,
 			String(package_id),
@@ -294,13 +313,14 @@ func require_package(
 			options
 		)
 		_append_issue(
-			GFVariantData.get_option_string_name(options, "severity", &"error"),
+			GFVariantData.get_option_string_name(
+				options,
+				"severity",
+				&"error"
+			),
 			&"package_missing",
 			"required package is missing",
-			{
-				"package_id": package_id,
-				"expected_value": String(package_id),
-			}
+			{ "package_id": package_id, "expected_value": String(package_id), }
 		)
 		return check
 
@@ -308,14 +328,20 @@ func require_package(
 	var maximum: String = maximum_version_exclusive.strip_edges()
 	if minimum.is_empty() and maximum.is_empty():
 		return _append_check(
-			GFVariantData.get_option_string_name(options, "check_id", StringName("package:%s" % String(package_id))),
+			GFVariantData.get_option_string_name(
+				options,
+				"check_id",
+				StringName("package:%s" % String(package_id))
+			),
 			&"package",
 			true,
 			String(package_id),
 			String(package_id),
-			GFVariantData.merge_dictionary(options, {
-				"package_id": package_id,
-			}, true)
+			GFVariantData.merge_dictionary(
+				options,
+				{ "package_id": package_id, },
+				true
+			)
 		)
 
 	var actual_version: String = GFVariantData.get_option_string(package_entry, "version")
@@ -324,10 +350,18 @@ func require_package(
 		actual_version,
 		minimum_version,
 		maximum_version_exclusive,
-		GFVariantData.merge_dictionary(options, {
-			"check_id": GFVariantData.get_option_string_name(options, "check_id", StringName("package:%s" % String(package_id))),
-			"package_id": package_id,
-		}, true)
+		GFVariantData.merge_dictionary(
+			options,
+			{
+				"check_id": GFVariantData.get_option_string_name(
+					options,
+					"check_id",
+					StringName("package:%s" % String(package_id))
+				),
+				"package_id": package_id,
+			},
+			true
+		)
 	)
 	return version_check
 
@@ -350,11 +384,23 @@ func require_package(
 func require_artifact(artifact_id: StringName, options: Dictionary = {}) -> Dictionary:
 	var artifact_entry: Dictionary = _get_profile_artifact(artifact_id)
 	var expected_path: String = _normalize_artifact_path(GFVariantData.get_option_string(options, "expected_path"))
-	var require_path: bool = GFVariantData.get_option_bool(options, "require_path", not expected_path.is_empty())
+	var require_path: bool = GFVariantData.get_option_bool(
+		options,
+		"require_path",
+		not expected_path.is_empty()
+	)
 	var expected_kind: StringName = GFVariantData.get_option_string_name(options, "expected_kind")
-	var require_file_exists: bool = GFVariantData.get_option_bool(options, "require_file_exists", false)
+	var require_file_exists: bool = GFVariantData.get_option_bool(
+		options,
+		"require_file_exists",
+		false
+	)
 	var expected_sha256: String = _normalize_sha256(GFVariantData.get_option_string(options, "expected_sha256"))
-	var expected_size_bytes: int = GFVariantData.get_option_int(options, "expected_size_bytes", -1)
+	var expected_size_bytes: int = GFVariantData.get_option_int(
+		options,
+		"expected_size_bytes",
+		-1
+	)
 	var check_id: StringName = GFVariantData.get_option_string_name(
 		options,
 		"check_id",
@@ -379,13 +425,14 @@ func require_artifact(artifact_id: StringName, options: Dictionary = {}) -> Dict
 			options
 		)
 		_append_issue(
-			GFVariantData.get_option_string_name(options, "severity", &"error"),
+			GFVariantData.get_option_string_name(
+				options,
+				"severity",
+				&"error"
+			),
 			&"artifact_missing",
 			"required artifact is missing",
-			{
-				"artifact_id": artifact_id,
-				"expected_value": expected_value,
-			}
+			{ "artifact_id": artifact_id, "expected_value": expected_value, }
 		)
 		return check
 
@@ -393,7 +440,9 @@ func require_artifact(artifact_id: StringName, options: Dictionary = {}) -> Dict
 	var actual_kind: StringName = GFVariantData.get_option_string_name(artifact_entry, "kind")
 	var file_metadata: Dictionary = _get_artifact_file_metadata(
 		actual_path,
-		require_file_exists or not expected_sha256.is_empty() or expected_size_bytes >= 0
+		require_file_exists
+		or not expected_sha256.is_empty()
+		or expected_size_bytes >= 0
 	)
 	var actual_value: Dictionary = artifact_entry.duplicate(true)
 	if not file_metadata.is_empty():
@@ -402,56 +451,110 @@ func require_artifact(artifact_id: StringName, options: Dictionary = {}) -> Dict
 	var pending_issues: Array[Dictionary] = []
 	if require_path and actual_path.is_empty():
 		ok = false
-		pending_issues.append(_make_pending_artifact_issue(&"artifact_path_missing", "required artifact path is missing", {
-			"artifact_id": artifact_id,
-			"expected_value": expected_value,
-			"actual_value": actual_value,
-			"actual_path": actual_path,
-		}))
+		pending_issues.append(
+			_make_pending_artifact_issue(
+				&"artifact_path_missing",
+				"required artifact path is missing",
+				{
+					"artifact_id": artifact_id,
+					"expected_value": expected_value,
+					"actual_value": actual_value,
+					"actual_path": actual_path,
+				}
+			)
+		)
 	elif not expected_path.is_empty() and actual_path != expected_path:
 		ok = false
-		pending_issues.append(_make_pending_artifact_issue(&"artifact_path_mismatch", "artifact path does not match expected path", {
-			"artifact_id": artifact_id,
-			"expected_value": expected_value,
-			"actual_value": actual_value,
-			"actual_path": actual_path,
-		}))
+		pending_issues.append(
+			_make_pending_artifact_issue(
+				&"artifact_path_mismatch",
+				"artifact path does not match expected path",
+				{
+					"artifact_id": artifact_id,
+					"expected_value": expected_value,
+					"actual_value": actual_value,
+					"actual_path": actual_path,
+				}
+			)
+		)
 	if expected_kind != &"" and actual_kind != expected_kind:
 		ok = false
-		pending_issues.append(_make_pending_artifact_issue(&"artifact_kind_mismatch", "artifact kind does not match expected kind", {
-			"artifact_id": artifact_id,
-			"expected_value": expected_kind,
-			"actual_value": actual_kind,
-		}))
-	if require_file_exists and not GFVariantData.get_option_bool(file_metadata, "exists", false):
+		pending_issues.append(
+			_make_pending_artifact_issue(
+				&"artifact_kind_mismatch",
+				"artifact kind does not match expected kind",
+				{
+					"artifact_id": artifact_id,
+					"expected_value": expected_kind,
+					"actual_value": actual_kind,
+				}
+			)
+		)
+	if require_file_exists and not GFVariantData.get_option_bool(
+		file_metadata,
+		"exists",
+		false
+	):
 		ok = false
-		pending_issues.append(_make_pending_artifact_issue(&"artifact_file_missing", "artifact file is missing", {
-			"artifact_id": artifact_id,
-			"expected_value": actual_path,
-			"actual_value": file_metadata,
-		}))
-	if expected_size_bytes >= 0 and GFVariantData.get_option_bool(file_metadata, "exists", false):
-		var actual_size_bytes: int = GFVariantData.get_option_int(file_metadata, "size_bytes", -1)
+		pending_issues.append(
+			_make_pending_artifact_issue(
+				&"artifact_file_missing",
+				"artifact file is missing",
+				{
+					"artifact_id": artifact_id,
+					"expected_value": actual_path,
+					"actual_value": file_metadata,
+				}
+			)
+		)
+	if expected_size_bytes >= 0 and GFVariantData.get_option_bool(
+		file_metadata,
+		"exists",
+		false
+	):
+		var actual_size_bytes: int = GFVariantData.get_option_int(
+			file_metadata,
+			"size_bytes",
+			-1
+		)
 		if actual_size_bytes != expected_size_bytes:
 			ok = false
-			pending_issues.append(_make_pending_artifact_issue(&"artifact_size_mismatch", "artifact file size does not match expected size", {
-				"artifact_id": artifact_id,
-				"expected_value": expected_size_bytes,
-				"actual_value": actual_size_bytes,
-			}))
-	if not expected_sha256.is_empty() and GFVariantData.get_option_bool(file_metadata, "exists", false):
+			pending_issues.append(
+				_make_pending_artifact_issue(
+					&"artifact_size_mismatch",
+					"artifact file size does not match expected size",
+					{
+						"artifact_id": artifact_id,
+						"expected_value": expected_size_bytes,
+						"actual_value": actual_size_bytes,
+					}
+				)
+			)
+	if not expected_sha256.is_empty() and GFVariantData.get_option_bool(
+		file_metadata,
+		"exists",
+		false
+	):
 		var actual_sha256: String = _normalize_sha256(GFVariantData.get_option_string(file_metadata, "sha256"))
 		if actual_sha256 != expected_sha256:
 			ok = false
-			pending_issues.append(_make_pending_artifact_issue(&"artifact_sha256_mismatch", "artifact sha256 does not match expected sha256", {
-				"artifact_id": artifact_id,
-				"expected_value": expected_sha256,
-				"actual_value": actual_sha256,
-			}))
+			pending_issues.append(
+				_make_pending_artifact_issue(
+					&"artifact_sha256_mismatch",
+					"artifact sha256 does not match expected sha256",
+					{
+						"artifact_id": artifact_id,
+						"expected_value": expected_sha256,
+						"actual_value": actual_sha256,
+					}
+				)
+			)
 
-	var check_options: Dictionary = GFVariantData.merge_dictionary(options, {
-		"artifact_id": artifact_id,
-	}, true)
+	var check_options: Dictionary = GFVariantData.merge_dictionary(
+		options,
+		{ "artifact_id": artifact_id, },
+		true
+	)
 	var artifact_check: Dictionary = _append_check(
 		check_id,
 		&"artifact",
@@ -462,7 +565,11 @@ func require_artifact(artifact_id: StringName, options: Dictionary = {}) -> Dict
 	)
 	for pending_issue: Dictionary in pending_issues:
 		_append_issue(
-			GFVariantData.get_option_string_name(options, "severity", &"error"),
+			GFVariantData.get_option_string_name(
+				options,
+				"severity",
+				&"error"
+			),
 			GFVariantData.get_option_string_name(pending_issue, "kind"),
 			GFVariantData.get_option_string(pending_issue, "message"),
 			GFVariantData.get_option_dictionary(pending_issue, "fields")
@@ -487,24 +594,60 @@ func require_artifact(artifact_id: StringName, options: Dictionary = {}) -> Dict
 ## @return 检查记录副本。
 ## [br]
 ## @schema return: Dictionary check record.
-func add_check(check_id: StringName, ok: bool, options: Dictionary = {}) -> Dictionary:
+func add_check(
+	check_id: StringName,
+	ok: bool,
+	options: Dictionary = {}
+) -> Dictionary:
 	var check: Dictionary = _append_check(
 		check_id,
-		GFVariantData.get_option_string_name(options, "kind", &"custom"),
+		GFVariantData.get_option_string_name(
+			options,
+			"kind",
+			&"custom"
+		),
 		ok,
-		GFVariantData.get_option_value(options, "expected_value", null),
-		GFVariantData.get_option_value(options, "actual_value", null),
+		GFVariantData.get_option_value(
+			options,
+			"expected_value",
+			null
+		),
+		GFVariantData.get_option_value(
+			options,
+			"actual_value",
+			null
+		),
 		options
 	)
 	if not ok:
 		_append_issue(
-			GFVariantData.get_option_string_name(options, "severity", &"error"),
-			GFVariantData.get_option_string_name(options, "issue_kind", &"custom_check_failed"),
-			GFVariantData.get_option_string(options, "message", "custom compatibility check failed"),
+			GFVariantData.get_option_string_name(
+				options,
+				"severity",
+				&"error"
+			),
+			GFVariantData.get_option_string_name(
+				options,
+				"issue_kind",
+				&"custom_check_failed"
+			),
+			GFVariantData.get_option_string(
+				options,
+				"message",
+				"custom compatibility check failed"
+			),
 			{
 				"check_id": check_id,
-				"expected_value": GFVariantData.get_option_value(options, "expected_value", null),
-				"actual_value": GFVariantData.get_option_value(options, "actual_value", null),
+				"expected_value": GFVariantData.get_option_value(
+					options,
+					"expected_value",
+					null
+				),
+				"actual_value": GFVariantData.get_option_value(
+					options,
+					"actual_value",
+					null
+				),
 			}
 		)
 	return check
@@ -539,18 +682,27 @@ func merge_report(report: Dictionary, options: Dictionary = {}) -> GFCompatibili
 		if options.has("issue_kind"):
 			issue["kind"] = String(GFVariantData.get_option_string_name(options, "issue_kind"))
 		issues.append(issue)
-	var ok: bool = GFVariantData.get_option_bool(report, "ok", true)
+	var ok: bool = GFVariantData.get_option_bool(
+		report,
+		"ok",
+		true
+	)
 	var _check: Dictionary = _append_check(
-		GFVariantData.get_option_string_name(options, "check_id", GFVariantData.get_option_string_name(report, "subject", &"external_report")),
+		GFVariantData.get_option_string_name(
+			options,
+			"check_id",
+			GFVariantData.get_option_string_name(
+				report,
+				"subject",
+				&"external_report"
+			)
+		),
 		&"external_report",
 		ok,
 		"ok",
 		ok,
 		{
-			"metadata": {
-				"summary": GFVariantData.get_option_string(report, "summary"),
-				"issue_count": GFVariantData.get_option_int(report, "issue_count"),
-			},
+			"metadata": { "summary": GFVariantData.get_option_string(report, "summary"), "issue_count": GFVariantData.get_option_int(report, "issue_count"), },
 		}
 	)
 	return self
@@ -570,7 +722,11 @@ func merge_report(report: Dictionary, options: Dictionary = {}) -> GFCompatibili
 ## [br]
 ## @schema return: Dictionary with ok, healthy, profile, checks, issues, summary, and next_action.
 func get_report(options: Dictionary = {}) -> Dictionary:
-	var report_subject: String = GFVariantData.get_option_string(options, "subject", subject)
+	var report_subject: String = GFVariantData.get_option_string(
+		options,
+		"subject",
+		subject
+	)
 	var report: Dictionary = {
 		"subject": report_subject,
 		"target_id": target_id,
@@ -581,15 +737,35 @@ func get_report(options: Dictionary = {}) -> Dictionary:
 		"issues": _copy_entries(issues),
 		"metadata": metadata.duplicate(true),
 	}
-	return GFValidationReportDictionary.finalize_report(report, report_subject, {
-		"fallback_action": GFVariantData.get_option_string(options, "fallback_action", "Review the first compatibility preflight issue."),
-		"no_action": GFVariantData.get_option_string(options, "no_action", "Compatibility preflight is healthy."),
-		"warnings_as_errors": GFVariantData.get_option_bool(options, "warnings_as_errors", false),
-	})
+	return GFValidationReportDictionary.finalize_report(
+		report,
+		report_subject,
+		{
+			"fallback_action": GFVariantData.get_option_string(
+				options,
+				"fallback_action",
+				"Review the first compatibility preflight issue."
+			),
+			"no_action": GFVariantData.get_option_string(
+				options,
+				"no_action",
+				"Compatibility preflight is healthy."
+			),
+			"warnings_as_errors": GFVariantData.get_option_bool(
+				options,
+				"warnings_as_errors",
+				false
+			),
+		}
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 解析实际版本和可选边界，生成范围检查；遇到缺失、非法或越界值时追加对应问题。
+## 最大版本按排他边界处理。
+## [br]
+## @api private
 func _require_version_range(
 	kind: StringName,
 	actual_version: String,
@@ -613,7 +789,7 @@ func _require_version_range(
 		ok = false
 		issue_kind = StringName("%s_invalid" % String(kind))
 		message = "%s is not valid semantic version text" % String(kind)
-	elif not GFVariantData.get_option_bool(minimum_semver, "ok") or not GFVariantData.get_option_bool(maximum_semver, "ok"):
+	elif (not GFVariantData.get_option_bool(minimum_semver, "ok") or not GFVariantData.get_option_bool(maximum_semver, "ok")):
 		ok = false
 		issue_kind = StringName("%s_requirement_invalid" % String(kind))
 		message = "%s requirement contains invalid semantic version text" % String(kind)
@@ -626,12 +802,13 @@ func _require_version_range(
 		issue_kind = StringName("%s_at_or_above_maximum" % String(kind))
 		message = "%s is at or above the exclusive maximum" % String(kind)
 
-	var expected_value: Dictionary = {
-		"minimum": minimum,
-		"maximum_exclusive": maximum,
-	}
+	var expected_value: Dictionary = { "minimum": minimum, "maximum_exclusive": maximum, }
 	var check: Dictionary = _append_check(
-		GFVariantData.get_option_string_name(options, "check_id", kind),
+		GFVariantData.get_option_string_name(
+			options,
+			"check_id",
+			kind
+		),
 		kind,
 		ok,
 		expected_value,
@@ -639,14 +816,15 @@ func _require_version_range(
 		options
 	)
 	if not ok:
-		var fields: Dictionary = {
-			"expected_value": expected_value,
-			"actual_value": actual_version,
-		}
+		var fields: Dictionary = { "expected_value": expected_value, "actual_value": actual_version, }
 		if options.has("package_id"):
 			fields["package_id"] = GFVariantData.get_option_string_name(options, "package_id")
 		_append_issue(
-			GFVariantData.get_option_string_name(options, "severity", &"error"),
+			GFVariantData.get_option_string_name(
+				options,
+				"severity",
+				&"error"
+			),
 			issue_kind,
 			message,
 			fields
@@ -654,6 +832,10 @@ func _require_version_range(
 	return check
 
 
+## 规范化实际值与候选值，并按 MATCH_ANY 或集合包含全部的方式记录检查结果。
+## 检查失败时按传入严重级别追加缺失能力问题。
+## [br]
+## @api private
 func _require_string_set(
 	kind: StringName,
 	actual_values: PackedStringArray,
@@ -670,7 +852,11 @@ func _require_string_set(
 		ok = _has_all(actual, required)
 
 	var check: Dictionary = _append_check(
-		GFVariantData.get_option_string_name(options, "check_id", kind),
+		GFVariantData.get_option_string_name(
+			options,
+			"check_id",
+			kind
+		),
 		kind,
 		ok,
 		required,
@@ -679,7 +865,11 @@ func _require_string_set(
 	)
 	if not ok:
 		_append_issue(
-			GFVariantData.get_option_string_name(options, "severity", &"error"),
+			GFVariantData.get_option_string_name(
+				options,
+				"severity",
+				&"error"
+			),
 			StringName("%s_missing" % String(kind)),
 			"%s requirement is not satisfied" % String(kind),
 			{
@@ -691,6 +881,9 @@ func _require_string_set(
 	return check
 
 
+## 深拷贝检查的期望值和实际值，附加 metadata 后保存并返回检查记录副本。
+## [br]
+## @api private
 func _append_check(
 	check_id: StringName,
 	kind: StringName,
@@ -711,7 +904,15 @@ func _append_check(
 	return check.duplicate(true)
 
 
-func _append_issue(severity: StringName, kind: StringName, message: String, fields: Dictionary) -> void:
+## 通过 GFValidationReportDictionary 构造单条问题并追加到 issues。
+## [br]
+## @api private
+func _append_issue(
+	severity: StringName,
+	kind: StringName,
+	message: String,
+	fields: Dictionary
+) -> void:
 	var report: Dictionary = { "issues": [] }
 	var issue: Dictionary = GFValidationReportDictionary.append_issue(
 		report,
@@ -723,30 +924,51 @@ func _append_issue(severity: StringName, kind: StringName, message: String, fiel
 	issues.append(issue)
 
 
+## 返回当前 Profile 的 Godot 版本；没有 Profile 时返回空字符串。
+## [br]
+## @api private
 func _get_profile_godot_version() -> String:
 	return profile.godot_version if profile != null else ""
 
 
+## 返回当前 Profile 的 GF 框架版本；没有 Profile 时返回空字符串。
+## [br]
+## @api private
 func _get_profile_framework_version() -> String:
 	return profile.framework_version if profile != null else ""
 
 
+## 返回当前 Profile 的平台列表副本；没有 Profile 时返回空列表。
+## [br]
+## @api private
 func _get_profile_platforms() -> PackedStringArray:
 	return profile.platforms.duplicate() if profile != null else PackedStringArray()
 
 
+## 返回当前 Profile 的功能列表副本；没有 Profile 时返回空列表。
+## [br]
+## @api private
 func _get_profile_features() -> PackedStringArray:
 	return profile.features.duplicate() if profile != null else PackedStringArray()
 
 
+## 从当前 Profile 读取指定包条目；没有 Profile 时返回空字典。
+## [br]
+## @api private
 func _get_profile_package(package_id: StringName) -> Dictionary:
 	return profile.get_package(package_id) if profile != null else {}
 
 
+## 从当前 Profile 读取指定 artifact 条目；没有 Profile 时返回空字典。
+## [br]
+## @api private
 func _get_profile_artifact(artifact_id: StringName) -> Dictionary:
 	return profile.get_artifact(artifact_id) if profile != null else {}
 
 
+## 无额外约束时返回 artifact ID；否则生成包含所启用路径、类型、文件、摘要和大小约束的字典。
+## [br]
+## @api private
 static func _get_artifact_expected_value(
 	artifact_id: StringName,
 	require_path: bool,
@@ -783,6 +1005,9 @@ static func _get_artifact_expected_value(
 	return expected
 
 
+## 修剪路径、将反斜线改为斜线，再简化路径片段。
+## [br]
+## @api private
 static func _normalize_artifact_path(path: String) -> String:
 	var normalized: String = path.strip_edges().replace("\\", "/")
 	if normalized.is_empty():
@@ -790,14 +1015,14 @@ static func _normalize_artifact_path(path: String) -> String:
 	return normalized.simplify_path()
 
 
+## 按需读取路径的存在状态、文件长度和 SHA-256；不检查文件时返回空字典。
+## [br]
+## @api private
 static func _get_artifact_file_metadata(path: String, inspect_file: bool) -> Dictionary:
 	if not inspect_file:
 		return {}
 	var normalized_path: String = _normalize_artifact_path(path)
-	var file_metadata: Dictionary = {
-		"path": normalized_path,
-		"exists": false,
-	}
+	var file_metadata: Dictionary = { "path": normalized_path, "exists": false, }
 	if normalized_path.is_empty():
 		return file_metadata
 	if not FileAccess.file_exists(normalized_path):
@@ -812,11 +1037,21 @@ static func _get_artifact_file_metadata(path: String, inspect_file: bool) -> Dic
 	return file_metadata
 
 
+## 修剪 SHA-256 文本两端空白并转为小写。
+## [br]
+## @api private
 static func _normalize_sha256(value: String) -> String:
 	return value.strip_edges().to_lower()
 
 
-static func _make_pending_artifact_issue(kind: StringName, message: String, fields: Dictionary) -> Dictionary:
+## 将 artifact 问题的类别、消息和字段封装为待追加记录。
+## [br]
+## @api private
+static func _make_pending_artifact_issue(
+	kind: StringName,
+	message: String,
+	fields: Dictionary
+) -> Dictionary:
 	return {
 		"kind": kind,
 		"message": message,
@@ -824,6 +1059,9 @@ static func _make_pending_artifact_issue(kind: StringName, message: String, fiel
 	}
 
 
+## 深拷贝条目数组中的每个字典。
+## [br]
+## @api private
 static func _copy_entries(source_entries: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry: Dictionary in source_entries:
@@ -831,6 +1069,9 @@ static func _copy_entries(source_entries: Array[Dictionary]) -> Array[Dictionary
 	return result
 
 
+## 去除字符串首尾空白、空项和重复项，并按字符串顺序排序。
+## [br]
+## @api private
 static func _normalize_string_set(items: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for item: String in items:
@@ -842,6 +1083,9 @@ static func _normalize_string_set(items: PackedStringArray) -> PackedStringArray
 	return result
 
 
+## required 为空时返回 true，否则存在任一实际匹配项时返回 true。
+## [br]
+## @api private
 static func _has_any(actual: PackedStringArray, required: PackedStringArray) -> bool:
 	if required.is_empty():
 		return true
@@ -851,6 +1095,9 @@ static func _has_any(actual: PackedStringArray, required: PackedStringArray) -> 
 	return false
 
 
+## 仅当每个 required 项都出现在 actual 中时返回 true；空 required 集合也通过。
+## [br]
+## @api private
 static func _has_all(actual: PackedStringArray, required: PackedStringArray) -> bool:
 	for item: String in required:
 		if not actual.has(item):
@@ -858,11 +1105,30 @@ static func _has_all(actual: PackedStringArray, required: PackedStringArray) -> 
 	return true
 
 
+## 比较两个语义版本的主版本、次版本、修订号，再比较预发布标识。
+## [br]
+## @api private
 static func _compare_versions(left: String, right: String) -> int:
 	var left_version: Dictionary = _parse_semver(left)
 	var right_version: Dictionary = _parse_semver(right)
-	var left_numbers: Array[int] = GFVariantData.get_option_value(left_version, "numbers", [0, 0, 0])
-	var right_numbers: Array[int] = GFVariantData.get_option_value(right_version, "numbers", [0, 0, 0])
+	var left_numbers: Array[int] = GFVariantData.get_option_value(
+		left_version,
+		"numbers",
+		[
+			0,
+			0,
+			0,
+		]
+	)
+	var right_numbers: Array[int] = GFVariantData.get_option_value(
+		right_version,
+		"numbers",
+		[
+			0,
+			0,
+			0,
+		]
+	)
 	for index: int in range(3):
 		if left_numbers[index] < right_numbers[index]:
 			return -1
@@ -874,17 +1140,48 @@ static func _compare_versions(left: String, right: String) -> int:
 	)
 
 
+## 解析三段式语义版本及可选预发布、构建标识；输入不合规时返回 ok=false。
+## 核心数字拒绝前导零，版本文本长度上限为 128。
+## [br]
+## @api private
 static func _parse_semver(version: String) -> Dictionary:
 	var normalized: String = version.strip_edges()
 	if normalized.is_empty() or normalized.length() > 128:
-		return { "ok": false, "numbers": [0, 0, 0], "prerelease": PackedStringArray() }
+		return {
+			"ok": false,
+			"numbers": [
+				0,
+				0,
+				0,
+			],
+			"prerelease": PackedStringArray(),
+		}
 	var build_index: int = normalized.find("+")
 	if build_index >= 0:
-		if normalized.find("+", build_index + 1) >= 0:
-			return { "ok": false, "numbers": [0, 0, 0], "prerelease": PackedStringArray() }
+		if normalized.find(
+			"+",
+			build_index + 1
+		) >= 0:
+			return {
+				"ok": false,
+				"numbers": [
+					0,
+					0,
+					0,
+				],
+				"prerelease": PackedStringArray(),
+			}
 		var build_text: String = normalized.substr(build_index + 1)
 		if not _semver_identifiers_are_valid(build_text, false):
-			return { "ok": false, "numbers": [0, 0, 0], "prerelease": PackedStringArray() }
+			return {
+				"ok": false,
+				"numbers": [
+					0,
+					0,
+					0,
+				],
+				"prerelease": PackedStringArray(),
+			}
 		normalized = normalized.substr(0, build_index)
 
 	var prerelease: PackedStringArray = PackedStringArray()
@@ -894,15 +1191,46 @@ static func _parse_semver(version: String) -> Dictionary:
 		core = normalized.substr(0, prerelease_index)
 		var prerelease_text: String = normalized.substr(prerelease_index + 1)
 		if not _semver_identifiers_are_valid(prerelease_text, true):
-			return { "ok": false, "numbers": [0, 0, 0], "prerelease": PackedStringArray() }
+			return {
+				"ok": false,
+				"numbers": [
+					0,
+					0,
+					0,
+				],
+				"prerelease": PackedStringArray(),
+			}
 		prerelease = prerelease_text.split(".")
 	var core_parts: PackedStringArray = core.split(".", true)
 	if core_parts.size() != 3:
-		return { "ok": false, "numbers": [0, 0, 0], "prerelease": PackedStringArray() }
+		return {
+			"ok": false,
+			"numbers": [
+				0,
+				0,
+				0,
+			],
+			"prerelease": PackedStringArray(),
+		}
 	var numbers: Array[int] = []
 	for part: String in core_parts:
-		if not _is_numeric_identifier(part) or (part.length() > 1 and part.begins_with("0")) or part.length() > 18:
-			return { "ok": false, "numbers": [0, 0, 0], "prerelease": PackedStringArray() }
+		if (
+			not _is_numeric_identifier(part)
+			or (
+				part.length() > 1
+				and part.begins_with("0")
+			)
+			or part.length() > 18
+		):
+			return {
+				"ok": false,
+				"numbers": [
+					0,
+					0,
+					0,
+				],
+				"prerelease": PackedStringArray(),
+			}
 		numbers.append(int(part))
 	return {
 		"ok": true,
@@ -911,6 +1239,9 @@ static func _parse_semver(version: String) -> Dictionary:
 	}
 
 
+## 校验点分隔标识中的字符及空段，并可选择拒绝纯数字标识的前导零。
+## [br]
+## @api private
 static func _semver_identifiers_are_valid(value: String, reject_numeric_leading_zeroes: bool) -> bool:
 	if value.is_empty():
 		return false
@@ -921,11 +1252,20 @@ static func _semver_identifiers_are_valid(value: String, reject_numeric_leading_
 			var character: String = identifier.substr(index, 1)
 			if not "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-".contains(character):
 				return false
-		if reject_numeric_leading_zeroes and _is_numeric_identifier(identifier) and identifier.length() > 1 and identifier.begins_with("0"):
+		if (
+			reject_numeric_leading_zeroes
+			and _is_numeric_identifier(identifier)
+			and identifier.length() > 1
+			and identifier.begins_with("0")
+		):
 			return false
 	return true
 
 
+## 按语义版本规则比较预发布标识；正式版本高于预发布版本。
+## 数字标识按数值长度和字典序比较，且低于非数字标识。
+## [br]
+## @api private
 static func _compare_prerelease(left: PackedStringArray, right: PackedStringArray) -> int:
 	if left.is_empty() and right.is_empty():
 		return 0
@@ -934,7 +1274,10 @@ static func _compare_prerelease(left: PackedStringArray, right: PackedStringArra
 	if right.is_empty():
 		return -1
 
-	var max_count: int = maxi(left.size(), right.size())
+	var max_count: int = maxi(
+		left.size(),
+		right.size()
+	)
 	for index: int in range(max_count):
 		if index >= left.size():
 			return -1
@@ -958,6 +1301,9 @@ static func _compare_prerelease(left: PackedStringArray, right: PackedStringArra
 	return 0
 
 
+## 判断非空字符串是否只包含十进制数字字符。
+## [br]
+## @api private
 static func _is_numeric_identifier(value: String) -> bool:
 	if value.is_empty():
 		return false

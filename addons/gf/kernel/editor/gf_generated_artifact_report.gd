@@ -74,21 +74,67 @@ const OWNER_USER: StringName = &"user"
 ## @since 6.0.0
 const OWNER_EXTERNAL: StringName = &"external"
 
+## 规范化生成产物路径并读取其物理路径边界的工具脚本。
+## [br]
+## @api private
 const _GF_PATH_TOOLS = preload("res://addons/gf/kernel/core/gf_path_tools.gd")
+
+## 将 metadata 编码为受控报告值的工具脚本。
+## [br]
+## @api private
 const _GF_REPORT_VALUE_CODEC_SCRIPT = preload("res://addons/gf/kernel/core/gf_report_value_codec.gd")
+
+## 从选项、报告和文件状态字典读取类型化字段的工具脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
+
+## 文件快照记录中用于表示普通文件的 entry_kind 值。
+## [br]
+## @api private
 const _FILE_ENTRY_REGULAR: StringName = &"regular"
+
+## 文件快照记录中用于表示直接链接的 entry_kind 值。
+## [br]
+## @api private
 const _FILE_ENTRY_DIRECT_LINK: StringName = &"direct_link"
 
 
 # --- 私有变量 ---
 
+## 供保存前替换边界测试的一次性回调槽。
+## [br]
+## @api private
 static var _test_before_final_replace: Callable = Callable()
+
+## 供最终替换后状态检查测试的一次性回调槽。
+## [br]
+## @api private
 static var _test_after_final_replace: Callable = Callable()
+
+## 供文件快照读取边界测试的一次性回调槽。
+## [br]
+## @api private
 static var _test_after_file_snapshot_read: Callable = Callable()
+
+## 供文件系统扫描调用边界测试使用的观察回调槽。
+## [br]
+## @api private
 static var _test_scan_filesystem_observer: Callable = Callable()
+
+## 测试写入故障注入使用的错误码。
+## [br]
+## @api private
 static var _test_temp_write_error: Error = OK
+
+## 测试写入故障注入仍需触发的次数。
+## [br]
+## @api private
 static var _test_temp_write_failures_remaining: int = 0
+
+## 测试替换默认暂存路径的一次性路径值。
+## [br]
+## @api private
 static var _test_temp_path_override: String = ""
 
 
@@ -123,27 +169,58 @@ static func make_report(
 	options: Dictionary = {}
 ) -> Dictionary:
 	var report: Dictionary = {
-		"success": status != STATUS_FAILED and (error_code == OK or status == STATUS_SKIPPED),
+		"success": (
+			status != STATUS_FAILED
+			and (
+				error_code == OK
+				or status == STATUS_SKIPPED
+			)
+		),
 		"path": output_path,
 		"status": status,
 		"error_code": error_code,
 		"error": message,
-		"written": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "written", false),
-		"changed": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "changed", false),
-		"dry_run": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "dry_run", false),
-		"conflict": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "conflict", false),
-		"size_bytes": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "size_bytes", 0),
+		"written": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			options,
+			"written",
+			false
+		),
+		"changed": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			options,
+			"changed",
+			false
+		),
+		"dry_run": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			options,
+			"dry_run",
+			false
+		),
+		"conflict": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			options,
+			"conflict",
+			false
+		),
+		"size_bytes": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			options,
+			"size_bytes",
+			0
+		),
 		"artifact_owner": _read_artifact_owner(options),
 		"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "generator_id"),
 		"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
 		"content_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "content_sha256"),
 		"previous_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "previous_sha256"),
-		"expected_previous_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+		"expected_previous_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "expected_previous_sha256"),
+		"encoding": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 			options,
-			"expected_previous_sha256"
+			"encoding",
+			"utf-8"
 		),
-		"encoding": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "encoding", "utf-8"),
-		"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata", {}).duplicate(true),
+		"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
+			options,
+			"metadata",
+			{}
+		).duplicate(true),
 	}
 	return _to_artifact_report_boundary(report)
 
@@ -186,24 +263,52 @@ static func summarize_reports(
 	var skipped_count: int = 0
 
 	for report: Dictionary in reports:
-		var status: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(report, "status", &"")
+		var status: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+			report,
+			"status",
+			&""
+		)
 		var status_key: String = String(status)
 		if status_key.is_empty():
 			status_key = "unknown"
-		status_counts[status_key] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(status_counts, status_key, 0) + 1
+		status_counts[status_key] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			status_counts,
+			status_key,
+			0
+		) + 1
 		if status == STATUS_FAILED:
 			failed_count += 1
 		elif status == STATUS_SKIPPED:
 			skipped_count += 1
 
-		var artifact_owner: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "artifact_owner", String(OWNER_GENERATED))
-		owner_counts[artifact_owner] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(owner_counts, artifact_owner, 0) + 1
+		var artifact_owner: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			report,
+			"artifact_owner",
+			String(OWNER_GENERATED)
+		)
+		owner_counts[artifact_owner] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			owner_counts,
+			artifact_owner,
+			0
+		) + 1
 
-		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "written", false):
+		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"written",
+			false
+		):
 			written_count += 1
-		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "changed", false):
+		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"changed",
+			false
+		):
 			changed_count += 1
-		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "dry_run", false):
+		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"dry_run",
+			false
+		):
 			dry_run_count += 1
 
 		var output_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "path")
@@ -211,14 +316,20 @@ static func summarize_reports(
 			var _append_path: bool = paths.append(output_path)
 
 		var error_text: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "error")
-		var error_code: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(report, "error_code", OK)
+		var error_code: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			report,
+			"error_code",
+			OK
+		)
 		if not error_text.is_empty() or error_code != OK:
-			errors.append({
-				"path": output_path,
-				"status": status_key,
-				"error_code": error_code,
-				"error": error_text,
-			})
+			errors.append(
+				{
+					"path": output_path,
+					"status": status_key,
+					"error_code": error_code,
+					"error": error_text,
+				}
+			)
 
 	var result: Dictionary = {
 		"success": failed_count == 0,
@@ -233,9 +344,19 @@ static func summarize_reports(
 		"skipped_count": skipped_count,
 		"paths": _packed_to_array(paths),
 		"errors": errors,
-		"metadata": _to_report_dictionary(_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata", {})),
+		"metadata": _to_report_dictionary(
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
+				options,
+				"metadata",
+				{}
+			)
+		),
 	}
-	if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "include_reports", false):
+	if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"include_reports",
+		false
+	):
 		result["reports"] = _to_artifact_report_array(reports)
 	return result
 
@@ -260,39 +381,71 @@ static func summarize_reports(
 ## @return: 生成产物保存报告。最终替换已提交、随后复核、暂存身份检查或清理失败时，报告可同时为 failed 且 written=true；调用方重试前必须独立检查 written。
 ## [br]
 ## @schema return: JSON-safe Dictionary，包含 success、path、status、error_code、error、written、changed、dry_run、conflict、size_bytes、artifact_owner、generator_id、source_id、content_sha256、previous_sha256、expected_previous_sha256、encoding 和 metadata。
-static func save_text(output_path: String, text: String, options: Dictionary = {}) -> Dictionary:
+static func save_text(
+	output_path: String,
+	text: String,
+	options: Dictionary = {}
+) -> Dictionary:
 	var before_final_replace: Callable = _test_before_final_replace
 	var after_final_replace: Callable = _test_after_final_replace
 	var scan_filesystem_observer: Callable = _test_scan_filesystem_observer
 	_test_before_final_replace = Callable()
 	_test_after_final_replace = Callable()
 	_test_scan_filesystem_observer = Callable()
-	var label: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "label", "GFGeneratedArtifactReport")
+	var label: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+		options,
+		"label",
+		"GFGeneratedArtifactReport"
+	)
 	output_path = _GF_PATH_TOOLS.normalize_resource_path(output_path)
 	if output_path.is_empty():
-		var empty_message: String = "输出路径为空。"
-		push_error("[%s] %s" % [label, empty_message])
-		return make_report(output_path, STATUS_FAILED, ERR_INVALID_PARAMETER, empty_message, {
-			"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
-		})
+		var empty_message: String = "The output path is empty."
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.output_path_empty] Artifact operation for %s reported the following.\n%s"
+			% [label, empty_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			ERR_INVALID_PARAMETER,
+			empty_message,
+			{ "metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"), }
+		)
 
 	var path_validation: Dictionary = _validate_output_path(output_path, options)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(path_validation, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		path_validation,
+		"ok",
+		false
+	):
 		var path_error: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(path_validation, "error")
 		var path_error_code: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 			path_validation,
 			"error_code",
 			ERR_INVALID_PARAMETER
 		) as Error
-		push_error("[%s] %s" % [label, path_error])
-		return make_report(output_path, STATUS_FAILED, path_error_code, path_error, {
-			"artifact_owner": _read_artifact_owner(options),
-			"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "generator_id", label),
-			"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
-			"content_sha256": _sha256_text(text),
-			"encoding": "utf-8",
-			"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
-		})
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.output_path_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, path_error]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			path_error_code,
+			path_error,
+			{
+				"artifact_owner": _read_artifact_owner(options),
+				"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+					options,
+					"generator_id",
+					label
+				),
+				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
+				"content_sha256": _sha256_text(text),
+				"encoding": "utf-8",
+				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
+			}
+		)
 	var enforce_physical_ownership: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
 		path_validation,
 		"enforce_physical_ownership",
@@ -303,10 +456,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		enforce_physical_ownership
 	)
 	if initial_read_guard_error != OK:
-		var initial_read_guard_message: String = (
-			"输出路径的物理所有权在读取前失效：%s" % output_path
+		var initial_read_guard_message: String = ("Physical ownership of the output path became invalid before reading: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.read_ownership_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, initial_read_guard_message]
 		)
-		push_error("[%s] %s" % [label, initial_read_guard_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -319,16 +473,10 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 					"generator_id",
 					label
 				),
-				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-					options,
-					"source_id"
-				),
+				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
 				"content_sha256": _sha256_text(text),
 				"encoding": "utf-8",
-				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
-					options,
-					"metadata"
-				),
+				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
 			}
 		)
 	var output_is_file: bool = FileAccess.file_exists(output_path)
@@ -337,10 +485,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		and _path_entry_exists(output_path)
 		and not output_is_file
 	):
-		var non_file_message: String = (
-			"输出路径已被非普通文件实体占用：%s" % output_path
+		var non_file_message: String = ("The output path is occupied by an entity that is not a regular file: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.output_not_regular_file] Artifact operation for %s reported the following.\n%s"
+			% [label, non_file_message]
 		)
-		push_error("[%s] %s" % [label, non_file_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -359,51 +508,83 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 					"generator_id",
 					label
 				),
-				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-					options,
-					"source_id"
-				),
+				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
 				"content_sha256": _sha256_text(text),
 				"encoding": "utf-8",
-				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
-					options,
-					"metadata"
-				),
+				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
 			}
 		)
 
-	var dry_run: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "dry_run", false)
-	var overwrite_existing: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "overwrite_existing", true)
+	var dry_run: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"dry_run",
+		false
+	)
+	var overwrite_existing: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"overwrite_existing",
+		true
+	)
 	var exists: bool = output_is_file
-	var existing_read: Dictionary = _read_text_if_exists(output_path) if exists else {
-		"ok": true,
-		"text": "",
-		"error_code": OK,
-		"error": "",
-	}
-	if exists and not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(existing_read, "ok", false):
-		var read_message: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(existing_read, "error", "无法读取已有文本产物。")
-		var read_error: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(existing_read, "error_code", ERR_CANT_OPEN) as Error
-		push_error("[%s] %s" % [label, read_message])
-		return make_report(output_path, STATUS_FAILED, read_error, read_message, {
-			"dry_run": dry_run,
-			"artifact_owner": _read_artifact_owner(options),
-			"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "generator_id", label),
-			"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
-			"content_sha256": _sha256_text(text),
-			"encoding": "utf-8",
-			"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
-		})
+	var existing_read: Dictionary = (
+		_read_text_if_exists(output_path)
+		if exists
+		else {
+			"ok": true,
+			"text": "",
+			"error_code": OK,
+			"error": "",
+		}
+	)
+	if exists and not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		existing_read,
+		"ok",
+		false
+	):
+		var read_message: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			existing_read,
+			"error",
+			"Could not read the existing text artifact."
+		)
+		var read_error: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			existing_read,
+			"error_code",
+			ERR_CANT_OPEN
+		) as Error
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.existing_artifact_read_failed] Artifact operation for %s reported the following.\n%s"
+			% [label, read_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			read_error,
+			read_message,
+			{
+				"dry_run": dry_run,
+				"artifact_owner": _read_artifact_owner(options),
+				"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+					options,
+					"generator_id",
+					label
+				),
+				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
+				"content_sha256": _sha256_text(text),
+				"encoding": "utf-8",
+				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
+			}
+		)
 	var existing_text: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(existing_read, "text")
 	var post_read_guard_error: Error = _get_paths_physical_error(
 		PackedStringArray([output_path]),
 		enforce_physical_ownership
 	)
 	if post_read_guard_error != OK:
-		var post_read_guard_message: String = (
-			"输出路径的物理所有权在读取后失效：%s" % output_path
+		var post_read_guard_message: String = ("Physical ownership of the output path became invalid after reading: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.post_read_ownership_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, post_read_guard_message]
 		)
-		push_error("[%s] %s" % [label, post_read_guard_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -417,25 +598,20 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 					"generator_id",
 					label
 				),
-				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-					options,
-					"source_id"
-				),
+				"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
 				"content_sha256": _sha256_text(text),
 				"encoding": "utf-8",
-				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
-					options,
-					"metadata"
-				),
+				"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata"),
 			}
 		)
 	var previous_sha256: String = _sha256_text(existing_text) if exists else ""
 	var has_expected_previous_sha256: bool = options.has("expected_previous_sha256")
-	var expected_previous_sha256: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		options,
-		"expected_previous_sha256"
+	var expected_previous_sha256: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "expected_previous_sha256")
+	var status: StringName = _resolve_text_status(
+		exists,
+		existing_text,
+		text
 	)
-	var status: StringName = _resolve_text_status(exists, existing_text, text)
 	var changed: bool = status != STATUS_UNCHANGED
 	var size_bytes: int = text.to_utf8_buffer().size()
 	var report_options: Dictionary = {
@@ -443,7 +619,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		"dry_run": dry_run,
 		"size_bytes": size_bytes,
 		"artifact_owner": _read_artifact_owner(options),
-		"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "generator_id", label),
+		"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			options,
+			"generator_id",
+			label
+		),
 		"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "source_id"),
 		"content_sha256": _sha256_text(text),
 		"previous_sha256": previous_sha256,
@@ -454,10 +634,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 
 	if has_expected_previous_sha256 and previous_sha256 != expected_previous_sha256:
 		report_options["conflict"] = true
-		var baseline_message: String = (
-			"目标文件已偏离调用方读取基线，已拒绝写入：%s" % output_path
+		var baseline_message: String = ("The target file differs from the caller's read baseline; writing was rejected: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.read_baseline_changed] Artifact operation for %s reported the following.\n%s"
+			% [label, baseline_message]
 		)
-		push_error("[%s] %s" % [label, baseline_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -466,40 +647,79 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 			report_options
 		)
 
-	if exists and changed and not overwrite_existing:
-		var skipped_message: String = "目标文件已存在，已跳过：%s" % output_path
-		push_warning("[%s] %s" % [label, skipped_message])
-		return make_report(output_path, STATUS_SKIPPED, ERR_ALREADY_EXISTS, skipped_message, report_options)
+	if (
+		exists
+		and changed
+		and not overwrite_existing
+	):
+		var skipped_message: String = "The target file already exists and was skipped: %s." % output_path
+		push_warning(
+			"[GFGeneratedArtifactReport][generated_artifact_report.output_exists] Artifact operation for %s reported the following.\n%s"
+			% [label, skipped_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_SKIPPED,
+			ERR_ALREADY_EXISTS,
+			skipped_message,
+			report_options
+		)
 
 	if dry_run:
-		return make_report(output_path, status, OK, "", report_options)
+		return make_report(
+			output_path,
+			status,
+			OK,
+			"",
+			report_options
+		)
 
 	if not changed:
-		return make_report(output_path, STATUS_UNCHANGED, OK, "", report_options)
+		return make_report(
+			output_path,
+			STATUS_UNCHANGED,
+			OK,
+			"",
+			report_options
+		)
 
-	var dir_error: Error = _ensure_output_directory(
-		output_path,
-		enforce_physical_ownership
-	)
+	var dir_error: Error = _ensure_output_directory(output_path, enforce_physical_ownership)
 	if dir_error != OK:
-		var dir_message: String = "无法创建输出目录：%s (%s)" % [output_path.get_base_dir(), error_string(dir_error)]
-		push_error("[%s] %s" % [label, dir_message])
-		return make_report(output_path, STATUS_FAILED, dir_error, dir_message, report_options)
+		var dir_message: String = (
+			"Could not create the output directory: %s (%s)."
+			% [output_path.get_base_dir(), error_string(dir_error)]
+		)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.directory_creation_failed] Artifact operation for %s reported the following.\n%s"
+			% [label, dir_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			dir_error,
+			dir_message,
+			report_options
+		)
 
 	var temp_path_report: Dictionary = _validate_staging_path(
 		_make_temp_output_path(output_path),
 		output_path
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(temp_path_report, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		temp_path_report,
+		"ok",
+		false
+	):
 		var temp_path_error: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 			temp_path_report,
 			"error_code",
 			ERR_INVALID_PARAMETER
 		) as Error
-		var temp_path_message: String = (
-			"文本产物临时路径越出输出目录，已拒绝：%s" % output_path
+		var temp_path_message: String = ("The text artifact temporary path escapes the output directory and was rejected: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.temporary_path_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, temp_path_message]
 		)
-		push_error("[%s] %s" % [label, temp_path_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -507,29 +727,30 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 			temp_path_message,
 			report_options
 		)
-	var temp_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		temp_path_report,
-		"path"
-	)
+	var temp_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(temp_path_report, "path")
 	var temp_guard_error: Error = _get_paths_physical_error(
 		PackedStringArray([output_path, temp_path]),
 		enforce_physical_ownership
 	)
 	if temp_guard_error != OK:
-		var temp_guard_message: String = "输出路径的物理所有权在临时写入前失效：%s" % output_path
-		push_error("[%s] %s" % [label, temp_guard_message])
+		var temp_guard_message: String = ("Physical ownership of the output path became invalid before writing the temporary file: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.temporary_write_ownership_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, temp_guard_message]
+		)
 		return make_report(
 			output_path,
 			STATUS_FAILED,
 			temp_guard_error,
 			temp_guard_message,
-				report_options
-			)
-	if _path_entry_exists(temp_path):
-		var temp_collision_message: String = (
-			"文本产物临时路径已被占用，已拒绝覆盖：%s" % temp_path
+			report_options
 		)
-		push_error("[%s] %s" % [label, temp_collision_message])
+	if _path_entry_exists(temp_path):
+		var temp_collision_message: String = ("The text artifact temporary path is occupied; overwriting was rejected: %s." % temp_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.temporary_path_occupied] Artifact operation for %s reported the following.\n%s"
+			% [label, temp_collision_message]
+		)
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -540,9 +761,21 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 	var file: FileAccess = FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		var open_error: Error = FileAccess.get_open_error()
-		var open_message: String = "无法写入文本产物临时文件：%s (%s)" % [temp_path, error_string(open_error)]
-		push_error("[%s] %s" % [label, open_message])
-		return make_report(output_path, STATUS_FAILED, open_error, open_message, report_options)
+		var open_message: String = (
+			"Could not write the text artifact temporary file: %s (%s)."
+			% [temp_path, error_string(open_error)]
+		)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.temporary_file_open_failed] Artifact operation for %s reported the following.\n%s"
+			% [label, open_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			open_error,
+			open_message,
+			report_options
+		)
 
 	var _stored: Variant = file.store_string(text)
 	var write_error: Error = file.get_error()
@@ -552,10 +785,7 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		if write_error == OK:
 			write_error = _test_temp_write_error
 	if write_error != OK:
-		var failed_write_snapshot: Dictionary = _capture_file_snapshot(
-			temp_path,
-			enforce_physical_ownership
-		)
+		var failed_write_snapshot: Dictionary = _capture_file_snapshot(temp_path, enforce_physical_ownership)
 		var cleanup_error: Error = _remove_file_if_exists(
 			temp_path,
 			enforce_physical_ownership,
@@ -564,16 +794,25 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 				"size_bytes",
 				-1
 			),
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-				failed_write_snapshot,
-				"sha256"
-			)
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(failed_write_snapshot, "sha256")
 		)
 		if cleanup_error != OK:
 			write_error = cleanup_error
-		var write_message: String = "无法写入文本产物临时文件：%s (%s)" % [temp_path, error_string(write_error)]
-		push_error("[%s] %s" % [label, write_message])
-		return make_report(output_path, STATUS_FAILED, write_error, write_message, report_options)
+		var write_message: String = (
+			"Could not write the text artifact temporary file: %s (%s)."
+			% [temp_path, error_string(write_error)]
+		)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.temporary_file_write_failed] Artifact operation for %s reported the following.\n%s"
+			% [label, write_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			write_error,
+			write_message,
+			report_options
+		)
 	var post_write_guard_error: Error = _get_paths_physical_error(
 		PackedStringArray([output_path, temp_path]),
 		enforce_physical_ownership
@@ -585,10 +824,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 			size_bytes,
 			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(report_options, "content_sha256")
 		)
-		var post_write_guard_message: String = (
-			"输出路径的物理所有权在临时写入后失效：%s" % output_path
+		var post_write_guard_message: String = ("Physical ownership of the output path became invalid after writing the temporary file: %s." % output_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.post_write_ownership_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, post_write_guard_message]
 		)
-		push_error("[%s] %s" % [label, post_write_guard_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -610,8 +850,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(report_options, "content_sha256")
 		)
 		if cleanup_error != OK:
-			var cleanup_message: String = "无法安全清理文本产物临时文件：%s" % temp_path
-			push_error("[%s] %s" % [label, cleanup_message])
+			var cleanup_message: String = "Could not safely clean up the text artifact temporary file: %s." % temp_path
+			push_error(
+				"[GFGeneratedArtifactReport][generated_artifact_report.temporary_file_cleanup_failed] Artifact operation for %s reported the following.\n%s"
+				% [label, cleanup_message]
+			)
 			return make_report(
 				output_path,
 				STATUS_FAILED,
@@ -619,8 +862,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 				cleanup_message,
 				report_options
 			)
-		var staged_message: String = "文本产物临时文件内容校验失败：%s" % temp_path
-		push_error("[%s] %s" % [label, staged_message])
+		var staged_message: String = "Text artifact temporary file content verification failed: %s." % temp_path
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.temporary_content_invalid] Artifact operation for %s reported the following.\n%s"
+			% [label, staged_message]
+		)
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -634,7 +880,11 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		previous_sha256,
 		enforce_physical_ownership
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(baseline_check, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		baseline_check,
+		"ok",
+		false
+	):
 		var cleanup_error: Error = _remove_file_if_exists(
 			temp_path,
 			enforce_physical_ownership,
@@ -649,7 +899,7 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		var baseline_message: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 			baseline_check,
 			"error",
-			"目标文件在保存期间发生变化。"
+			"The target file changed during saving."
 		)
 		report_options["conflict"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
 			baseline_check,
@@ -658,9 +908,12 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		)
 		if cleanup_error != OK:
 			baseline_error = cleanup_error
-			baseline_message = "无法安全清理文本产物临时文件：%s" % temp_path
+			baseline_message = "Could not safely clean up the text artifact temporary file: %s." % temp_path
 			report_options["conflict"] = false
-		push_error("[%s] %s" % [label, baseline_message])
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.save_baseline_changed] Artifact operation for %s reported the following.\n%s"
+			% [label, baseline_message]
+		)
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -676,10 +929,12 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		previous_sha256,
 		enforce_physical_ownership
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-		post_hook_baseline_check,
-		"ok",
-		false
+	if not (
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			post_hook_baseline_check,
+			"ok",
+			false
+		)
 	):
 		var post_hook_cleanup_error: Error = _remove_file_if_exists(
 			temp_path,
@@ -687,19 +942,15 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 			size_bytes,
 			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(report_options, "content_sha256")
 		)
-		var post_hook_baseline_error: Error = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-				post_hook_baseline_check,
-				"error_code",
-				ERR_FILE_ALREADY_IN_USE
-			) as Error
-		)
-		var post_hook_baseline_message: String = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-				post_hook_baseline_check,
-				"error",
-				"目标文件在最终替换前发生变化。"
-			)
+		var post_hook_baseline_error: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			post_hook_baseline_check,
+			"error_code",
+			ERR_FILE_ALREADY_IN_USE
+		) as Error
+		var post_hook_baseline_message: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			post_hook_baseline_check,
+			"error",
+			"The target file changed before final replacement."
 		)
 		report_options["conflict"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
 			post_hook_baseline_check,
@@ -708,15 +959,18 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 		)
 		if post_hook_cleanup_error != OK:
 			if post_hook_baseline_error == ERR_UNAUTHORIZED:
-				post_hook_baseline_message = "无法替换文本产物：%s (%s)" % [
-					output_path,
-					error_string(post_hook_baseline_error),
-				]
+				post_hook_baseline_message = (
+					"Could not replace the text artifact: %s (%s)."
+					% [output_path, error_string(post_hook_baseline_error),]
+				)
 			else:
 				post_hook_baseline_error = post_hook_cleanup_error
-				post_hook_baseline_message = "无法安全清理文本产物临时文件：%s" % temp_path
+				post_hook_baseline_message = ("Could not safely clean up the text artifact temporary file: %s." % temp_path)
 				report_options["conflict"] = false
-		push_error("[%s] %s" % [label, post_hook_baseline_message])
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.replacement_baseline_changed] Artifact operation for %s reported the following.\n%s"
+			% [label, post_hook_baseline_message]
+		)
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -737,15 +991,12 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 			size_bytes,
 			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(report_options, "content_sha256")
 		)
-		var post_hook_temp_report_error: Error = (
-			post_hook_temp_cleanup_error
-			if post_hook_temp_cleanup_error != OK
-			else post_hook_temp_error
+		var post_hook_temp_report_error: Error = (post_hook_temp_cleanup_error if post_hook_temp_cleanup_error != OK else post_hook_temp_error)
+		var post_hook_temp_message: String = ("The text artifact temporary file changed before final replacement: %s." % temp_path)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.replacement_temporary_file_changed] Artifact operation for %s reported the following.\n%s"
+			% [label, post_hook_temp_message]
 		)
-		var post_hook_temp_message: String = (
-			"文本产物临时文件在最终替换前发生变化：%s" % temp_path
-		)
-		push_error("[%s] %s" % [label, post_hook_temp_message])
 		return make_report(
 			output_path,
 			STATUS_FAILED,
@@ -785,14 +1036,36 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 	)
 	if filesystem_changed:
 		_scan_filesystem_if_needed(
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "scan_filesystem", true),
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				options,
+				"scan_filesystem",
+				true
+			),
 			scan_filesystem_observer
 		)
 	if replace_error != OK:
-		var replace_message: String = "无法替换文本产物：%s (%s)" % [output_path, error_string(replace_error)]
-		push_error("[%s] %s" % [label, replace_message])
-		return make_report(output_path, STATUS_FAILED, replace_error, replace_message, report_options)
-	return make_report(output_path, status, OK, "", report_options)
+		var replace_message: String = (
+			"Could not replace the text artifact: %s (%s)."
+			% [output_path, error_string(replace_error)]
+		)
+		push_error(
+			"[GFGeneratedArtifactReport][generated_artifact_report.replacement_failed] Artifact operation for %s reported the following.\n%s"
+			% [label, replace_message]
+		)
+		return make_report(
+			output_path,
+			STATUS_FAILED,
+			replace_error,
+			replace_message,
+			report_options
+		)
+	return make_report(
+		output_path,
+		status,
+		OK,
+		"",
+		report_options
+	)
 
 
 ## 从报告读取 Error 错误码。
@@ -807,44 +1080,93 @@ static func save_text(output_path: String, text: String, options: Dictionary = {
 ## [br]
 ## @return: Godot Error 错误码。
 static func get_error_code(report: Dictionary) -> Error:
-	var error_value: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(report, "error_code", OK)
+	var error_value: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+		report,
+		"error_code",
+		OK
+	)
 	return error_value as Error
 
 
 # --- 私有/辅助方法 ---
 
+## 将报告投影到固定字段集合，补齐空状态/owner 默认值并收束 metadata。
+## [br]
+## @api private
 static func _to_artifact_report_boundary(report: Dictionary) -> Dictionary:
 	var status_text: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "status")
 	if status_text.is_empty():
 		status_text = "unknown"
-	var artifact_owner: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "artifact_owner", String(OWNER_GENERATED))
+	var artifact_owner: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+		report,
+		"artifact_owner",
+		String(OWNER_GENERATED)
+	)
 	if artifact_owner.is_empty():
 		artifact_owner = String(OWNER_GENERATED)
 	return {
-		"success": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "success", false),
+		"success": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"success",
+			false
+		),
 		"path": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "path"),
 		"status": status_text,
-		"error_code": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(report, "error_code", OK),
+		"error_code": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			report,
+			"error_code",
+			OK
+		),
 		"error": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "error"),
-		"written": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "written", false),
-		"changed": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "changed", false),
-		"dry_run": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "dry_run", false),
-		"conflict": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "conflict", false),
-		"size_bytes": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(report, "size_bytes", 0),
+		"written": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"written",
+			false
+		),
+		"changed": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"changed",
+			false
+		),
+		"dry_run": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"dry_run",
+			false
+		),
+		"conflict": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"conflict",
+			false
+		),
+		"size_bytes": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			report,
+			"size_bytes",
+			0
+		),
 		"artifact_owner": artifact_owner,
 		"generator_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "generator_id"),
 		"source_id": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "source_id"),
 		"content_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "content_sha256"),
 		"previous_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "previous_sha256"),
-		"expected_previous_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+		"expected_previous_sha256": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "expected_previous_sha256"),
+		"encoding": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 			report,
-			"expected_previous_sha256"
+			"encoding",
+			"utf-8"
 		),
-		"encoding": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "encoding", "utf-8"),
-		"metadata": _to_report_dictionary(_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(report, "metadata", {})),
+		"metadata": _to_report_dictionary(
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
+				report,
+				"metadata",
+				{}
+			)
+		),
 	}
 
 
+## 将报告数组中的每项转换到统一产物报告边界结构。
+## [br]
+## @api private
 static func _to_artifact_report_array(reports: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for report: Dictionary in reports:
@@ -852,10 +1174,19 @@ static func _to_artifact_report_array(reports: Array[Dictionary]) -> Array[Dicti
 	return result
 
 
+## 按当前报告 codec 选项将任意字典值收束为 JSON-safe Dictionary。
+## [br]
+## @api private
 static func _to_report_dictionary(value: Dictionary) -> Dictionary:
-	return _GF_REPORT_VALUE_CODEC_SCRIPT.to_report_dictionary(value, _make_report_codec_options())
+	return _GF_REPORT_VALUE_CODEC_SCRIPT.to_report_dictionary(
+		value,
+		_make_report_codec_options()
+	)
 
 
+## 构造使用 SUPPORT 脱敏 profile 并将路径收束到 basename 的 codec 选项。
+## [br]
+## @api private
 static func _make_report_codec_options() -> Dictionary:
 	return _GF_REPORT_VALUE_CODEC_SCRIPT.make_redaction_options(
 		_GF_REPORT_VALUE_CODEC_SCRIPT.REDACTION_PROFILE_SUPPORT,
@@ -863,7 +1194,14 @@ static func _make_report_codec_options() -> Dictionary:
 	)
 
 
-static func _resolve_text_status(exists: bool, existing_text: String, text: String) -> StringName:
+## 按目标是否存在及文本是否相同返回 new、unchanged 或 changed。
+## [br]
+## @api private
+static func _resolve_text_status(
+	exists: bool,
+	existing_text: String,
+	text: String
+) -> StringName:
 	if not exists:
 		return STATUS_NEW
 	if existing_text == text:
@@ -871,6 +1209,9 @@ static func _resolve_text_status(exists: bool, existing_text: String, text: Stri
 	return STATUS_CHANGED
 
 
+## 读取已有文本文件并返回 ok/text/error_code/error 结构；打开或读取失败时文本为空。
+## [br]
+## @api private
 static func _read_text_if_exists(output_path: String) -> Dictionary:
 	var file: FileAccess = FileAccess.open(output_path, FileAccess.READ)
 	if file == null:
@@ -879,7 +1220,8 @@ static func _read_text_if_exists(output_path: String) -> Dictionary:
 			"ok": false,
 			"text": "",
 			"error_code": open_error,
-			"error": "无法读取已有文本产物：%s (%s)" % [output_path, error_string(open_error)],
+			"error": "Could not read the existing text artifact: %s (%s)."
+			% [output_path, error_string(open_error)],
 		}
 	var text: String = file.get_as_text()
 	var read_error: Error = file.get_error()
@@ -889,7 +1231,8 @@ static func _read_text_if_exists(output_path: String) -> Dictionary:
 			"ok": false,
 			"text": "",
 			"error_code": read_error,
-			"error": "读取已有文本产物失败：%s (%s)" % [output_path, error_string(read_error)],
+			"error": "Reading the existing text artifact failed: %s (%s)."
+			% [output_path, error_string(read_error)],
 		}
 	return {
 		"ok": true,
@@ -899,20 +1242,25 @@ static func _read_text_if_exists(output_path: String) -> Dictionary:
 	}
 
 
+## 要求输出使用 res:// 或 user://；显式提供允许根目录时校验其有效性、路径归属及链接组件，并返回后续操作是否必须执行物理归属检查。
+## [br]
+## @api private
 static func _validate_output_path(output_path: String, options: Dictionary) -> Dictionary:
 	if not (output_path.begins_with("res://") or output_path.begins_with("user://")):
 		return {
 			"ok": false,
 			"error_code": ERR_INVALID_PARAMETER,
-			"error": "输出路径必须使用 res:// 或 user://：%s" % output_path,
+			"error": "The output path must use res:// or user://: %s." % output_path,
 			"enforce_physical_ownership": false,
 		}
 
 	var allowed_roots_report: Dictionary = _read_allowed_roots(options)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-		allowed_roots_report,
-		"ok",
-		false
+	if not (
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			allowed_roots_report,
+			"ok",
+			false
+		)
 	):
 		return {
 			"ok": false,
@@ -920,7 +1268,7 @@ static func _validate_output_path(output_path: String, options: Dictionary) -> D
 			"error": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 				allowed_roots_report,
 				"error",
-				"allowed_roots 无效。"
+				"allowed_roots is invalid."
 			),
 			"enforce_physical_ownership": true,
 		}
@@ -929,12 +1277,7 @@ static func _validate_output_path(output_path: String, options: Dictionary) -> D
 		"supplied",
 		false
 	)
-	var allowed_roots: PackedStringArray = (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(
-			allowed_roots_report,
-			"roots"
-		)
-	)
+	var allowed_roots: PackedStringArray = _GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(allowed_roots_report, "roots")
 	if allowed_roots.is_empty():
 		return {
 			"ok": true,
@@ -944,12 +1287,17 @@ static func _validate_output_path(output_path: String, options: Dictionary) -> D
 		}
 
 	for root_path: String in allowed_roots:
-		if _GF_PATH_TOOLS.is_path_under_root(output_path, root_path, false, false):
+		if _GF_PATH_TOOLS.is_path_under_root(
+			output_path,
+			root_path,
+			false,
+			false
+		):
 			if _path_has_link_component(output_path):
 				return {
 					"ok": false,
 					"error_code": ERR_UNAUTHORIZED,
-					"error": "输出路径包含链接或重解析组件，已拒绝：%s" % output_path,
+					"error": "The output path contains a link or reparse component and was rejected: %s." % output_path,
 					"enforce_physical_ownership": true,
 				}
 			return {
@@ -961,11 +1309,14 @@ static func _validate_output_path(output_path: String, options: Dictionary) -> D
 	return {
 		"ok": false,
 		"error_code": ERR_INVALID_PARAMETER,
-		"error": "输出路径不在允许的生成根目录内：%s" % output_path,
+		"error": "The output path is outside the allowed generation roots: %s." % output_path,
 		"enforce_physical_ownership": true,
 	}
 
 
+## 区分未提供允许根目录与显式空值；接受文本或文本集合，规范化资源根路径并去重，拒绝无效类型、空集合和非资源路径。
+## [br]
+## @api private
 static func _read_allowed_roots(options: Dictionary) -> Dictionary:
 	var roots: PackedStringArray = PackedStringArray()
 	var supplied: bool = options.has("allowed_roots") or options.has(&"allowed_roots")
@@ -976,10 +1327,7 @@ static func _read_allowed_roots(options: Dictionary) -> Dictionary:
 			"roots": roots,
 			"error": "",
 		}
-	var raw_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		options,
-		"allowed_roots"
-	)
+	var raw_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(options, "allowed_roots")
 	if not (
 		raw_value is Array
 		or raw_value is PackedStringArray
@@ -990,7 +1338,7 @@ static func _read_allowed_roots(options: Dictionary) -> Dictionary:
 			"ok": false,
 			"supplied": true,
 			"roots": roots,
-			"error": "allowed_roots 必须是非空的资源根目录集合。",
+			"error": "allowed_roots must be a non-empty collection of resource root directories.",
 		}
 	if raw_value is Array:
 		var raw_root_values: Array = raw_value
@@ -1000,20 +1348,15 @@ static func _read_allowed_roots(options: Dictionary) -> Dictionary:
 					"ok": false,
 					"supplied": true,
 					"roots": roots,
-					"error": "allowed_roots 数组元素必须是 String 或 StringName。",
+					"error": "allowed_roots array entries must be String or StringName values.",
 				}
-	var raw_roots: PackedStringArray = (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(
-			options,
-			"allowed_roots"
-		)
-	)
+	var raw_roots: PackedStringArray = _GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(options, "allowed_roots")
 	if raw_roots.is_empty():
 		return {
 			"ok": false,
 			"supplied": true,
 			"roots": roots,
-			"error": "allowed_roots 提供后不得为空。",
+			"error": "allowed_roots must not be empty when supplied.",
 		}
 	for raw_root: String in raw_roots:
 		var root_path: String = _GF_PATH_TOOLS.normalize_root_path(raw_root)
@@ -1028,7 +1371,7 @@ static func _read_allowed_roots(options: Dictionary) -> Dictionary:
 				"ok": false,
 				"supplied": true,
 				"roots": PackedStringArray(),
-				"error": "allowed_roots 包含无效的资源根目录。",
+				"error": "allowed_roots contains an invalid resource root directory.",
 			}
 		if roots.has(root_path):
 			continue
@@ -1041,6 +1384,9 @@ static func _read_allowed_roots(options: Dictionary) -> Dictionary:
 	}
 
 
+## 打开文件读取长度，无法打开时返回 -1。
+## [br]
+## @api private
 static func _file_size(path: String) -> int:
 	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -1050,6 +1396,9 @@ static func _file_size(path: String) -> int:
 	return size
 
 
+## 重读前后按配置检查物理归属，并核对目标是否仍具有预期存在状态与文本哈希；存在性或内容变化标为冲突，读取和归属失败保留独立错误。
+## [br]
+## @api private
 static func _check_target_baseline(
 	output_path: String,
 	expected_exists: bool,
@@ -1065,7 +1414,7 @@ static func _check_target_baseline(
 			"ok": false,
 			"conflict": false,
 			"error_code": preflight_error,
-			"error": "目标文件的物理所有权在基线复核前失效：%s" % output_path,
+			"error": "Physical ownership of the target file became invalid before baseline verification: %s." % output_path,
 		}
 	var current_exists: bool = _path_entry_exists(output_path)
 	if current_exists != expected_exists:
@@ -1073,7 +1422,7 @@ static func _check_target_baseline(
 			"ok": false,
 			"conflict": true,
 			"error_code": ERR_FILE_ALREADY_IN_USE,
-			"error": "目标文件在保存期间发生创建或删除：%s" % output_path,
+			"error": "The target file was created or deleted during saving: %s." % output_path,
 		}
 	if not current_exists:
 		return {
@@ -1087,10 +1436,14 @@ static func _check_target_baseline(
 			"ok": false,
 			"conflict": true,
 			"error_code": ERR_FILE_ALREADY_IN_USE,
-			"error": "目标文件在保存期间变为非普通文件实体：%s" % output_path,
+			"error": "The target file became an entity that is not a regular file during saving: %s." % output_path,
 		}
 	var current_read: Dictionary = _read_text_if_exists(output_path)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(current_read, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		current_read,
+		"ok",
+		false
+	):
 		return {
 			"ok": false,
 			"conflict": false,
@@ -1102,13 +1455,10 @@ static func _check_target_baseline(
 			"error": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 				current_read,
 				"error",
-				"无法重新读取目标文件。"
+				"Could not read the target file again."
 			),
 		}
-	var current_text: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		current_read,
-		"text"
-	)
+	var current_text: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(current_read, "text")
 	var post_read_error: Error = _get_paths_physical_error(
 		PackedStringArray([output_path]),
 		enforce_physical_ownership
@@ -1118,14 +1468,14 @@ static func _check_target_baseline(
 			"ok": false,
 			"conflict": false,
 			"error_code": post_read_error,
-			"error": "目标文件的物理所有权在基线读取后失效：%s" % output_path,
+			"error": "Physical ownership of the target file became invalid after reading the baseline: %s." % output_path,
 		}
 	if _sha256_text(current_text) != expected_sha256:
 		return {
 			"ok": false,
 			"conflict": true,
 			"error_code": ERR_FILE_ALREADY_IN_USE,
-			"error": "目标文件在保存期间发生内容变化：%s" % output_path,
+			"error": "The target file content changed during saving: %s." % output_path,
 		}
 	return {
 		"ok": true,
@@ -1135,10 +1485,10 @@ static func _check_target_baseline(
 	}
 
 
-static func _ensure_output_directory(
-	output_path: String,
-	enforce_physical_ownership: bool
-) -> Error:
+## 检查目标物理归属后递归创建父目录，成功后再次验证父目录和目标路径；任一步失败即返回错误。
+## [br]
+## @api private
+static func _ensure_output_directory(output_path: String, enforce_physical_ownership: bool) -> Error:
 	var preflight_error: Error = _get_paths_physical_error(
 		PackedStringArray([output_path]),
 		enforce_physical_ownership
@@ -1148,9 +1498,7 @@ static func _ensure_output_directory(
 	var base_dir: String = output_path.get_base_dir()
 	if base_dir.is_empty():
 		return OK
-	var make_directory_error: Error = DirAccess.make_dir_recursive_absolute(
-		ProjectSettings.globalize_path(base_dir)
-	)
+	var make_directory_error: Error = DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(base_dir))
 	if make_directory_error != OK:
 		return make_directory_error
 	return _get_paths_physical_error(
@@ -1159,6 +1507,9 @@ static func _ensure_output_directory(
 	)
 
 
+## 消费一次性的测试路径覆盖值，否则在输出同目录构造含微秒计数后缀的暂存路径；路径是否已被占用由后续步骤检查。
+## [br]
+## @api private
 static func _make_temp_output_path(output_path: String) -> String:
 	if not _test_temp_path_override.is_empty():
 		var overridden_path: String = _test_temp_path_override
@@ -1167,13 +1518,17 @@ static func _make_temp_output_path(output_path: String) -> String:
 	var base_dir: String = output_path.get_base_dir()
 	var file_name: String = output_path.get_file()
 	var suffix: String = ".tmp.%d" % Time.get_ticks_usec()
-	return base_dir.path_join("%s%s" % [file_name, suffix])
-
-
-static func _validate_staging_path(candidate_path: String, output_path: String) -> Dictionary:
-	var normalized_candidate: String = _GF_PATH_TOOLS.normalize_resource_path(
-		candidate_path
+	return base_dir.path_join(
+		"%s%s"
+		% [file_name, suffix]
 	)
+
+
+## 规范化暂存与输出路径，要求暂存位于输出同一目录且不等于输出自身；不在此步骤创建文件或判断占用。
+## [br]
+## @api private
+static func _validate_staging_path(candidate_path: String, output_path: String) -> Dictionary:
+	var normalized_candidate: String = _GF_PATH_TOOLS.normalize_resource_path(candidate_path)
 	var normalized_output: String = _GF_PATH_TOOLS.normalize_resource_path(output_path)
 	if (
 		normalized_candidate.is_empty()
@@ -1188,10 +1543,7 @@ static func _validate_staging_path(candidate_path: String, output_path: String) 
 			"error_code": ERR_INVALID_PARAMETER,
 			"path": "",
 		}
-	if (
-		normalized_candidate == normalized_output
-		or normalized_candidate.get_base_dir() != normalized_output.get_base_dir()
-	):
+	if (normalized_candidate == normalized_output or normalized_candidate.get_base_dir() != normalized_output.get_base_dir()):
 		return {
 			"ok": false,
 			"error_code": ERR_UNAUTHORIZED,
@@ -1204,6 +1556,10 @@ static func _validate_staging_path(candidate_path: String, output_path: String) 
 	}
 
 
+## 反复校验目标基线、暂存内容及原文件快照，再通过备份与重命名完成替换；提交前失败尝试清理和回滚，提交后校验失败仍保留已提交标记，避免把清理错误误报成未写入。
+## 恢复仅使用经过快照验证的文件，冲突或归属异常时保留无法安全处理的现场。
+## [br]
+## @api private
 static func _replace_output_with_temp(
 	output_path: String,
 	temp_path: String,
@@ -1220,10 +1576,12 @@ static func _replace_output_with_temp(
 		_make_temp_output_path("%s.backup" % output_path),
 		output_path
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-		backup_path_report,
-		"ok",
-		false
+	if not (
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			backup_path_report,
+			"ok",
+			false
+		)
 	):
 		var invalid_backup_cleanup_error: Error = _remove_file_if_exists(
 			temp_path,
@@ -1237,17 +1595,12 @@ static func _replace_output_with_temp(
 			ERR_INVALID_PARAMETER
 		) as Error
 		return _make_replace_result(
-			invalid_backup_cleanup_error
-			if invalid_backup_cleanup_error != OK
-			else invalid_backup_error,
+			(invalid_backup_cleanup_error if invalid_backup_cleanup_error != OK else invalid_backup_error),
 			false,
 			false,
 			invalid_backup_cleanup_error != OK
 		)
-	var backup_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		backup_path_report,
-		"path"
-	)
+	var backup_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(backup_path_report, "path")
 	var backup_absolute: String = ProjectSettings.globalize_path(backup_path)
 	var moved_existing: bool = false
 	var target_baseline: Dictionary = _check_target_baseline(
@@ -1256,7 +1609,11 @@ static func _replace_output_with_temp(
 		expected_output_sha256,
 		enforce_physical_ownership
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(target_baseline, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		target_baseline,
+		"ok",
+		false
+	):
 		var baseline_cleanup_error: Error = _remove_file_if_exists(
 			temp_path,
 			enforce_physical_ownership,
@@ -1271,11 +1628,17 @@ static func _replace_output_with_temp(
 		return _make_replace_result(
 			baseline_cleanup_error if baseline_cleanup_error != OK else baseline_error,
 			false,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-				target_baseline,
-				"conflict",
-				true
-			) if baseline_cleanup_error == OK else false,
+			(
+				(
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+						target_baseline,
+						"conflict",
+						true
+					)
+				)
+				if baseline_cleanup_error == OK
+				else false
+			),
 			baseline_cleanup_error != OK
 		)
 	var staged_validation_error: Error = _validate_file_snapshot(
@@ -1299,14 +1662,13 @@ static func _replace_output_with_temp(
 		)
 	var original_snapshot: Dictionary = {}
 	if output_exists:
-		original_snapshot = _capture_original_file_snapshot(
-			output_path,
-			enforce_physical_ownership
-		)
-		if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			original_snapshot,
-			"ok",
-			false
+		original_snapshot = _capture_original_file_snapshot(output_path, enforce_physical_ownership)
+		if not (
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				original_snapshot,
+				"ok",
+				false
+			)
 		):
 			var original_cleanup_error: Error = _remove_file_if_exists(
 				temp_path,
@@ -1314,17 +1676,13 @@ static func _replace_output_with_temp(
 				expected_temp_size,
 				expected_temp_sha256
 			)
-			var original_snapshot_error: Error = (
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-					original_snapshot,
-					"error_code",
-					ERR_FILE_CORRUPT
-				) as Error
-			)
+			var original_snapshot_error: Error = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				original_snapshot,
+				"error_code",
+				ERR_FILE_CORRUPT
+			) as Error
 			return _make_replace_result(
-				original_cleanup_error
-				if original_cleanup_error != OK
-				else original_snapshot_error,
+				(original_cleanup_error if original_cleanup_error != OK else original_snapshot_error),
 				false,
 				false,
 				original_cleanup_error != OK
@@ -1339,15 +1697,19 @@ static func _replace_output_with_temp(
 				expected_temp_sha256
 			)
 			return _make_replace_result(
-				backup_collision_cleanup_error
-				if backup_collision_cleanup_error != OK
-				else ERR_ALREADY_EXISTS,
+				(backup_collision_cleanup_error if backup_collision_cleanup_error != OK else ERR_ALREADY_EXISTS),
 				false,
 				false,
 				backup_collision_cleanup_error != OK
 			)
 		var backup_guard_error: Error = _get_paths_physical_error(
-			PackedStringArray([output_path, temp_path, backup_path]),
+			PackedStringArray(
+				[
+					output_path,
+					temp_path,
+					backup_path,
+				]
+			),
 			enforce_physical_ownership
 		)
 		if backup_guard_error != OK:
@@ -1396,10 +1758,12 @@ static func _replace_output_with_temp(
 			enforce_physical_ownership
 		)
 		if (
-			not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-				moved_output_check,
-				"ok",
-				false
+			not (
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+					moved_output_check,
+					"ok",
+					false
+				)
 			)
 			or backup_snapshot_error != OK
 			or moved_temp_error != OK
@@ -1434,25 +1798,36 @@ static func _replace_output_with_temp(
 				return _make_replace_result(
 					moved_rollback_error,
 					false,
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-						moved_output_check,
-						"conflict",
-						false
-					) or _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-						moved_rollback_result,
-						"conflict",
-						false
+					(
+						_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+							moved_output_check,
+							"conflict",
+							false
+						)
+					)
+					or (
+						_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+							moved_rollback_result,
+							"conflict",
+							false
+						)
 					),
 					true
 				)
 			return _make_replace_result(
 				moved_cleanup_error if moved_cleanup_error != OK else moved_state_error,
 				false,
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-					moved_output_check,
-					"conflict",
-					false
-				) if moved_cleanup_error == OK else false,
+				(
+					(
+						_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+							moved_output_check,
+							"conflict",
+							false
+						)
+					)
+					if moved_cleanup_error == OK
+					else false
+				),
 				moved_cleanup_error != OK
 			)
 
@@ -1476,7 +1851,11 @@ static func _replace_output_with_temp(
 			enforce_physical_ownership
 		)
 	if (
-		not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(final_target_check, "ok", false)
+		not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			final_target_check,
+			"ok",
+			false
+		)
 		or final_temp_error != OK
 		or final_backup_error != OK
 	):
@@ -1511,30 +1890,47 @@ static func _replace_output_with_temp(
 				return _make_replace_result(
 					final_rollback_error,
 					false,
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-						final_target_check,
-						"conflict",
-						false
-					) or _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-						final_rollback_result,
-						"conflict",
-						false
+					(
+						_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+							final_target_check,
+							"conflict",
+							false
+						)
+					)
+					or (
+						_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+							final_rollback_result,
+							"conflict",
+							false
+						)
 					),
 					true
 				)
 		return _make_replace_result(
 			final_cleanup_error if final_cleanup_error != OK else final_state_error,
 			false,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-				final_target_check,
-				"conflict",
-				false
-			) if final_cleanup_error == OK else false,
+			(
+				(
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+						final_target_check,
+						"conflict",
+						false
+					)
+				)
+				if final_cleanup_error == OK
+				else false
+			),
 			final_cleanup_error != OK
 		)
 
 	var replace_guard_error: Error = _get_paths_physical_error(
-		PackedStringArray([output_path, temp_path, backup_path]),
+		PackedStringArray(
+			[
+				output_path,
+				temp_path,
+				backup_path,
+			]
+		),
 		enforce_physical_ownership
 	)
 	if replace_guard_error != OK:
@@ -1582,7 +1978,13 @@ static func _replace_output_with_temp(
 				backup_path
 			)
 		var post_commit_error: Error = _get_paths_physical_error(
-			PackedStringArray([output_path, temp_path, backup_path]),
+			PackedStringArray(
+				[
+					output_path,
+					temp_path,
+					backup_path,
+				]
+			),
 			enforce_physical_ownership
 		)
 		if post_commit_error != OK:
@@ -1593,10 +1995,12 @@ static func _replace_output_with_temp(
 			"",
 			enforce_physical_ownership
 		)
-		if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			consumed_temp_check,
-			"ok",
-			false
+		if not (
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				consumed_temp_check,
+				"ok",
+				false
+			)
 		):
 			return _make_replace_result(
 				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
@@ -1618,10 +2022,12 @@ static func _replace_output_with_temp(
 				"",
 				enforce_physical_ownership
 			)
-			if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-				unused_backup_check,
-				"ok",
-				false
+			if not (
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+					unused_backup_check,
+					"ok",
+					false
+				)
 			):
 				return _make_replace_result(
 					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
@@ -1661,7 +2067,13 @@ static func _replace_output_with_temp(
 		if post_cleanup_error != OK:
 			return _make_replace_result(post_cleanup_error, true)
 		var final_post_commit_guard_error: Error = _get_paths_physical_error(
-			PackedStringArray([output_path, temp_path, backup_path]),
+			PackedStringArray(
+				[
+					output_path,
+					temp_path,
+					backup_path,
+				]
+			),
 			enforce_physical_ownership
 		)
 		if final_post_commit_guard_error != OK:
@@ -1673,10 +2085,12 @@ static func _replace_output_with_temp(
 				"",
 				enforce_physical_ownership
 			)
-			if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-				consumed_path_check,
-				"ok",
-				false
+			if not (
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+					consumed_path_check,
+					"ok",
+					false
+				)
 			):
 				return _make_replace_result(
 					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
@@ -1730,6 +2144,9 @@ static func _replace_output_with_temp(
 	)
 
 
+## 组装替换阶段结果，并将 committed 计入 filesystem_changed。
+## [br]
+## @api private
 static func _make_replace_result(
 	error_code: Error,
 	committed: bool,
@@ -1744,13 +2161,16 @@ static func _make_replace_result(
 	}
 
 
+## 组装回滚阶段的 error_code 与 conflict 结果。
+## [br]
+## @api private
 static func _make_rollback_result(error_code: Error, conflict: bool = false) -> Dictionary:
-	return {
-		"error_code": error_code,
-		"conflict": conflict,
-	}
+	return { "error_code": error_code, "conflict": conflict, }
 
 
+## 仅在目标仍不存在且备份与原文件快照相符时把备份改名回目标；随后复核恢复内容与备份消失状态，不覆盖新出现的目标。
+## [br]
+## @api private
 static func _rollback_backup(
 	backup_path: String,
 	output_path: String,
@@ -1769,7 +2189,11 @@ static func _rollback_backup(
 		"",
 		enforce_physical_ownership
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(output_check, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		output_check,
+		"ok",
+		false
+	):
 		return _make_rollback_result(
 			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 				output_check,
@@ -1802,11 +2226,12 @@ static func _rollback_backup(
 	)
 	if restored_validation_error != OK:
 		return _make_rollback_result(restored_validation_error)
-	return _make_rollback_result(
-		OK if not _path_entry_exists(backup_path) else ERR_FILE_CANT_WRITE
-	)
+	return _make_rollback_result(OK if not _path_entry_exists(backup_path) else ERR_FILE_CANT_WRITE)
 
 
+## 仅删除大小和哈希仍匹配预期的普通文件；拒绝链接、目录和未知实体，缺失路径视为已清理，删除后再次检查归属与路径消失状态。
+## [br]
+## @api private
 static func _remove_file_if_exists(
 	path: String,
 	enforce_physical_ownership: bool,
@@ -1840,9 +2265,7 @@ static func _remove_file_if_exists(
 	)
 	if snapshot_error != OK:
 		return snapshot_error
-	var remove_error: Error = DirAccess.remove_absolute(
-		absolute_path
-	)
+	var remove_error: Error = DirAccess.remove_absolute(absolute_path)
 	if remove_error != OK:
 		return remove_error
 	var post_remove_error: Error = _get_paths_physical_error(
@@ -1854,10 +2277,10 @@ static func _remove_file_if_exists(
 	return OK if not _path_entry_exists(path) else ERR_FILE_CANT_WRITE
 
 
-static func _capture_file_snapshot(
-	path: String,
-	enforce_physical_ownership: bool
-) -> Dictionary:
+## 读取普通暂存文件的字节快照，禁止直接链接，并启用一次性读取后测试钩子。
+## [br]
+## @api private
+static func _capture_file_snapshot(path: String, enforce_physical_ownership: bool) -> Dictionary:
 	return _capture_file_entry_snapshot(
 		path,
 		enforce_physical_ownership,
@@ -1866,10 +2289,10 @@ static func _capture_file_snapshot(
 	)
 
 
-static func _capture_original_file_snapshot(
-	path: String,
-	enforce_physical_ownership: bool
-) -> Dictionary:
+## 捕获原文件的字节快照；兼容未启用物理归属约束时的直接链接，不触发读取后测试钩子。
+## [br]
+## @api private
+static func _capture_original_file_snapshot(path: String, enforce_physical_ownership: bool) -> Dictionary:
 	return _capture_file_entry_snapshot(
 		path,
 		enforce_physical_ownership,
@@ -1878,6 +2301,9 @@ static func _capture_original_file_snapshot(
 	)
 
 
+## 读取文件字节长度、哈希与入口种类，读取前后检查归属及入口类型；是否允许直接链接和触发一次性测试钩子由调用方指定，失败返回带错误的快照。
+## [br]
+## @api private
 static func _capture_file_entry_snapshot(
 	path: String,
 	enforce_physical_ownership: bool,
@@ -1893,9 +2319,7 @@ static func _capture_file_entry_snapshot(
 	var absolute_path: String = ProjectSettings.globalize_path(path)
 	var is_direct_link: bool = _path_component_is_link(absolute_path)
 	if is_direct_link and not allow_legacy_direct_link:
-		return _make_failed_file_entry_snapshot(
-			ERR_UNAUTHORIZED if enforce_physical_ownership else ERR_FILE_CORRUPT
-		)
+		return _make_failed_file_entry_snapshot(ERR_UNAUTHORIZED if enforce_physical_ownership else ERR_FILE_CORRUPT)
 	if DirAccess.dir_exists_absolute(absolute_path) or not FileAccess.file_exists(path):
 		return _make_failed_file_entry_snapshot(ERR_FILE_CORRUPT)
 	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
@@ -1936,6 +2360,9 @@ static func _capture_file_entry_snapshot(
 	}
 
 
+## 创建失败快照的固定字段结构，大小为 -1、hash 与 entry_kind 为空。
+## [br]
+## @api private
 static func _make_failed_file_entry_snapshot(error_code: Error) -> Dictionary:
 	return {
 		"ok": false,
@@ -1946,17 +2373,22 @@ static func _make_failed_file_entry_snapshot(error_code: Error) -> Dictionary:
 	}
 
 
+## 读取当前普通文件快照，并核对预期大小和小写 SHA-256。
+## 快照读取失败时返回其错误码，大小或摘要不匹配时返回 ERR_FILE_CORRUPT。
+## [br]
+## @api private
 static func _validate_file_snapshot(
 	path: String,
 	expected_size: int,
 	expected_sha256: String,
 	enforce_physical_ownership: bool
 ) -> Error:
-	var snapshot: Dictionary = _capture_file_snapshot(
-		path,
-		enforce_physical_ownership
-	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(snapshot, "ok", false):
+	var snapshot: Dictionary = _capture_file_snapshot(path, enforce_physical_ownership)
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		snapshot,
+		"ok",
+		false
+	):
 		return _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 			snapshot,
 			"error_code",
@@ -1965,37 +2397,38 @@ static func _validate_file_snapshot(
 	if (
 		expected_size < 0
 		or expected_sha256.is_empty()
-		or _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			snapshot,
-			"size_bytes",
-			-1
-		) != expected_size
-		or _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-			snapshot,
-			"sha256"
-		) != expected_sha256.to_lower()
+		or (
+			(
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+					snapshot,
+					"size_bytes",
+					-1
+				)
+			)
+			!= expected_size
+		)
+		or ((_GF_VARIANT_ACCESS_SCRIPT.get_option_string(snapshot, "sha256")) != expected_sha256.to_lower())
 	):
 		return ERR_FILE_CORRUPT
 	return OK
 
 
+## 重新捕获文件入口，核对原快照的入口种类、字节长度与哈希；严格归属模式拒绝原快照中的直接链接。
+## [br]
+## @api private
 static func _validate_original_file_snapshot(
 	path: String,
 	expected_snapshot: Dictionary,
 	enforce_physical_ownership: bool
 ) -> Error:
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(expected_snapshot, "ok", false):
-		return ERR_FILE_CORRUPT
-	var expected_entry_kind: StringName = (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-			expected_snapshot,
-			"entry_kind"
-		)
-	)
-	if (
-		expected_entry_kind != _FILE_ENTRY_REGULAR
-		and expected_entry_kind != _FILE_ENTRY_DIRECT_LINK
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		expected_snapshot,
+		"ok",
+		false
 	):
+		return ERR_FILE_CORRUPT
+	var expected_entry_kind: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(expected_snapshot, "entry_kind")
+	if (expected_entry_kind != _FILE_ENTRY_REGULAR and expected_entry_kind != _FILE_ENTRY_DIRECT_LINK):
 		return ERR_FILE_CORRUPT
 	if enforce_physical_ownership and expected_entry_kind == _FILE_ENTRY_DIRECT_LINK:
 		return ERR_UNAUTHORIZED
@@ -2005,38 +2438,43 @@ static func _validate_original_file_snapshot(
 		expected_entry_kind == _FILE_ENTRY_DIRECT_LINK,
 		true
 	)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(snapshot, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		snapshot,
+		"ok",
+		false
+	):
 		return _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 			snapshot,
 			"error_code",
 			ERR_FILE_CORRUPT
 		) as Error
 	if (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-			snapshot,
-			"entry_kind"
-		) != expected_entry_kind
-		or _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			snapshot,
-			"size_bytes",
-			-1
-		) != _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			expected_snapshot,
-			"size_bytes",
-			-1
+		((_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(snapshot, "entry_kind")) != expected_entry_kind)
+		or (
+			(
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+					snapshot,
+					"size_bytes",
+					-1
+				)
+			)
+			!= (
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+					expected_snapshot,
+					"size_bytes",
+					-1
+				)
+			)
 		)
-		or _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-			snapshot,
-			"sha256"
-		) != _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-			expected_snapshot,
-			"sha256"
-		).to_lower()
+		or ((_GF_VARIANT_ACCESS_SCRIPT.get_option_string(snapshot, "sha256")) != (_GF_VARIANT_ACCESS_SCRIPT.get_option_string(expected_snapshot, "sha256").to_lower()))
 	):
 		return ERR_FILE_CORRUPT
 	return OK
 
 
+## 验证原文件快照后移除对应入口，再检查物理归属和路径是否消失；快照校验失败时保持现场。
+## [br]
+## @api private
 static func _remove_original_file_if_exists(
 	path: String,
 	expected_snapshot: Dictionary,
@@ -2062,6 +2500,9 @@ static func _remove_original_file_if_exists(
 	return OK if not _path_entry_exists(path) else ERR_FILE_CANT_WRITE
 
 
+## 联合文件、目录、链接及父目录枚举判断路径占用；父目录枚举启动失败时保守视为已占用。
+## [br]
+## @api private
 static func _path_entry_exists(path: String) -> bool:
 	if path.is_empty():
 		return false
@@ -2092,10 +2533,10 @@ static func _path_entry_exists(path: String) -> bool:
 	return false
 
 
-static func _get_paths_physical_error(
-	paths: PackedStringArray,
-	enforce_physical_ownership: bool
-) -> Error:
+## 启用物理归属约束时拒绝空路径或含链接组件的路径；未启用时直接返回 OK。
+## [br]
+## @api private
+static func _get_paths_physical_error(paths: PackedStringArray, enforce_physical_ownership: bool) -> Error:
 	if not enforce_physical_ownership:
 		return OK
 	for path: String in paths:
@@ -2104,22 +2545,24 @@ static func _get_paths_physical_error(
 	return OK
 
 
+## 从绝对路径向父级逐段检查链接组件，直到根目录或无法继续上溯。
+## [br]
+## @api private
 static func _path_has_link_component(path: String) -> bool:
-	var current: String = _trim_trailing_separators(
-		ProjectSettings.globalize_path(path).replace("\\", "/")
-	)
+	var current: String = _trim_trailing_separators(ProjectSettings.globalize_path(path).replace("\\", "/"))
 	while not current.is_empty():
 		if _path_component_is_link(current):
 			return true
-		var parent: String = _trim_trailing_separators(
-			current.get_base_dir().replace("\\", "/")
-		)
+		var parent: String = _trim_trailing_separators(current.get_base_dir().replace("\\", "/"))
 		if parent.is_empty() or parent == current:
 			break
 		current = parent
 	return false
 
 
+## 通过父目录查询当前路径组件是否为链接；父目录存在但无法打开时保守视为不可信组件。
+## [br]
+## @api private
 static func _path_component_is_link(path: String) -> bool:
 	var normalized: String = _trim_trailing_separators(path.replace("\\", "/"))
 	var parent: String = normalized.get_base_dir()
@@ -2132,41 +2575,65 @@ static func _path_component_is_link(path: String) -> bool:
 	return directory.is_link(component_name)
 
 
+## 移除路径末尾斜线，但保留单字符根路径。
+## [br]
+## @api private
 static func _trim_trailing_separators(path: String) -> String:
 	var result: String = path
 	while result.length() > 1 and result.ends_with("/"):
-		result = result.substr(0, result.length() - 1)
+		result = result.substr(
+			0,
+			result.length() - 1
+		)
 	return result
 
 
+## 设置下一次保存流程在最终替换前消费的测试回调。
+## [br]
+## @api private
 static func _configure_test_before_final_replace(callback: Callable) -> void:
 	_test_before_final_replace = callback
 
 
+## 设置下一次保存流程在最终替换后消费的测试回调。
+## [br]
+## @api private
 static func _configure_test_after_final_replace(callback: Callable) -> void:
 	_test_after_final_replace = callback
 
 
+## 设置下一次允许通知的文件快照读取后消费的测试回调。
+## [br]
+## @api private
 static func _configure_test_after_file_snapshot_read(callback: Callable) -> void:
 	_test_after_file_snapshot_read = callback
 
 
+## 设置下一次 save_text 流程扫描文件系统前消费的观察回调。
+## [br]
+## @api private
 static func _configure_test_scan_filesystem_observer(callback: Callable) -> void:
 	_test_scan_filesystem_observer = callback
 
 
-static func _configure_test_temp_write_failure(
-	error_code: Error = FAILED,
-	failure_count: int = 1
-) -> void:
+## 设置暂存写入故障注入错误码，并将剩余失败次数限制为非负数。
+## [br]
+## @api private
+static func _configure_test_temp_write_failure(error_code: Error = FAILED, failure_count: int = 1) -> void:
 	_test_temp_write_error = error_code
 	_test_temp_write_failures_remaining = maxi(failure_count, 0)
 
 
+## 设置下一次生成暂存路径时消费的测试路径覆盖值。
+## [br]
+## @api private
 static func _configure_test_temp_path_override(temp_path: String) -> void:
 	_test_temp_path_override = temp_path
 
 
+## 将文件写入边界回调、故障计数与暂存路径覆盖复位到默认测试状态。
+## [br]
+## @api private
 static func _reset_test_state() -> void:
 	_test_before_final_replace = Callable()
 	_test_after_final_replace = Callable()
@@ -2177,10 +2644,10 @@ static func _reset_test_state() -> void:
 	_test_temp_path_override = ""
 
 
-static func _scan_filesystem_if_needed(
-	scan_filesystem: bool,
-	observer: Callable = Callable()
-) -> void:
+## 仅在请求扫描时先通知有效 observer，再于 Editor hint 环境调用 EditorFileSystem.scan。
+## [br]
+## @api private
+static func _scan_filesystem_if_needed(scan_filesystem: bool, observer: Callable = Callable()) -> void:
 	if not scan_filesystem:
 		return
 	if observer.is_valid():
@@ -2192,17 +2659,30 @@ static func _scan_filesystem_if_needed(
 		filesystem.scan()
 
 
+## 读取 artifact_owner；字段缺失或空 StringName 时回退到 OWNER_GENERATED。
+## [br]
+## @api private
 static func _read_artifact_owner(options: Dictionary) -> StringName:
-	var raw_owner: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(options, "artifact_owner", OWNER_GENERATED)
+	var raw_owner: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+		options,
+		"artifact_owner",
+		OWNER_GENERATED
+	)
 	if raw_owner == &"":
 		return OWNER_GENERATED
 	return raw_owner
 
 
+## 将文本编码为 UTF-8 字节后计算 SHA-256。
+## [br]
+## @api private
 static func _sha256_text(text: String) -> String:
 	return _sha256_bytes(text.to_utf8_buffer())
 
 
+## 用 HashingContext 计算 SHA-256 十六进制摘要；start 或 update 失败时返回空字符串。
+## [br]
+## @api private
 static func _sha256_bytes(bytes: PackedByteArray) -> String:
 	var context: HashingContext = HashingContext.new()
 	var start_error: Error = context.start(HashingContext.HASH_SHA256)
@@ -2214,6 +2694,9 @@ static func _sha256_bytes(bytes: PackedByteArray) -> String:
 	return context.finish().hex_encode()
 
 
+## 将键转为文本并排序，再按该顺序组装字典并深复制各值。
+## [br]
+## @api private
 static func _sort_dictionary_by_key(data: Dictionary) -> Dictionary:
 	var keys: PackedStringArray = PackedStringArray()
 	for raw_key: Variant in data.keys():
@@ -2221,10 +2704,16 @@ static func _sort_dictionary_by_key(data: Dictionary) -> Dictionary:
 	keys.sort()
 	var result: Dictionary = {}
 	for key: String in keys:
-		result[key] = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(data.get(key), true)
+		result[key] = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
+			data.get(key),
+			true
+		)
 	return result
 
 
+## 将 PackedStringArray 按原顺序复制到普通 Array。
+## [br]
+## @api private
 static func _packed_to_array(values: PackedStringArray) -> Array:
 	var result: Array = []
 	for value: String in values:

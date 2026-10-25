@@ -200,7 +200,7 @@ func to_dict(json_compatible: bool = true) -> Dictionary:
 	return {
 		"profiles": profile_data,
 		"active_profile_id": String(active_profile_id),
-		"custom_data": GFVariantJsonCodec.variant_to_json_compatible(custom_data) if json_compatible else GFVariantData.duplicate_variant(custom_data),
+		"custom_data": (GFVariantJsonCodec.variant_to_json_compatible(custom_data) if json_compatible else GFVariantData.duplicate_variant(custom_data)),
 	}
 
 
@@ -226,21 +226,37 @@ func apply_dict(data: Dictionary, json_compatible: bool = true) -> void:
 		var profile_value: Variant = GFVariantData.get_option_value(profile_data, profile_key)
 		if profile_value is GFInputRemapConfig:
 			var resource_config: GFInputRemapConfig = profile_value
-			set_profile(profile_id, resource_config, true)
+			set_profile(
+				profile_id,
+				resource_config,
+				true
+			)
 		elif profile_value is Dictionary:
 			var config_data: Dictionary = GFVariantData.as_dictionary(profile_value)
 			var restored_config: GFInputRemapConfig = GFInputRemapConfig.from_dict(config_data, json_compatible)
-			set_profile(profile_id, restored_config, false)
+			set_profile(
+				profile_id,
+				restored_config,
+				false
+			)
 
-	var requested_active_id: StringName = GFVariantData.get_option_string_name(data, "active_profile_id", &"")
+	var requested_active_id: StringName = GFVariantData.get_option_string_name(
+		data,
+		"active_profile_id",
+		&""
+	)
 	if requested_active_id != &"" and has_profile(requested_active_id):
 		active_profile_id = requested_active_id
 	else:
 		var ids: PackedStringArray = get_profile_ids()
 		active_profile_id = StringName(ids[0]) if not ids.is_empty() else &""
 
-	var custom_data_value: Variant = GFVariantData.get_option_value(data, "custom_data", {})
-	custom_data_value = GFVariantJsonCodec.json_compatible_to_variant(custom_data_value) if json_compatible else GFVariantData.duplicate_variant(custom_data_value)
+	var custom_data_value: Variant = GFVariantData.get_option_value(
+		data,
+		"custom_data",
+		{}
+	)
+	custom_data_value = (GFVariantJsonCodec.json_compatible_to_variant(custom_data_value) if json_compatible else GFVariantData.duplicate_variant(custom_data_value))
 	custom_data = GFVariantData.as_dictionary(custom_data_value)
 
 
@@ -271,11 +287,18 @@ static func from_dict(data: Dictionary, json_compatible: bool = true) -> GFInput
 ## [br]
 ## @return 新的配置集合。
 func duplicate_bank() -> GFInputProfileBank:
-	return GFInputProfileBank.from_dict(to_dict(false), false)
+	return GFInputProfileBank.from_dict(
+		to_dict(false),
+		false
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 按 profile_id 查找存储键并将对应值收窄为 GFInputRemapConfig。
+## [br]
+## @api private
+## [br]
 func _get_stored_profile(profile_id: StringName) -> GFInputRemapConfig:
 	var key: Variant = _find_profile_key(profile_id)
 	if key == null:
@@ -283,6 +306,10 @@ func _get_stored_profile(profile_id: StringName) -> GFInputRemapConfig:
 	return _variant_to_remap_config(profiles[key])
 
 
+## 优先匹配 StringName profile_id，随后尝试同文本 String 键，未找到返回 null。
+## [br]
+## @api private
+## [br]
 func _find_profile_key(profile_id: StringName) -> Variant:
 	if profiles.has(profile_id):
 		return profile_id
@@ -293,12 +320,20 @@ func _find_profile_key(profile_id: StringName) -> Variant:
 	return null
 
 
+## 配置非空时调用 duplicate_config 生成副本，null 输入返回 null。
+## [br]
+## @api private
+## [br]
 func _duplicate_config(config: GFInputRemapConfig) -> GFInputRemapConfig:
 	if config == null:
 		return null
 	return config.duplicate_config()
 
 
+## 将 Variant 收窄为 GFInputRemapConfig，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_remap_config(value: Variant) -> GFInputRemapConfig:
 	if value is GFInputRemapConfig:
 		var config: GFInputRemapConfig = value

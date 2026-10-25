@@ -16,16 +16,42 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 发现扩展目录并读取 manifest 的目录服务脚本。
+## [br]
+## @api private
 const _GF_EXTENSION_CATALOG_SCRIPT = preload("res://addons/gf/kernel/extension/gf_extension_catalog.gd")
+
+## 规范化扩展根目录和资源路径的辅助脚本。
+## [br]
+## @api private
 const _GF_PATH_TOOLS = preload("res://addons/gf/kernel/core/gf_path_tools.gd")
+
+## 读取快照、错误和签名字段的 Variant 访问辅助脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
+
+## 创建共享 JSON 预算并计算文件签名的辅助脚本。
+## [br]
+## @api private
 const _GF_EXTENSION_JSON_FILE_READER_SCRIPT = preload("res://addons/gf/kernel/extension/gf_extension_json_file_reader.gd")
 
 
 # --- 私有变量 ---
 
+## 最近一次写入的 manifest 发现快照。
+## [br]
+## @api private
 static var _snapshot_cache: Dictionary = {}
+
+## 标记当前是否有可读取的发现快照。
+## [br]
+## @api private
 static var _has_snapshot_cache: bool = false
+
+## 每次写入快照时递增的缓存修订号。
+## [br]
+## @api private
 static var _cache_revision: int = 0
 
 
@@ -49,10 +75,7 @@ static var _cache_revision: int = 0
 ## @return manifest 发现快照。
 ## [br]
 ## @schema return: Dictionary，包含 ok、manifests、manifest_load_errors、manifest_validation_errors、invalid_manifests、external_roots、discovery_roots、signature、signature_hash、revision、manual、manifest_count、valid_manifest_count 和 invalid_manifest_count；错误条目包含 stage、extension_id、source_path 和 errors。
-static func get_snapshot(
-	extra_root_paths: Array[String] = [],
-	options: Dictionary = {}
-) -> Dictionary:
+static func get_snapshot(extra_root_paths: Array[String] = [], options: Dictionary = {}) -> Dictionary:
 	var external_roots: Array[String] = _normalize_extra_root_paths(extra_root_paths)
 	var budget_state: Dictionary = _GF_EXTENSION_JSON_FILE_READER_SCRIPT.make_budget_state(options)
 	var signature: Dictionary = make_discovery_signature(
@@ -60,11 +83,26 @@ static func get_snapshot(
 		options,
 		budget_state
 	)
-	var force_refresh: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "force_refresh", false)
-	if not force_refresh and _has_snapshot_cache and _snapshot_matches_signature(signature):
+	var force_refresh: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"force_refresh",
+		false
+	)
+	if (
+		not force_refresh
+		and _has_snapshot_cache
+		and _snapshot_matches_signature(signature)
+	):
 		return _duplicate_snapshot(_snapshot_cache)
 
-	_store_snapshot(_load_snapshot(external_roots, signature, options, budget_state))
+	_store_snapshot(
+		_load_snapshot(
+			external_roots,
+			signature,
+			options,
+			budget_state
+		)
+	)
 	return _duplicate_snapshot(_snapshot_cache)
 
 
@@ -94,15 +132,18 @@ static func clear_cache() -> void:
 ## @param options: 手动缓存选项。
 ## [br]
 ## @schema options: Dictionary，支持 external_roots，用于绑定手动快照对应的扩展集合根目录。
-static func set_cached_manifests(
-	manifests: Array[GFExtensionManifest],
-	options: Dictionary = {}
-) -> void:
-	var external_roots: Array[String] = _normalize_extra_root_paths(
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(options, "external_roots")
-	)
+static func set_cached_manifests(manifests: Array[GFExtensionManifest], options: Dictionary = {}) -> void:
+	var external_roots: Array[String] = _normalize_extra_root_paths(_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(options, "external_roots"))
 	var signature: Dictionary = make_discovery_signature(external_roots)
-	_store_snapshot(_make_snapshot(manifests, [], external_roots, signature, true))
+	_store_snapshot(
+		_make_snapshot(
+			manifests,
+			[],
+			external_roots,
+			signature,
+			true
+		)
+	)
 
 
 ## 获取当前缓存中的 manifest 读取错误。
@@ -117,11 +158,13 @@ static func set_cached_manifests(
 static func get_cached_manifest_load_errors() -> Array[Dictionary]:
 	if not _has_snapshot_cache:
 		return []
-	return _get_issue_records_from_value(_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		_snapshot_cache,
-		"manifest_load_errors",
-		[]
-	))
+	return _get_issue_records_from_value(
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+			_snapshot_cache,
+			"manifest_load_errors",
+			[]
+		)
+	)
 
 
 ## 获取当前缓存中的 manifest 校验错误。
@@ -136,11 +179,13 @@ static func get_cached_manifest_load_errors() -> Array[Dictionary]:
 static func get_cached_manifest_validation_errors() -> Array[Dictionary]:
 	if not _has_snapshot_cache:
 		return []
-	return _get_issue_records_from_value(_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		_snapshot_cache,
-		"manifest_validation_errors",
-		[]
-	))
+	return _get_issue_records_from_value(
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+			_snapshot_cache,
+			"manifest_validation_errors",
+			[]
+		)
+	)
 
 
 ## 生成当前 manifest 发现签名。
@@ -201,6 +246,9 @@ static func make_discovery_signature(
 
 # --- 私有/辅助方法 ---
 
+## 复制目录加载选项并共享本次 JSON 预算状态，收集 manifests 及目录最后加载错误后构造非手动快照。
+## [br]
+## @api private
 static func _load_snapshot(
 	external_roots: Array[String],
 	signature: Dictionary,
@@ -209,14 +257,20 @@ static func _load_snapshot(
 ) -> Dictionary:
 	var catalog_options: Dictionary = options.duplicate(true)
 	catalog_options["json_budget_state"] = budget_state
-	var manifests: Array[GFExtensionManifest] = _GF_EXTENSION_CATALOG_SCRIPT.load_all_manifests(
-		external_roots,
-		catalog_options
-	)
+	var manifests: Array[GFExtensionManifest] = _GF_EXTENSION_CATALOG_SCRIPT.load_all_manifests(external_roots, catalog_options)
 	var load_errors: Array[Dictionary] = _GF_EXTENSION_CATALOG_SCRIPT.get_last_manifest_load_errors()
-	return _make_snapshot(manifests, load_errors, external_roots, signature, false)
+	return _make_snapshot(
+		manifests,
+		load_errors,
+		external_roots,
+		signature,
+		false
+	)
 
 
+## 复制 manifest 资源并分别汇总加载与语义校验问题，计算有效及无效数量；新快照 revision 为零，缓存存储阶段再赋正式版本。
+## [br]
+## @api private
 static func _make_snapshot(
 	manifests: Array[GFExtensionManifest],
 	load_errors: Array[Dictionary],
@@ -227,10 +281,7 @@ static func _make_snapshot(
 	var snapshot_manifests: Array[GFExtensionManifest] = _duplicate_manifest_array(manifests)
 	var load_issue_records: Array[Dictionary] = _make_manifest_load_issue_records(load_errors)
 	var validation_issue_records: Array[Dictionary] = _make_manifest_validation_issue_records(snapshot_manifests)
-	var invalid_manifest_records: Array[Dictionary] = _merge_issue_records(
-		load_issue_records,
-		validation_issue_records
-	)
+	var invalid_manifest_records: Array[Dictionary] = _merge_issue_records(load_issue_records, validation_issue_records)
 	var valid_manifest_count: int = snapshot_manifests.size() - validation_issue_records.size()
 	if valid_manifest_count < 0:
 		valid_manifest_count = 0
@@ -252,6 +303,9 @@ static func _make_snapshot(
 	}
 
 
+## 递增本进程缓存版本，复制快照并写入该版本后整体替换缓存，最后标记已有缓存。
+## [br]
+## @api private
 static func _store_snapshot(snapshot: Dictionary) -> void:
 	_cache_revision += 1
 	var stored_snapshot: Dictionary = _duplicate_snapshot(snapshot)
@@ -260,12 +314,18 @@ static func _store_snapshot(snapshot: Dictionary) -> void:
 	_has_snapshot_cache = true
 
 
+## 仅当当前 hash 非空且与缓存中的 signature_hash 相同时返回 true。
+## [br]
+## @api private
 static func _snapshot_matches_signature(signature: Dictionary) -> bool:
 	var current_hash: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(signature, "hash")
 	var cached_hash: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(_snapshot_cache, "signature_hash")
 	return not current_hash.is_empty() and current_hash == cached_hash
 
 
+## 以 GF 内置扩展目录开头，按输入顺序追加去重后的外部根目录。
+## [br]
+## @api private
 static func _make_discovery_roots(external_roots: Array[String]) -> Array[String]:
 	var roots: Array[String] = [_GF_EXTENSION_CATALOG_SCRIPT.EXTENSIONS_PATH]
 	for root_path: String in external_roots:
@@ -275,6 +335,9 @@ static func _make_discovery_roots(external_roots: Array[String]) -> Array[String
 	return roots
 
 
+## 规范化外部扩展根目录，并移除与 GF 内置根目录相同的项。
+## [br]
+## @api private
 static func _normalize_extra_root_paths(root_paths: Array[String]) -> Array[String]:
 	var result: Array[String] = []
 	var normalized_paths: PackedStringArray = _GF_PATH_TOOLS.normalize_root_paths(PackedStringArray(root_paths))
@@ -285,19 +348,40 @@ static func _normalize_extra_root_paths(root_paths: Array[String]) -> Array[Stri
 	return result
 
 
+## 深复制快照容器并重建 manifest 副本与类型化集合，补齐计数默认值；部分字典字段随后由共享访问器重新取出，不承诺所有字段完全脱离源引用。
+## [br]
+## @api private
 static func _duplicate_snapshot(snapshot: Dictionary) -> Dictionary:
 	var result: Dictionary = snapshot.duplicate(true)
-	result["manifests"] = _duplicate_manifest_array(_get_manifest_array_from_value(
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(snapshot, "manifests", [])
-	))
+	result["manifests"] = _duplicate_manifest_array(
+		_get_manifest_array_from_value(
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+				snapshot,
+				"manifests",
+				[]
+			)
+		)
+	)
 	result["manifest_load_errors"] = _get_load_errors_from_value(
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(snapshot, "manifest_load_errors", [])
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+			snapshot,
+			"manifest_load_errors",
+			[]
+		)
 	)
 	result["manifest_validation_errors"] = _get_issue_records_from_value(
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(snapshot, "manifest_validation_errors", [])
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+			snapshot,
+			"manifest_validation_errors",
+			[]
+		)
 	)
 	result["invalid_manifests"] = _get_issue_records_from_value(
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(snapshot, "invalid_manifests", [])
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
+			snapshot,
+			"invalid_manifests",
+			[]
+		)
 	)
 	result["external_roots"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(snapshot, "external_roots")
 	result["discovery_roots"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(snapshot, "discovery_roots")
@@ -320,6 +404,9 @@ static func _duplicate_snapshot(snapshot: Dictionary) -> Dictionary:
 	return result
 
 
+## 跳过 null 项，并为其余 manifest 调用 duplicate_manifest() 后返回新数组。
+## [br]
+## @api private
 static func _duplicate_manifest_array(manifests: Array[GFExtensionManifest]) -> Array[GFExtensionManifest]:
 	var result: Array[GFExtensionManifest] = []
 	for manifest: GFExtensionManifest in manifests:
@@ -329,6 +416,9 @@ static func _duplicate_manifest_array(manifests: Array[GFExtensionManifest]) -> 
 	return result
 
 
+## 仅当 Variant 是 Array 时筛选并返回其中的 GFExtensionManifest 项。
+## [br]
+## @api private
 static func _get_manifest_array_from_value(value: Variant) -> Array[GFExtensionManifest]:
 	var result: Array[GFExtensionManifest] = []
 	if not (value is Array):
@@ -342,22 +432,33 @@ static func _get_manifest_array_from_value(value: Variant) -> Array[GFExtensionM
 	return result
 
 
+## 将 Variant 转交给 issue record 转换器读取为字典数组。
+## [br]
+## @api private
 static func _get_load_errors_from_value(value: Variant) -> Array[Dictionary]:
 	return _get_issue_records_from_value(value)
 
 
+## 将读取错误转换为 stage 为 load 的 issue record。
+## [br]
+## @api private
 static func _make_manifest_load_issue_records(load_errors: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for load_error: Dictionary in load_errors:
-		result.append(_make_issue_record(
-			"load",
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(load_error, "extension_id"),
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string(load_error, "source_path"),
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(load_error, "errors")
-		))
+		result.append(
+			_make_issue_record(
+				"load",
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_string(load_error, "extension_id"),
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_string(load_error, "source_path"),
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(load_error, "errors")
+			)
+		)
 	return result
 
 
+## 跳过 null manifest，并为存在校验错误的实例构造 validation issue record。
+## [br]
+## @api private
 static func _make_manifest_validation_issue_records(manifests: Array[GFExtensionManifest]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for manifest: GFExtensionManifest in manifests:
@@ -366,19 +467,21 @@ static func _make_manifest_validation_issue_records(manifests: Array[GFExtension
 		var errors: Array[String] = manifest.get_validation_errors()
 		if errors.is_empty():
 			continue
-		result.append(_make_issue_record(
-			"validation",
-			manifest.id,
-			manifest.source_path,
-			errors
-		))
+		result.append(
+			_make_issue_record(
+				"validation",
+				manifest.id,
+				manifest.source_path,
+				errors
+			)
+		)
 	return result
 
 
-static func _merge_issue_records(
-	first_records: Array[Dictionary],
-	second_records: Array[Dictionary]
-) -> Array[Dictionary]:
+## 深复制第一组与第二组 issue record 并按原组内顺序连接。
+## [br]
+## @api private
+static func _merge_issue_records(first_records: Array[Dictionary], second_records: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for first_record: Dictionary in first_records:
 		result.append(first_record.duplicate(true))
@@ -387,6 +490,9 @@ static func _merge_issue_records(
 	return result
 
 
+## 仅转换 Array 中的 Dictionary 项，并用其字段重新构造 issue record。
+## [br]
+## @api private
 static func _get_issue_records_from_value(value: Variant) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if not (value is Array):
@@ -396,15 +502,20 @@ static func _get_issue_records_from_value(value: Variant) -> Array[Dictionary]:
 	for item: Variant in values:
 		if item is Dictionary:
 			var issue: Dictionary = item
-			result.append(_make_issue_record(
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_string(issue, "stage"),
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_string(issue, "extension_id"),
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_string(issue, "source_path"),
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(issue, "errors")
-			))
+			result.append(
+				_make_issue_record(
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(issue, "stage"),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(issue, "extension_id"),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(issue, "source_path"),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(issue, "errors")
+				)
+			)
 	return result
 
 
+## 组装 stage、扩展 ID、来源路径和错误数组字段。
+## [br]
+## @api private
 static func _make_issue_record(
 	stage: String,
 	extension_id: String,

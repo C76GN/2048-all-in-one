@@ -28,6 +28,10 @@ const DEFAULT_MAX_ATTEMPT_MULTIPLIER: int = 12
 ## @since 7.0.0
 const DEFAULT_MAX_RANDOM_ATTEMPTS: int = 65536
 
+## 判定法线长度和 basis 轴退化时使用的容差。
+## [br]
+## @api private
+## [br]
 const _EPSILON: float = 0.000001
 
 
@@ -59,11 +63,22 @@ static func sample_heightfield(
 	options: Dictionary = {}
 ) -> Dictionary:
 	if heightfield == null or not heightfield.is_valid():
-		return _make_failure_result(area, count, options, "heightfield must be valid.")
+		return _make_failure_result(
+			area,
+			count,
+			options,
+			"heightfield must be valid."
+		)
 
 	var height_provider: Callable = Callable(heightfield, "sample_world")
 	var normal_provider: Callable = Callable(heightfield, "sample_normal_world")
-	return sample(area, count, height_provider, normal_provider, options)
+	return sample(
+		area,
+		count,
+		height_provider,
+		normal_provider,
+		options
+	)
 
 
 ## 将候选 X/Z 点投射到高度场并生成散布 Transform。
@@ -89,11 +104,21 @@ static func sample_heightfield_points(
 	options: Dictionary = {}
 ) -> Dictionary:
 	if heightfield == null or not heightfield.is_valid():
-		return _make_failure_result(Rect2(), points.size(), options, "heightfield must be valid.")
+		return _make_failure_result(
+			Rect2(),
+			points.size(),
+			options,
+			"heightfield must be valid."
+		)
 
 	var height_provider: Callable = Callable(heightfield, "sample_world")
 	var normal_provider: Callable = Callable(heightfield, "sample_normal_world")
-	return sample_points(points, height_provider, normal_provider, options)
+	return sample_points(
+		points,
+		height_provider,
+		normal_provider,
+		options
+	)
 
 
 ## 在 X/Z 区域中随机生成候选点并采样散布 Transform。
@@ -124,15 +149,28 @@ static func sample(
 	normal_provider: Callable = Callable(),
 	options: Dictionary = {}
 ) -> Dictionary:
-	var validation_error: String = _get_random_input_error(area, count, height_provider)
+	var validation_error: String = _get_random_input_error(
+		area,
+		count,
+		height_provider
+	)
 	if not validation_error.is_empty():
-		return _make_failure_result(area, count, options, validation_error)
+		return _make_failure_result(
+			area,
+			count,
+			options,
+			validation_error
+		)
 
 	var settings: Dictionary = _make_settings(options)
 	var target_count: int = maxi(count, 0)
 	var max_attempts: int = _get_random_max_attempts(target_count, settings)
 	var rng: GFDeterministicRandom = GFDeterministicRandom.from_seed(
-		GFVariantData.get_option_int(settings, "seed", 0)
+		GFVariantData.get_option_int(
+			settings,
+			"seed",
+			0
+		)
 	)
 	var transforms: Array[Transform3D] = []
 	var sampled_points: PackedVector3Array = PackedVector3Array()
@@ -164,7 +202,11 @@ static func sample(
 			var _normal_appended: bool = sampled_normals.append(_get_candidate_normal(candidate_result))
 			continue
 
-		match GFVariantData.get_option_string(candidate_result, "rejection", "invalid"):
+		match GFVariantData.get_option_string(
+			candidate_result,
+			"rejection",
+			"invalid"
+		):
 			"height":
 				rejected_height_count += 1
 			"slope":
@@ -213,13 +255,29 @@ static func sample_points(
 	options: Dictionary = {}
 ) -> Dictionary:
 	if not height_provider.is_valid():
-		return _make_failure_result(Rect2(), points.size(), options, "height_provider must be valid.")
+		return _make_failure_result(
+			Rect2(),
+			points.size(),
+			options,
+			"height_provider must be valid."
+		)
 
 	var settings: Dictionary = _make_settings(options)
-	var max_points: int = GFVariantData.get_option_int(options, "max_points", 0)
-	var target_count: int = points.size() if max_points <= 0 else mini(max_points, points.size())
+	var max_points: int = GFVariantData.get_option_int(
+		options,
+		"max_points",
+		0
+	)
+	var target_count: int = points.size() if max_points <= 0 else mini(
+		max_points,
+		points.size()
+	)
 	var rng: GFDeterministicRandom = GFDeterministicRandom.from_seed(
-		GFVariantData.get_option_int(settings, "seed", 0)
+		GFVariantData.get_option_int(
+			settings,
+			"seed",
+			0
+		)
 	)
 	var transforms: Array[Transform3D] = []
 	var sampled_points: PackedVector3Array = PackedVector3Array()
@@ -251,7 +309,11 @@ static func sample_points(
 			var _normal_appended: bool = sampled_normals.append(_get_candidate_normal(candidate_result))
 			continue
 
-		match GFVariantData.get_option_string(candidate_result, "rejection", "invalid"):
+		match GFVariantData.get_option_string(
+			candidate_result,
+			"rejection",
+			"invalid"
+		):
 			"height":
 				rejected_height_count += 1
 			"slope":
@@ -297,7 +359,15 @@ static func to_json_compatible_report(report: Dictionary, options: Dictionary = 
 
 # --- 私有/辅助方法 ---
 
-static func _get_random_input_error(area: Rect2, count: int, height_provider: Callable) -> String:
+## 校验目标数非负、回调有效、区域有限且宽高为正。
+## [br]
+## @api private
+## [br]
+static func _get_random_input_error(
+	area: Rect2,
+	count: int,
+	height_provider: Callable
+) -> String:
 	if count < 0:
 		return "count must be greater than or equal to 0."
 	if not height_provider.is_valid():
@@ -309,30 +379,78 @@ static func _get_random_input_error(area: Rect2, count: int, height_provider: Ca
 	return ""
 
 
+## 解析采样配置，规范化高度、坡度、朝向、缩放范围和尝试预算。
+## [br]
+## @api private
+## [br]
 static func _make_settings(options: Dictionary) -> Dictionary:
-	var height_min: float = _get_height_limit(options, "height_min", -INF)
-	var height_max: float = _get_height_limit(options, "height_max", INF)
+	var height_min: float = _get_height_limit(
+		options,
+		"height_min",
+		-INF
+	)
+	var height_max: float = _get_height_limit(
+		options,
+		"height_max",
+		INF
+	)
 	if height_max < height_min:
 		var old_height_min: float = height_min
 		height_min = height_max
 		height_max = old_height_min
 
-	var slope_min: float = clampf(_get_finite_option_float(options, "slope_min", 0.0), 0.0, 1.0)
-	var slope_max: float = clampf(_get_finite_option_float(options, "slope_max", 1.0), 0.0, 1.0)
+	var slope_min: float = clampf(
+		_get_finite_option_float(
+			options,
+			"slope_min",
+			0.0
+		),
+		0.0,
+		1.0
+	)
+	var slope_max: float = clampf(
+		_get_finite_option_float(
+			options,
+			"slope_max",
+			1.0
+		),
+		0.0,
+		1.0
+	)
 	if slope_max < slope_min:
 		var old_slope_min: float = slope_min
 		slope_min = slope_max
 		slope_max = old_slope_min
 
-	var yaw_min: float = _get_finite_option_float(options, "yaw_min", 0.0)
-	var yaw_max: float = _get_finite_option_float(options, "yaw_max", TAU)
+	var yaw_min: float = _get_finite_option_float(
+		options,
+		"yaw_min",
+		0.0
+	)
+	var yaw_max: float = _get_finite_option_float(
+		options,
+		"yaw_max",
+		TAU
+	)
 	if yaw_max < yaw_min:
 		var old_yaw_min: float = yaw_min
 		yaw_min = yaw_max
 		yaw_max = old_yaw_min
 
-	var raw_scale_min: Vector3 = _get_non_negative_scale(_get_scale_option(options, "scale_min", Vector3.ONE))
-	var raw_scale_max: Vector3 = _get_non_negative_scale(_get_scale_option(options, "scale_max", Vector3.ONE))
+	var raw_scale_min: Vector3 = _get_non_negative_scale(
+		_get_scale_option(
+			options,
+			"scale_min",
+			Vector3.ONE
+		)
+	)
+	var raw_scale_max: Vector3 = _get_non_negative_scale(
+		_get_scale_option(
+			options,
+			"scale_max",
+			Vector3.ONE
+		)
+	)
 	var scale_min: Vector3 = Vector3(
 		minf(raw_scale_min.x, raw_scale_max.x),
 		minf(raw_scale_min.y, raw_scale_max.y),
@@ -352,9 +470,17 @@ static func _make_settings(options: Dictionary) -> Dictionary:
 		max_random_attempts = DEFAULT_MAX_RANDOM_ATTEMPTS
 
 	return {
-		"seed": GFVariantData.get_option_int(options, "seed", 0),
+		"seed": GFVariantData.get_option_int(
+			options,
+			"seed",
+			0
+		),
 		"max_attempt_multiplier": maxi(
-			GFVariantData.get_option_int(options, "max_attempt_multiplier", DEFAULT_MAX_ATTEMPT_MULTIPLIER),
+			GFVariantData.get_option_int(
+				options,
+				"max_attempt_multiplier",
+				DEFAULT_MAX_ATTEMPT_MULTIPLIER
+			),
 			1
 		),
 		"max_random_attempts": max_random_attempts,
@@ -367,12 +493,28 @@ static func _make_settings(options: Dictionary) -> Dictionary:
 		"scale_min": scale_min,
 		"scale_max": scale_max,
 		"scale_axis_mode": _get_scale_axis_mode(options),
-		"y_offset": _get_finite_option_float(options, "y_offset", 0.0),
-		"align_to_normal": GFVariantData.get_option_bool(options, "align_to_normal", true),
-		"vertical_scale": _get_finite_option_float(options, "vertical_scale", 1.0),
+		"y_offset": _get_finite_option_float(
+			options,
+			"y_offset",
+			0.0
+		),
+		"align_to_normal": GFVariantData.get_option_bool(
+			options,
+			"align_to_normal",
+			true
+		),
+		"vertical_scale": _get_finite_option_float(
+			options,
+			"vertical_scale",
+			1.0
+		),
 	}
 
 
+## 以目标数量乘尝试倍率计算预算，并限制在最大随机尝试次数内。
+## [br]
+## @api private
+## [br]
 static func _get_random_max_attempts(target_count: int, settings: Dictionary) -> int:
 	if target_count <= 0:
 		return 0
@@ -394,11 +536,19 @@ static func _get_random_max_attempts(target_count: int, settings: Dictionary) ->
 	return target_count * attempt_multiplier
 
 
+## 执行整数除法并截去小数部分。
+## [br]
+## @api private
+## [br]
 static func _divide_truncated(numerator: int, denominator: int) -> int:
 	@warning_ignore("integer_division")
 	return numerator / denominator
 
 
+## 查询候选高度和法线，筛选配置范围并生成朝向、缩放及变换报告。
+## [br]
+## @api private
+## [br]
 static func _evaluate_candidate(
 	candidate_point: Vector2,
 	height_provider: Callable,
@@ -406,14 +556,34 @@ static func _evaluate_candidate(
 	settings: Dictionary,
 	rng: GFDeterministicRandom
 ) -> Dictionary:
-	var height_sample: Dictionary = _call_height_provider(height_provider, candidate_point.x, candidate_point.y)
-	if not GFVariantData.get_option_bool(height_sample, "ok", false):
+	var height_sample: Dictionary = _call_height_provider(
+		height_provider,
+		candidate_point.x,
+		candidate_point.y
+	)
+	if not GFVariantData.get_option_bool(
+		height_sample,
+		"ok",
+		false
+	):
 		return _make_candidate_rejection("height")
 
-	var height: float = GFVariantData.get_option_float(height_sample, "height", 0.0)
+	var height: float = GFVariantData.get_option_float(
+		height_sample,
+		"height",
+		0.0
+	)
 	if (
-		height < GFVariantData.get_option_float(settings, "height_min", -INF)
-		or height > GFVariantData.get_option_float(settings, "height_max", INF)
+		height < GFVariantData.get_option_float(
+			settings,
+			"height_min",
+			-INF
+		)
+		or height > GFVariantData.get_option_float(
+			settings,
+			"height_max",
+			INF
+		)
 	):
 		return _make_candidate_rejection("height")
 
@@ -421,29 +591,57 @@ static func _evaluate_candidate(
 		normal_provider,
 		candidate_point.x,
 		candidate_point.y,
-		GFVariantData.get_option_float(settings, "vertical_scale", 1.0)
+		GFVariantData.get_option_float(
+			settings,
+			"vertical_scale",
+			1.0
+		)
 	)
 	var slope: float = _normal_to_slope(normal)
 	if (
-		slope < GFVariantData.get_option_float(settings, "slope_min", 0.0)
-		or slope > GFVariantData.get_option_float(settings, "slope_max", 1.0)
+		slope < GFVariantData.get_option_float(
+			settings,
+			"slope_min",
+			0.0
+		)
+		or slope > GFVariantData.get_option_float(
+			settings,
+			"slope_max",
+			1.0
+		)
 	):
 		return _make_candidate_rejection("slope")
 
 	var yaw: float = rng.next_float_range(
-		GFVariantData.get_option_float(settings, "yaw_min", 0.0),
-		GFVariantData.get_option_float(settings, "yaw_max", TAU)
+		GFVariantData.get_option_float(
+			settings,
+			"yaw_min",
+			0.0
+		),
+		GFVariantData.get_option_float(
+			settings,
+			"yaw_max",
+			TAU
+		)
 	)
 	var scale_value: Vector3 = _get_random_scale(settings, rng)
 	var position: Vector3 = Vector3(
 		candidate_point.x,
-		height + GFVariantData.get_option_float(settings, "y_offset", 0.0),
+		height + GFVariantData.get_option_float(
+			settings,
+			"y_offset",
+			0.0
+		),
 		candidate_point.y
 	)
 	var basis: Basis = _make_surface_basis(
 		normal,
 		yaw,
-		GFVariantData.get_option_bool(settings, "align_to_normal", true)
+		GFVariantData.get_option_bool(
+			settings,
+			"align_to_normal",
+			true
+		)
 	)
 	basis = basis.scaled(scale_value)
 	return {
@@ -455,7 +653,15 @@ static func _evaluate_candidate(
 	}
 
 
-static func _call_height_provider(height_provider: Callable, world_x: float, world_z: float) -> Dictionary:
+## 调用高度回调并仅接受有限 int 或 float 结果。
+## [br]
+## @api private
+## [br]
+static func _call_height_provider(
+	height_provider: Callable,
+	world_x: float,
+	world_z: float
+) -> Dictionary:
 	var value: Variant = height_provider.call(world_x, world_z)
 	if value is int or value is float:
 		var height: float = GFVariantData.to_float(value, NAN)
@@ -464,6 +670,10 @@ static func _call_height_provider(height_provider: Callable, world_x: float, wor
 	return { "ok": false, "height": NAN }
 
 
+## 调用有效法线回调并归一化有限向量；缺失或无效结果回退到 UP。
+## [br]
+## @api private
+## [br]
 static func _call_normal_provider(
 	normal_provider: Callable,
 	world_x: float,
@@ -473,7 +683,11 @@ static func _call_normal_provider(
 	if not normal_provider.is_valid():
 		return Vector3.UP
 
-	var value: Variant = normal_provider.call(world_x, world_z, vertical_scale)
+	var value: Variant = normal_provider.call(
+		world_x,
+		world_z,
+		vertical_scale
+	)
 	if value is Vector3:
 		var normal: Vector3 = value
 		if _is_finite_vector3(normal) and normal.length_squared() > _EPSILON:
@@ -481,11 +695,23 @@ static func _call_normal_provider(
 	return Vector3.UP
 
 
+## 委托 GFHeightfield3D 将表面法线转换为归一化坡度。
+## [br]
+## @api private
+## [br]
 static func _normal_to_slope(normal: Vector3) -> float:
 	return GFHeightfield3D.normal_to_slope(normal)
 
 
-static func _make_surface_basis(normal: Vector3, yaw: float, align_to_normal: bool) -> Basis:
+## 用可选表面法线作为 up 轴，并按 yaw 构造稳定的正交表面基。
+## [br]
+## @api private
+## [br]
+static func _make_surface_basis(
+	normal: Vector3,
+	yaw: float,
+	align_to_normal: bool
+) -> Basis:
 	var up: Vector3 = normal.normalized() if align_to_normal and normal.length_squared() > _EPSILON else Vector3.UP
 	var yaw_forward: Vector3 = Vector3.FORWARD.rotated(Vector3.UP, yaw).normalized()
 	var right: Vector3 = yaw_forward.cross(up)
@@ -495,9 +721,17 @@ static func _make_surface_basis(normal: Vector3, yaw: float, align_to_normal: bo
 
 	right = right.normalized()
 	var forward: Vector3 = up.cross(right).normalized()
-	return Basis(right, up, -forward)
+	return Basis(
+		right,
+		up,
+		-forward
+	)
 
 
+## 组装成功采样报告并汇总接受数量、尝试耗尽状态及各类拒绝数量。
+## [br]
+## @api private
+## [br]
 static func _make_success_result(
 	area: Rect2,
 	target_count: int,
@@ -519,7 +753,11 @@ static func _make_success_result(
 		"accepted_count": transforms.size(),
 		"attempt_count": attempt_count,
 		"max_attempts": max_attempts,
-		"seed": GFVariantData.get_option_int(settings, "seed", 0),
+		"seed": GFVariantData.get_option_int(
+			settings,
+			"seed",
+			0
+		),
 		"transforms": transforms,
 		"points": points,
 		"normals": normals,
@@ -530,7 +768,16 @@ static func _make_success_result(
 	}
 
 
-static func _make_failure_result(area: Rect2, target_count: int, options: Dictionary, error: String) -> Dictionary:
+## 组装空结果失败报告，并规范化目标数量及保留随机种子。
+## [br]
+## @api private
+## [br]
+static func _make_failure_result(
+	area: Rect2,
+	target_count: int,
+	options: Dictionary,
+	error: String
+) -> Dictionary:
 	return {
 		"ok": false,
 		"error": error,
@@ -539,7 +786,11 @@ static func _make_failure_result(area: Rect2, target_count: int, options: Dictio
 		"accepted_count": 0,
 		"attempt_count": 0,
 		"max_attempts": 0,
-		"seed": GFVariantData.get_option_int(options, "seed", 0),
+		"seed": GFVariantData.get_option_int(
+			options,
+			"seed",
+			0
+		),
 		"transforms": [],
 		"points": PackedVector3Array(),
 		"normals": PackedVector3Array(),
@@ -550,6 +801,10 @@ static func _make_failure_result(area: Rect2, target_count: int, options: Dictio
 	}
 
 
+## 创建带拒绝原因及默认姿态字段的未接受候选报告。
+## [br]
+## @api private
+## [br]
 static func _make_candidate_rejection(reason: String) -> Dictionary:
 	return {
 		"accepted": false,
@@ -560,34 +815,70 @@ static func _make_candidate_rejection(reason: String) -> Dictionary:
 	}
 
 
+## 从候选报告读取 accepted 标志。
+## [br]
+## @api private
+## [br]
 static func _candidate_is_accepted(candidate_result: Dictionary) -> bool:
-	return GFVariantData.get_option_bool(candidate_result, "accepted", false)
+	return GFVariantData.get_option_bool(
+		candidate_result,
+		"accepted",
+		false
+	)
 
 
+## 读取候选 Transform3D；字段类型不符时返回单位变换。
+## [br]
+## @api private
+## [br]
 static func _get_candidate_transform(candidate_result: Dictionary) -> Transform3D:
-	var value: Variant = GFVariantData.get_option_value(candidate_result, "transform", Transform3D.IDENTITY)
+	var value: Variant = GFVariantData.get_option_value(
+		candidate_result,
+		"transform",
+		Transform3D.IDENTITY
+	)
 	if value is Transform3D:
 		var transform: Transform3D = value
 		return transform
 	return Transform3D.IDENTITY
 
 
+## 读取候选 Vector3 位置；字段类型不符时返回零向量。
+## [br]
+## @api private
+## [br]
 static func _get_candidate_position(candidate_result: Dictionary) -> Vector3:
-	var value: Variant = GFVariantData.get_option_value(candidate_result, "position", Vector3.ZERO)
+	var value: Variant = GFVariantData.get_option_value(
+		candidate_result,
+		"position",
+		Vector3.ZERO
+	)
 	if value is Vector3:
 		var position: Vector3 = value
 		return position
 	return Vector3.ZERO
 
 
+## 读取候选 Vector3 法线；字段类型不符时返回 UP。
+## [br]
+## @api private
+## [br]
 static func _get_candidate_normal(candidate_result: Dictionary) -> Vector3:
-	var value: Variant = GFVariantData.get_option_value(candidate_result, "normal", Vector3.UP)
+	var value: Variant = GFVariantData.get_option_value(
+		candidate_result,
+		"normal",
+		Vector3.UP
+	)
 	if value is Vector3:
 		var normal: Vector3 = value
 		return normal
 	return Vector3.UP
 
 
+## 用全部有限二维点计算最小轴对齐包围矩形，没有有效点时返回空矩形。
+## [br]
+## @api private
+## [br]
 static func _make_points_area(points: PackedVector2Array) -> Rect2:
 	var found_finite_point: bool = false
 	var min_point: Vector2 = Vector2.ZERO
@@ -608,18 +899,45 @@ static func _make_points_area(points: PackedVector2Array) -> Rect2:
 		max_point.y = maxf(max_point.y, point.y)
 	if not found_finite_point:
 		return Rect2()
-	return Rect2(min_point, max_point - min_point)
+	return Rect2(
+		min_point,
+		max_point - min_point
+	)
 
 
-static func _get_height_limit(options: Dictionary, key: String, default_value: float) -> float:
-	var value: float = GFVariantData.get_option_float(options, key, default_value)
+## 读取高度边界；仅 NaN 会回退默认值，允许无穷作为开区间端点。
+## [br]
+## @api private
+## [br]
+static func _get_height_limit(
+	options: Dictionary,
+	key: String,
+	default_value: float
+) -> float:
+	var value: float = GFVariantData.get_option_float(
+		options,
+		key,
+		default_value
+	)
 	if is_nan(value):
 		return default_value
 	return value
 
 
-static func _get_scale_option(options: Dictionary, key: String, default_value: Vector3) -> Vector3:
-	var value: Variant = GFVariantData.get_option_value(options, key, default_value)
+## 读取有限 Vector3 或有限标量缩放，标量扩展为三轴相同值。
+## [br]
+## @api private
+## [br]
+static func _get_scale_option(
+	options: Dictionary,
+	key: String,
+	default_value: Vector3
+) -> Vector3:
+	var value: Variant = GFVariantData.get_option_value(
+		options,
+		key,
+		default_value
+	)
 	if value is Vector3:
 		var vector: Vector3 = value
 		if _is_finite_vector3(vector):
@@ -631,6 +949,10 @@ static func _get_scale_option(options: Dictionary, key: String, default_value: V
 	return default_value
 
 
+## 将缩放向量的每个分量下限夹到零。
+## [br]
+## @api private
+## [br]
 static func _get_non_negative_scale(value: Vector3) -> Vector3:
 	return Vector3(
 		maxf(value.x, 0.0),
@@ -639,6 +961,10 @@ static func _get_non_negative_scale(value: Vector3) -> Vector3:
 	)
 
 
+## 将整数或文本缩放轴模式解析为枚举，未知输入回退到 UNIFORM。
+## [br]
+## @api private
+## [br]
 static func _get_scale_axis_mode(options: Dictionary) -> GFTransform3DMath.ScaleAxisMode:
 	var value: Variant = GFVariantData.get_option_value(
 		options,
@@ -667,6 +993,10 @@ static func _get_scale_axis_mode(options: Dictionary) -> GFTransform3DMath.Scale
 	return GFTransform3DMath.ScaleAxisMode.UNIFORM
 
 
+## 解析 free、lock_xy/xy、lock_xz/xz 和 lock_yz/yz 文本别名。
+## [br]
+## @api private
+## [br]
 static func _scale_axis_mode_from_text(value: String) -> GFTransform3DMath.ScaleAxisMode:
 	match value.strip_edges().to_lower():
 		"free":
@@ -681,8 +1011,20 @@ static func _scale_axis_mode_from_text(value: String) -> GFTransform3DMath.Scale
 			return GFTransform3DMath.ScaleAxisMode.UNIFORM
 
 
-static func _get_scale_setting(settings: Dictionary, key: String, default_value: Vector3) -> Vector3:
-	var value: Variant = GFVariantData.get_option_value(settings, key, default_value)
+## 读取有限 Vector3 缩放设置；缺失或类型无效时使用默认向量。
+## [br]
+## @api private
+## [br]
+static func _get_scale_setting(
+	settings: Dictionary,
+	key: String,
+	default_value: Vector3
+) -> Vector3:
+	var value: Variant = GFVariantData.get_option_value(
+		settings,
+		key,
+		default_value
+	)
 	if value is Vector3:
 		var scale_value: Vector3 = value
 		if _is_finite_vector3(scale_value):
@@ -690,52 +1032,113 @@ static func _get_scale_setting(settings: Dictionary, key: String, default_value:
 	return default_value
 
 
+## 从规范化设置字典读取缩放轴模式。
+## [br]
+## @api private
+## [br]
 static func _get_scale_axis_mode_setting(settings: Dictionary) -> GFTransform3DMath.ScaleAxisMode:
 	return _get_scale_axis_mode(settings)
 
 
+## 生成模式相关权重，并在设置的最小与最大缩放间插值。
+## [br]
+## @api private
+## [br]
 static func _get_random_scale(settings: Dictionary, rng: GFDeterministicRandom) -> Vector3:
 	var mode: GFTransform3DMath.ScaleAxisMode = _get_scale_axis_mode_setting(settings)
 	var weight: Vector3 = _get_random_scale_weight(mode, rng)
 	return GFTransform3DMath.interpolate_scale(
-		_get_scale_setting(settings, "scale_min", Vector3.ONE),
-		_get_scale_setting(settings, "scale_max", Vector3.ONE),
+		_get_scale_setting(
+			settings,
+			"scale_min",
+			Vector3.ONE
+		),
+		_get_scale_setting(
+			settings,
+			"scale_max",
+			Vector3.ONE
+		),
 		weight,
 		mode
 	)
 
 
-static func _get_random_scale_weight(
-	mode: GFTransform3DMath.ScaleAxisMode,
-	rng: GFDeterministicRandom
-) -> Vector3:
+## 只为独立缩放轴消耗随机数；锁定轴的占位分量由 interpolate_scale 再复制。
+## LOCK_YZ 使用 y 权重同时驱动 Y/Z，因此此处 z=0 不表示最终 Z 缩放为零。
+## [br]
+## @api private
+static func _get_random_scale_weight(mode: GFTransform3DMath.ScaleAxisMode, rng: GFDeterministicRandom) -> Vector3:
 	match mode:
 		GFTransform3DMath.ScaleAxisMode.FREE:
-			return Vector3(rng.next_float_unit(), rng.next_float_unit(), rng.next_float_unit())
+			return Vector3(
+				rng.next_float_unit(),
+				rng.next_float_unit(),
+				rng.next_float_unit()
+			)
 		GFTransform3DMath.ScaleAxisMode.LOCK_XY:
-			return Vector3(rng.next_float_unit(), 0.0, rng.next_float_unit())
+			return Vector3(
+				rng.next_float_unit(),
+				0.0,
+				rng.next_float_unit()
+			)
 		GFTransform3DMath.ScaleAxisMode.LOCK_XZ:
-			return Vector3(rng.next_float_unit(), rng.next_float_unit(), 0.0)
+			return Vector3(
+				rng.next_float_unit(),
+				rng.next_float_unit(),
+				0.0
+			)
 		GFTransform3DMath.ScaleAxisMode.LOCK_YZ:
-			return Vector3(rng.next_float_unit(), rng.next_float_unit(), 0.0)
+			return Vector3(
+				rng.next_float_unit(),
+				rng.next_float_unit(),
+				0.0
+			)
 		_:
 			return Vector3.ONE * rng.next_float_unit()
 
 
-static func _get_finite_option_float(options: Dictionary, key: String, default_value: float) -> float:
-	var value: float = GFVariantData.get_option_float(options, key, default_value)
+## 读取浮点选项，并在结果非有限时回退到默认值。
+## [br]
+## @api private
+## [br]
+static func _get_finite_option_float(
+	options: Dictionary,
+	key: String,
+	default_value: float
+) -> float:
+	var value: float = GFVariantData.get_option_float(
+		options,
+		key,
+		default_value
+	)
 	if not _is_finite_float(value):
 		return default_value
 	return value
 
 
+## 判断浮点值既不是 NaN 也不是正负无穷。
+## [br]
+## @api private
+## [br]
 static func _is_finite_float(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)
 
 
+## 判断二维向量的两个分量是否均为有限浮点值。
+## [br]
+## @api private
+## [br]
 static func _is_finite_vector2(value: Vector2) -> bool:
 	return _is_finite_float(value.x) and _is_finite_float(value.y)
 
 
+## 判断三维向量的三个分量是否均为有限浮点值。
+## [br]
+## @api private
+## [br]
 static func _is_finite_vector3(value: Vector3) -> bool:
-	return _is_finite_float(value.x) and _is_finite_float(value.y) and _is_finite_float(value.z)
+	return (
+		_is_finite_float(value.x)
+		and _is_finite_float(value.y)
+		and _is_finite_float(value.z)
+	)

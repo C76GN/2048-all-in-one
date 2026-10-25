@@ -16,10 +16,29 @@ const GFExtensionSettingsBase = preload("res://addons/gf/kernel/extension/gf_ext
 
 # --- 私有变量 ---
 
+## 最近一次安装中未能创建的贡献原因。
+## [br]
+## @api private
+var _setup_issues: Array[String] = []
+
+## 保留 setup() 成功注册的扩展实例，供 cleanup() 逐个注销。
+## [br]
+## @api private
 var _document_extensions: Array[GLTFDocumentExtension] = []
 
 
 # --- 公共方法 ---
+
+## 返回本次安装失败原因，不把跳过贡献报告为完整应用。
+## [br]
+## @api framework_internal
+## [br]
+## @layer kernel/editor
+## [br]
+## @return: 安装失败原因副本。
+func get_setup_issues() -> Array[String]:
+	return _setup_issues.duplicate()
+
 
 ## 注册当前启用扩展声明的 GLTFDocumentExtension。
 ## [br]
@@ -27,6 +46,7 @@ var _document_extensions: Array[GLTFDocumentExtension] = []
 ## [br]
 ## @layer kernel/editor
 func setup() -> void:
+	_setup_issues.clear()
 	cleanup()
 	for extension_path: String in GFExtensionSettingsBase.get_enabled_gltf_document_extension_paths():
 		_register_document_extension(extension_path)
@@ -46,21 +66,30 @@ func cleanup() -> void:
 
 # --- 私有/辅助方法 ---
 
+## 加载并实例化指定路径的 GLTFDocumentExtension；失败时记录错误并跳过注册。
+## 成功实例会注册到 GLTFDocument，并保存到本工具的实例列表中。
+## [br]
+## @api private
 func _register_document_extension(script_path: String) -> void:
 	var extension_script: Script = _load_script(script_path)
 	if extension_script == null or not extension_script.can_instantiate():
-		push_error("[GF Framework] glTF 文档扩展脚本加载失败：%s" % script_path)
+		_setup_issues.append("gltf:load_failed:%s" % script_path)
+		push_error("[GFPluginGltfDocumentTools][plugin_gltf_document_tools.extension_load_failed] Could not load the glTF document extension script: %s." % script_path)
 		return
 
 	var document_extension: GLTFDocumentExtension = _instantiate_document_extension(extension_script)
 	if document_extension == null:
-		push_error("[GF Framework] glTF 文档扩展实例化失败：%s" % script_path)
+		_setup_issues.append("gltf:instantiation_failed:%s" % script_path)
+		push_error("[GFPluginGltfDocumentTools][plugin_gltf_document_tools.extension_instantiation_failed] Could not instantiate the glTF document extension: %s." % script_path)
 		return
 
 	GLTFDocument.register_gltf_document_extension(document_extension)
 	_document_extensions.append(document_extension)
 
 
+## 加载路径对应的资源，仅在结果是 Script 时返回脚本。
+## [br]
+## @api private
 func _load_script(script_path: String) -> Script:
 	var resource: Resource = load(script_path)
 	if resource is Script:
@@ -69,6 +98,9 @@ func _load_script(script_path: String) -> Script:
 	return null
 
 
+## 调用脚本的 new()，并仅返回 GLTFDocumentExtension 类型的实例。
+## [br]
+## @api private
 func _instantiate_document_extension(script: Script) -> GLTFDocumentExtension:
 	var instance: Variant = script.call("new")
 	if instance is GLTFDocumentExtension:

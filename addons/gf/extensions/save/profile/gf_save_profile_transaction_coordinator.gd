@@ -24,10 +24,7 @@ extends GFUtility
 ## @param previous_profile_id: 提交前活动 Profile；首次激活时为空。
 ## [br]
 ## @param current_profile_id: 提交后活动 Profile。
-signal active_profile_changed(
-	previous_profile_id: StringName,
-	current_profile_id: StringName
-)
+signal active_profile_changed(previous_profile_id: StringName, current_profile_id: StringName)
 
 ## 任一事务进入稳定终态时发出。
 ## [br]
@@ -40,6 +37,12 @@ signal transaction_completed(result: GFSaveProfileTransactionResult)
 
 
 # --- 常量 ---
+
+## 在事务进入 domain 前隔离并限制调用方元数据。
+## [br]
+## @api private
+## [br]
+const _REQUEST_SNAPSHOT_SCRIPT = preload("res://addons/gf/extensions/save/profile/gf_save_request_snapshot.gd")
 
 ## Domain 尚未建立活动身份。
 ## [br]
@@ -76,39 +79,187 @@ const DOMAIN_STATE_RECONCILIATION_REQUIRED: StringName = &"reconciliation_requir
 ## @since 11.0.0
 const DOMAIN_STATE_DISPOSED: StringName = &"disposed"
 
+## 恢复激活阶段的事务阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_ACTIVATE_LOAD: StringName = &"activate_load"
+
+## Profile 切换期间刷新源 Profile 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_SOURCE_FLUSH: StringName = &"source_flush"
+
+## Profile 切换期间读取目标 Profile 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_TARGET_LOAD: StringName = &"target_load"
+
+## 恢复流程写入保存文档的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_RECOVERY_SAVE: StringName = &"recovery_save"
+
+## 恢复流程刷新源 Profile 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_RECOVERY_SOURCE_FLUSH: StringName = &"recovery_source_flush"
+
+## 恢复流程执行 Storage reset 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_RECOVERY_RESET: StringName = &"recovery_reset"
+
+## 恢复流程写入目标 Profile 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_RECOVERY_TARGET_SAVE: StringName = &"recovery_target_save"
+
+## section mutation 前刷新当前文档的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_MUTATION_FLUSH: StringName = &"mutation_flush"
+
+## section mutation 排队等待应用的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_MUTATION_QUEUED: StringName = &"mutation_queued"
+
+## 应用 section mutation 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_MUTATION_APPLY: StringName = &"mutation_apply"
+
+## 写入 section mutation 结果的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_MUTATION_SAVE: StringName = &"mutation_save"
+
+## 读取文档以执行显式 reconciliation 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _STAGE_RECONCILE_LOAD: StringName = &"reconcile_load"
+
+## profile result evidence 中错误文本的最大字符数。
+## [br]
+## @api private
+## [br]
 const _MAX_PROFILE_RESULT_EVIDENCE_ERROR_LENGTH: int = 2_048
 
 
 # --- 私有变量 ---
 
+## 负责 Profile 实际读写操作的 Utility。
+## [br]
+## @api private
+## [br]
 var _profile_utility: GFSaveProfileUtility = null
+
+## 标记 Profile Utility 是否由调用方显式注入。
+## [br]
+## @api private
+## [br]
 var _profile_utility_explicit: bool = false
+
+## 按 Profile ID 索引的托管 Profile 记录。
+## [br]
+## @api private
+## [br]
 var _profiles: Dictionary = {}
+
+## 按 domain ID 索引的共享 Provider domain 状态。
+## [br]
+## @api private
+## [br]
 var _domains: Dictionary = {}
+
+## Profile ID 到其 Provider domain ID 的索引。
+## [br]
+## @api private
+## [br]
 var _domain_id_by_profile: Dictionary = {}
+
+## 按 Lease ID 索引的恢复记录。
+## [br]
+## @api private
+## [br]
 var _recovery_records: Dictionary = {}
+
+## 按 Lease ID 索引的 reconciliation 记录。
+## [br]
+## @api private
+## [br]
 var _reconcile_records: Dictionary = {}
+
+## 下一个 Provider domain 使用的递增 ID。
+## [br]
+## @api private
+## [br]
 var _next_domain_id: int = 1
+
+## 下一个事务使用的递增 ID。
+## [br]
+## @api private
+## [br]
 var _next_transaction_id: int = 1
+
+## 下一个恢复或 reconciliation Lease 使用的递增 ID。
+## [br]
+## @api private
+## [br]
 var _next_lease_id: int = 1
+
+## 标记 Coordinator 是否已释放。
+## [br]
+## @api private
+## [br]
 var _disposed: bool = false
+
+## 标记是否已请求在安全时机执行释放。
+## [br]
+## @api private
+## [br]
 var _dispose_requested: bool = false
+
+## 标记是否接受新的事务 admission。
+## [br]
+## @api private
+## [br]
 var _admission_open: bool = true
+
+## 当前通知回调嵌套深度。
+## [br]
+## @api private
+## [br]
 var _notification_depth: int = 0
+
+## 当前事务处理嵌套深度。
+## [br]
+## @api private
+## [br]
 var _processing_depth: int = 0
+
+## 等待异步处理的 Provider domain ID 队列。
+## [br]
+## @api private
+## [br]
 var _pending_domain_ids: PackedInt64Array = PackedInt64Array()
+
+## 等待 Coordinator 完成 quiesce 的异步完成对象。
+## [br]
+## @api private
+## [br]
 var _quiesce_completion: GFAsyncCompletion = null
 
 
@@ -120,7 +271,7 @@ func _init() -> void:
 	ignore_time_scale = true
 
 
-# --- GF 生命周期方法 ---
+# --- 公共方法 ---
 
 ## 声明底层 Save Profile Utility 依赖。
 ## [br]
@@ -160,14 +311,10 @@ func ready() -> void:
 func begin_activation(_scope: GFAsyncScope) -> GFAsyncCompletion:
 	var completion: GFAsyncCompletion = GFAsyncCompletion.new()
 	if _disposed or _profile_utility == null:
-		var _failed: bool = completion.fail(
-			"GFSaveProfileUtility must be configured before transaction activation."
-		)
+		var _failed: bool = completion.fail("GFSaveProfileUtility must be configured before transaction activation.")
 		return completion
 	if _quiesce_completion != null:
-		var _failed_quiesced: bool = completion.fail(
-			"Save Profile transaction coordinator cannot reactivate after quiesce."
-		)
+		var _failed_quiesced: bool = completion.fail("Save Profile transaction coordinator cannot reactivate after quiesce.")
 		return completion
 	_admission_open = true
 	var _succeeded: bool = completion.succeed()
@@ -245,8 +392,6 @@ func release_dependencies() -> void:
 	super.release_dependencies()
 
 
-# --- 公共方法 ---
-
 ## 显式注入底层 Profile Utility，供 standalone 场景与测试使用。
 ## [br]
 ## @api public
@@ -256,10 +401,12 @@ func release_dependencies() -> void:
 ## @param profile_utility: 已配置的底层 Profile Utility。
 ## [br]
 ## @return 当前 Coordinator；输入无效或已有受管 Profile 时返回 null。
-func setup(
-	profile_utility: GFSaveProfileUtility
-) -> GFSaveProfileTransactionCoordinator:
-	if _disposed or profile_utility == null or not _profiles.is_empty():
+func setup(profile_utility: GFSaveProfileUtility) -> GFSaveProfileTransactionCoordinator:
+	if (
+		_disposed
+		or profile_utility == null
+		or not _profiles.is_empty()
+	):
 		return null
 	_profile_utility_explicit = true
 	_set_profile_utility(profile_utility)
@@ -282,17 +429,18 @@ func setup(
 ## @return 底层注册报告，附加 managed 与 provider_domain_id 字段。
 ## [br]
 ## @schema return: GFValidationReportDictionary-compatible report with managed and provider_domain_id fields.
-func register_profile(
-	profile: GFSaveProfile,
-	migrations: GFSaveMigrationRegistry = null
-) -> Dictionary:
+func register_profile(profile: GFSaveProfile, migrations: GFSaveMigrationRegistry = null) -> Dictionary:
 	if _profile_utility == null:
 		return _make_registration_failure(
 			profile,
 			&"profile_utility_unconfigured",
 			"GFSaveProfileUtility must be configured before managed registration."
 		)
-	if not _admission_open or _disposed or _notification_depth > 0:
+	if (
+		not _admission_open
+		or _disposed
+		or _notification_depth > 0
+	):
 		return _make_registration_failure(
 			profile,
 			&"coordinator_busy",
@@ -301,36 +449,30 @@ func register_profile(
 	if profile == null:
 		return _profile_utility.register_profile(profile, migrations)
 	var topology_check: Dictionary = _inspect_registration_topology(profile.providers)
-	if not GFVariantData.get_option_bool(topology_check, "ok", false):
+	if not GFVariantData.get_option_bool(
+		topology_check,
+		"ok",
+		false
+	):
 		return _make_registration_failure(
 			profile,
 			GFVariantData.get_option_string_name(topology_check, "kind"),
 			GFVariantData.get_option_string(topology_check, "error")
 		)
 	var report: Dictionary = _profile_utility.register_profile(profile, migrations)
-	if not GFVariantData.get_option_bool(report, "registered", false):
+	if not GFVariantData.get_option_bool(
+		report,
+		"registered",
+		false
+	):
 		return report
-	var descriptor: Dictionary = (
-		_profile_utility.get_profile_descriptor_for_manager_for_framework(
-			profile.profile_id
-		)
-	)
-	var permit: RefCounted = _profile_utility.claim_profile_management_for_framework(
-		profile.profile_id,
-		self
-	)
+	var descriptor: Dictionary = _profile_utility.get_profile_descriptor_for_manager_for_framework(profile.profile_id)
+	var permit: RefCounted = _profile_utility.claim_profile_management_for_framework(profile.profile_id, self)
 	if descriptor.is_empty() or permit == null:
 		if permit != null:
-			var _rolled_back_managed: bool = (
-				_profile_utility.unregister_profile_for_manager_for_framework(
-					profile.profile_id,
-					permit
-				)
-			)
+			var _rolled_back_managed: bool = _profile_utility.unregister_profile_for_manager_for_framework(profile.profile_id, permit)
 		else:
-			var _rolled_back_registration: bool = _profile_utility.unregister_profile(
-				profile.profile_id
-			)
+			var _rolled_back_registration: bool = _profile_utility.unregister_profile(profile.profile_id)
 		return _make_registration_failure(
 			profile,
 			&"management_claim_failed",
@@ -343,10 +485,7 @@ func register_profile(
 		GFVariantData.get_option_int(topology_check, "matching_domain_id")
 	)
 	if domain == null:
-		var _released: bool = _profile_utility.release_profile_management_for_framework(
-			profile.profile_id,
-			permit
-		)
+		var _released: bool = _profile_utility.release_profile_management_for_framework(profile.profile_id, permit)
 		var _unregistered: bool = _profile_utility.unregister_profile(profile.profile_id)
 		return _make_registration_failure(
 			profile,
@@ -381,10 +520,7 @@ func unregister_profile(profile_id: StringName) -> bool:
 		or domain.reconcile_lease != null
 	):
 		return false
-	if not _profile_utility.unregister_profile_for_manager_for_framework(
-		profile_id,
-		profile.permit
-	):
+	if not (_profile_utility.unregister_profile_for_manager_for_framework(profile_id, profile.permit)):
 		return false
 	_invalidate_recovery_leases(domain)
 	var _profile_erased: bool = _profiles.erase(profile_id)
@@ -431,16 +567,8 @@ func get_domain_state_snapshot(profile_id: StringName) -> Dictionary:
 		"profile_ids": _string_name_array_to_packed(domain.profile_ids),
 		"domain_generation": domain.domain_generation,
 		"transaction_epoch": domain.transaction_epoch,
-		"transaction_id": (
-			domain.current_transaction.operation.get_transaction_id()
-			if domain.current_transaction != null
-			else 0
-		),
-		"reconcile_lease_id": (
-			domain.reconcile_lease.get_lease_id()
-			if domain.reconcile_lease != null
-			else 0
-		),
+		"transaction_id": (domain.current_transaction.operation.get_transaction_id() if domain.current_transaction != null else 0),
+		"reconcile_lease_id": (domain.reconcile_lease.get_lease_id() if domain.reconcile_lease != null else 0),
 		"quiescing": not _admission_open,
 		"disposed": _disposed,
 	}
@@ -471,6 +599,23 @@ func activate_profile(
 	context: Dictionary = {},
 	metadata: Dictionary = {}
 ) -> GFSaveProfileTransactionOperation:
+	var snapshot: Dictionary = _REQUEST_SNAPSHOT_SCRIPT.capture(
+		{},
+		context,
+		metadata
+	)
+	if snapshot.is_empty():
+		return _reject_transaction(
+			GFSaveProfileTransactionOperation.OPERATION_ACTIVATE,
+			&"",
+			profile_id,
+			GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+			ERR_INVALID_PARAMETER,
+			"Request metadata must be bounded pure data.",
+			_STAGE_ACTIVATE_LOAD
+		)
+	context = GFVariantData.as_dictionary(snapshot.get("context"))
+	metadata = GFVariantData.as_dictionary(snapshot.get("result_metadata"))
 	var profile: ManagedProfile = _get_profile(profile_id)
 	var domain: DomainState = _get_domain_for_profile(profile_id)
 	var admission: Dictionary = _get_domain_admission_failure(domain)
@@ -525,7 +670,11 @@ func activate_profile(
 	)
 	transaction.context = context.duplicate(true)
 	transaction.stage = _STAGE_ACTIVATE_LOAD
-	_start_strict_load(domain, transaction, profile_id)
+	_start_strict_load(
+		domain,
+		transaction,
+		profile_id
+	)
 	return transaction.operation
 
 
@@ -551,6 +700,23 @@ func switch_profile(
 	context: Dictionary = {},
 	metadata: Dictionary = {}
 ) -> GFSaveProfileTransactionOperation:
+	var snapshot: Dictionary = _REQUEST_SNAPSHOT_SCRIPT.capture(
+		{},
+		context,
+		metadata
+	)
+	if snapshot.is_empty():
+		return _reject_transaction(
+			GFSaveProfileTransactionOperation.OPERATION_SWITCH,
+			&"",
+			target_profile_id,
+			GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+			ERR_INVALID_PARAMETER,
+			"Request metadata must be bounded pure data.",
+			_STAGE_SOURCE_FLUSH
+		)
+	context = GFVariantData.as_dictionary(snapshot.get("context"))
+	metadata = GFVariantData.as_dictionary(snapshot.get("result_metadata"))
 	var target: ManagedProfile = _get_profile(target_profile_id)
 	var domain: DomainState = _get_domain_for_profile(target_profile_id)
 	var source_id: StringName = domain.active_profile_id if domain != null else &""
@@ -598,7 +764,11 @@ func switch_profile(
 			metadata
 		)
 	var source: ManagedProfile = _get_profile(source_id)
-	if source == null or not source.save_enabled or not target.load_enabled:
+	if (
+		source == null
+		or not source.save_enabled
+		or not target.load_enabled
+	):
 		return _reject_transaction(
 			GFSaveProfileTransactionOperation.OPERATION_SWITCH,
 			source_id,
@@ -618,7 +788,11 @@ func switch_profile(
 	)
 	transaction.context = context.duplicate(true)
 	transaction.stage = _STAGE_SOURCE_FLUSH
-	_start_flush(domain, transaction, source_id)
+	_start_flush(
+		domain,
+		transaction,
+		source_id
+	)
 	return transaction.operation
 
 
@@ -633,10 +807,7 @@ func switch_profile(
 ## @param request: 当前 Provider 状态的保存请求；null 表示空元数据。
 ## [br]
 ## @return 类型化 bootstrap 操作；拒绝不会 claim lease 或 request。
-func bootstrap_profile(
-	lease: GFSaveProfileRecoveryLease,
-	request: GFSaveProfileRequest = null
-) -> GFSaveProfileTransactionOperation:
+func bootstrap_profile(lease: GFSaveProfileRecoveryLease, request: GFSaveProfileRequest = null) -> GFSaveProfileTransactionOperation:
 	return _start_recovery_save(
 		GFSaveProfileTransactionOperation.OPERATION_BOOTSTRAP,
 		GFSaveProfileRecoveryLease.REASON_MISSING,
@@ -656,10 +827,7 @@ func bootstrap_profile(
 ## @param request: 当前 Provider 状态的保存请求；null 表示空元数据。
 ## [br]
 ## @return 类型化 adopt 操作；拒绝不会 claim lease 或 request。
-func adopt_profile(
-	lease: GFSaveProfileRecoveryLease,
-	request: GFSaveProfileRequest = null
-) -> GFSaveProfileTransactionOperation:
+func adopt_profile(lease: GFSaveProfileRecoveryLease, request: GFSaveProfileRequest = null) -> GFSaveProfileTransactionOperation:
 	return _start_recovery_save(
 		GFSaveProfileTransactionOperation.OPERATION_ADOPT,
 		GFSaveProfileRecoveryLease.REASON_CORRUPT,
@@ -682,10 +850,7 @@ func adopt_profile(
 ## @param request: 目标保存的一次性请求；null 表示空元数据。
 ## [br]
 ## @return 类型化 bootstrap-and-switch 操作；边界拒绝不会 claim lease 或 request。
-func bootstrap_and_switch_profile(
-	lease: GFSaveProfileRecoveryLease,
-	request: GFSaveProfileRequest = null
-) -> GFSaveProfileTransactionOperation:
+func bootstrap_and_switch_profile(lease: GFSaveProfileRecoveryLease, request: GFSaveProfileRequest = null) -> GFSaveProfileTransactionOperation:
 	return _start_switch_recovery(
 		GFSaveProfileTransactionOperation.OPERATION_BOOTSTRAP_AND_SWITCH,
 		GFSaveProfileRecoveryLease.REASON_MISSING,
@@ -710,10 +875,7 @@ func bootstrap_and_switch_profile(
 ## @param request: 目标保存的一次性请求；null 表示空元数据。
 ## [br]
 ## @return 类型化 adopt-and-switch 操作；边界拒绝不会 claim lease 或 request。
-func adopt_and_switch_profile(
-	lease: GFSaveProfileRecoveryLease,
-	request: GFSaveProfileRequest = null
-) -> GFSaveProfileTransactionOperation:
+func adopt_and_switch_profile(lease: GFSaveProfileRecoveryLease, request: GFSaveProfileRequest = null) -> GFSaveProfileTransactionOperation:
 	return _start_switch_recovery(
 		GFSaveProfileTransactionOperation.OPERATION_ADOPT_AND_SWITCH,
 		GFSaveProfileRecoveryLease.REASON_CORRUPT,
@@ -733,10 +895,7 @@ func adopt_and_switch_profile(
 ## @param request: 一次性候选与元数据请求。
 ## [br]
 ## @return 类型化 mutate-and-persist 操作；边界拒绝不会 claim request。
-func mutate_and_persist(
-	profile_id: StringName,
-	request: GFSaveProfileMutationRequest
-) -> GFSaveProfileTransactionOperation:
+func mutate_and_persist(profile_id: StringName, request: GFSaveProfileMutationRequest) -> GFSaveProfileTransactionOperation:
 	var profile: ManagedProfile = _get_profile(profile_id)
 	var domain: DomainState = _get_domain_for_profile(profile_id)
 	var admission: Dictionary = _get_domain_admission_failure(domain)
@@ -779,7 +938,11 @@ func mutate_and_persist(
 			_STAGE_MUTATION_FLUSH
 		)
 	var request_check: Dictionary = _validate_mutation_request(profile, request)
-	if not GFVariantData.get_option_bool(request_check, "ok", false):
+	if not GFVariantData.get_option_bool(
+		request_check,
+		"ok",
+		false
+	):
 		return _reject_transaction(
 			GFSaveProfileTransactionOperation.OPERATION_MUTATE_AND_PERSIST,
 			profile_id,
@@ -815,7 +978,11 @@ func mutate_and_persist(
 	transaction.document_metadata = _get_dictionary_claim(claim, "document_metadata")
 	transaction.mutation_records = _get_dictionary_array_claim(claim, "mutations")
 	transaction.stage = _STAGE_MUTATION_FLUSH
-	_start_flush(domain, transaction, profile_id)
+	_start_flush(
+		domain,
+		transaction,
+		profile_id
+	)
 	return transaction.operation
 
 
@@ -833,22 +1000,15 @@ func mutate_and_persist(
 ## @param request: 一次性 reconcile context 与结果元数据。
 ## [br]
 ## @return 类型化 reconcile 操作。
-func reconcile_profile(
-	lease: GFSaveProfileReconcileLease,
-	request: GFSaveProfileReconcileRequest = null
-) -> GFSaveProfileTransactionOperation:
+func reconcile_profile(lease: GFSaveProfileReconcileLease, request: GFSaveProfileReconcileRequest = null) -> GFSaveProfileTransactionOperation:
 	var record: Dictionary = _get_reconcile_record(lease)
-	var profile_id: StringName = (
-		lease.get_reconcile_profile_id()
-		if lease != null
-		else &""
-	)
-	var domain: DomainState = (
-		_get_domain(lease.get_domain_id())
-		if lease != null
-		else null
-	)
-	if record.is_empty() or domain == null or domain.reconcile_lease != lease:
+	var profile_id: StringName = (lease.get_reconcile_profile_id() if lease != null else &"")
+	var domain: DomainState = (_get_domain(lease.get_domain_id()) if lease != null else null)
+	if (
+		record.is_empty()
+		or domain == null
+		or domain.reconcile_lease != lease
+	):
 		return _reject_transaction(
 			GFSaveProfileTransactionOperation.OPERATION_RECONCILE,
 			profile_id,
@@ -880,8 +1040,14 @@ func reconcile_profile(
 		and _quiesce_completion.is_pending()
 	)
 	if (
-		(_disposed or _dispose_requested or not _admission_open)
+		(
+			(
+				_disposed
+				or _dispose_requested
+				or not _admission_open
+			)
 			and not quiesce_continuation
+		)
 		or _notification_depth > 0
 		or domain.current_transaction != null
 	):
@@ -897,7 +1063,7 @@ func reconcile_profile(
 		)
 	var owned_request: GFSaveProfileReconcileRequest = request
 	if owned_request == null:
-		owned_request = GFSaveProfileReconcileRequest.take_ownership({}, {})
+		owned_request = GFSaveProfileReconcileRequest.create({}, {})
 	if owned_request == null or not owned_request.is_available():
 		return _reject_transaction(
 			GFSaveProfileTransactionOperation.OPERATION_RECONCILE,
@@ -946,12 +1112,19 @@ func reconcile_profile(
 	)
 	transaction.context = _get_dictionary_claim(request_claim, "context")
 	transaction.stage = _STAGE_RECONCILE_LOAD
-	_start_strict_load(domain, transaction, profile_id)
+	_start_strict_load(
+		domain,
+		transaction,
+		profile_id
+	)
 	return transaction.operation
 
 
-# --- 私有/辅助方法（底层操作编排） ---
+# --- 私有/辅助方法 ---
 
+## 使用目标档案的精确 permit 发起严格恢复加载并观察结果；目标或工具缺失时在当前阶段结束事务。
+## [br]
+## @api private
 func _start_strict_load(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -968,17 +1141,22 @@ func _start_strict_load(
 			transaction.stage
 		)
 		return
-	var operation: GFSaveProfileOperation = (
-		_profile_utility.load_profile_strict_for_manager_for_framework(
-			profile_id,
-			transaction.context,
-			{},
-			profile.permit
-		)
+	var operation: GFSaveProfileOperation = _profile_utility.load_profile_strict_for_manager_for_framework(
+		profile_id,
+		transaction.context,
+		{},
+		profile.permit
 	)
-	_observe_profile_operation(domain, transaction, operation)
+	_observe_profile_operation(
+		domain,
+		transaction,
+		operation
+	)
 
 
+## 使用源档案 permit 发起 flush，并记录是否已准入等待中的正 generation 写入屏障，再统一观察结果。
+## [br]
+## @api private
 func _start_flush(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -995,27 +1173,35 @@ func _start_flush(
 			transaction.stage
 		)
 		return
-	var operation: GFSaveProfileOperation = (
-		_profile_utility.flush_profile_for_manager_for_framework(
-			profile_id,
-			{},
-			profile.permit
-		)
+	var operation: GFSaveProfileOperation = _profile_utility.flush_profile_for_manager_for_framework(
+		profile_id,
+		{},
+		profile.permit
 	)
 	transaction.write_admitted = (
 		operation != null
 		and not operation.is_completed()
 		and operation.get_requested_generation() > 0
 	)
-	_observe_profile_operation(domain, transaction, operation)
+	_observe_profile_operation(
+		domain,
+		transaction,
+		operation
+	)
 
 
+## 使用目标 permit 和 mutation 候选发起保存；以请求是否已被领取记录写入准入，随后清空本事务的候选数组并观察操作。
+## [br]
+## @api private
 func _start_save(
 	domain: DomainState,
 	transaction: TransactionState,
 	profile_id: StringName,
 	request: GFSaveProfileRequest
 ) -> void:
+	if request == null or not request.is_available_for_framework():
+		_reject_internal_save_request(domain, transaction)
+		return
 	var profile: ManagedProfile = _get_profile(profile_id)
 	if profile == null or _profile_utility == null:
 		_finish_domain_transaction(
@@ -1027,19 +1213,52 @@ func _start_save(
 			transaction.stage
 		)
 		return
-	var operation: GFSaveProfileOperation = (
-		_profile_utility.save_profile_for_manager_for_framework(
-			profile_id,
-			request,
-			profile.permit,
-			transaction.mutation_candidates
-		)
+	var operation: GFSaveProfileOperation = _profile_utility.save_profile_for_manager_for_framework(
+		profile_id,
+		request,
+		profile.permit,
+		transaction.mutation_candidates
 	)
 	transaction.write_admitted = request != null and request.is_claimed()
 	transaction.mutation_candidates.clear()
-	_observe_profile_operation(domain, transaction, operation)
+	_observe_profile_operation(
+		domain,
+		transaction,
+		operation
+	)
 
 
+## 内部请求构建失败不能降级成默认保存；已经应用的 mutation 必须先恢复内存。
+## [br]
+## @api private
+func _reject_internal_save_request(domain: DomainState, transaction: TransactionState) -> void:
+	var error: String = "Request metadata must remain bounded pure data after Provider callbacks."
+	if transaction.operation.get_operation() == GFSaveProfileTransactionOperation.OPERATION_MUTATE_AND_PERSIST:
+		_rollback_failed_mutation(
+			domain,
+			transaction,
+			ERR_INVALID_PARAMETER,
+			error,
+			{
+				"flush": GFVariantData.get_option_dictionary(transaction.stage_evidence, "flush"),
+				"save": { "admitted": false, "status": GFSaveProfileResult.STATUS_INVALID_REQUEST },
+			}
+		)
+		return
+	_finish_domain_transaction(
+		domain,
+		transaction,
+		GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+		ERR_INVALID_PARAMETER,
+		error,
+		transaction.stage,
+		transaction.stage_evidence
+	)
+
+
+## 持有事务当前 Profile 操作，以 domain 和 transaction id 绑定完成回调；已完成操作走同一路径，空操作直接拒绝事务。
+## [br]
+## @api private
 func _observe_profile_operation(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1063,9 +1282,11 @@ func _observe_profile_operation(
 			transaction.operation.get_transaction_id()
 		)
 		return
-	var callback: Callable = Callable(self, "_on_profile_operation_completed").bind(
-		domain.domain_id,
-		transaction.operation.get_transaction_id()
+	var callback: Callable = (
+		Callable(self, "_on_profile_operation_completed").bind(
+			domain.domain_id,
+			transaction.operation.get_transaction_id()
+		)
 	)
 	transaction.profile_callback = callback
 	var _connected: Error = operation.completed.connect(
@@ -1074,6 +1295,9 @@ func _observe_profile_operation(
 	) as Error
 
 
+## 严格加载成功后提交活动档案；缺失或损坏转为显式恢复租约，回滚失败建立对账阻断，其他失败不切换活动档案。
+## [br]
+## @api private
 func _handle_activate_load_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1092,15 +1316,8 @@ func _handle_activate_load_result(
 			evidence
 		)
 		return
-	if result.get_status() in [
-		GFSaveProfileResult.STATUS_MISSING,
-		GFSaveProfileResult.STATUS_CORRUPT,
-	]:
-		var reason: StringName = (
-			GFSaveProfileRecoveryLease.REASON_MISSING
-			if result.get_status() == GFSaveProfileResult.STATUS_MISSING
-			else GFSaveProfileRecoveryLease.REASON_CORRUPT
-		)
+	if (result.get_status() in [GFSaveProfileResult.STATUS_MISSING, GFSaveProfileResult.STATUS_CORRUPT,]):
+		var reason: StringName = (GFSaveProfileRecoveryLease.REASON_MISSING if result.get_status() == GFSaveProfileResult.STATUS_MISSING else GFSaveProfileRecoveryLease.REASON_CORRUPT)
 		var lease: GFSaveProfileRecoveryLease = _create_recovery_lease(
 			domain,
 			transaction,
@@ -1152,6 +1369,9 @@ func _handle_activate_load_result(
 	)
 
 
+## 源档案 flush 成功后开始目标严格加载；结果未知时为源档案建立对账阻断，其他失败终止切换。
+## [br]
+## @api private
 func _handle_switch_flush_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1161,7 +1381,11 @@ func _handle_switch_flush_result(
 	if result.is_successful():
 		transaction.stage_evidence["source_flush"] = evidence
 		transaction.stage = _STAGE_TARGET_LOAD
-		_start_strict_load(domain, transaction, transaction.target_profile_id)
+		_start_strict_load(
+			domain,
+			transaction,
+			transaction.target_profile_id
+		)
 		return
 	if result.get_status() == GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN:
 		var lease: GFSaveProfileReconcileLease = _create_reconcile_fence(
@@ -1194,18 +1418,15 @@ func _handle_switch_flush_result(
 	)
 
 
+## 目标严格加载成功才提交活动档案；缺失或损坏要求显式恢复，回滚失败为原活动档案建立对账阻断，失败证据保留源 flush 结果。
+## [br]
+## @api private
 func _handle_switch_target_result(
 	domain: DomainState,
 	transaction: TransactionState,
 	result: GFSaveProfileResult
 ) -> void:
-	var evidence: Dictionary = {
-		"source_flush": GFVariantData.get_option_dictionary(
-			transaction.stage_evidence,
-			"source_flush"
-		),
-		"target_load": _make_profile_result_evidence(result),
-	}
+	var evidence: Dictionary = { "source_flush": GFVariantData.get_option_dictionary(transaction.stage_evidence, "source_flush"), "target_load": _make_profile_result_evidence(result), }
 	if result.is_successful() and result.get_status() == GFSaveProfileResult.STATUS_LOADED:
 		_commit_active_profile(domain, transaction.target_profile_id)
 		_finish_domain_transaction(
@@ -1218,15 +1439,8 @@ func _handle_switch_target_result(
 			evidence
 		)
 		return
-	if result.get_status() in [
-		GFSaveProfileResult.STATUS_MISSING,
-		GFSaveProfileResult.STATUS_CORRUPT,
-	]:
-		var reason: StringName = (
-			GFSaveProfileRecoveryLease.REASON_MISSING
-			if result.get_status() == GFSaveProfileResult.STATUS_MISSING
-			else GFSaveProfileRecoveryLease.REASON_CORRUPT
-		)
+	if (result.get_status() in [GFSaveProfileResult.STATUS_MISSING, GFSaveProfileResult.STATUS_CORRUPT,]):
+		var reason: StringName = (GFSaveProfileRecoveryLease.REASON_MISSING if result.get_status() == GFSaveProfileResult.STATUS_MISSING else GFSaveProfileRecoveryLease.REASON_CORRUPT)
 		var recovery_lease: GFSaveProfileRecoveryLease = _create_recovery_lease(
 			domain,
 			transaction,
@@ -1290,6 +1504,9 @@ func _handle_switch_target_result(
 	)
 
 
+## 恢复保存成功后激活目标并报告 bootstrap/adopt；结果未知建立目标对账租约，确定失败报告持久化失败。
+## [br]
+## @api private
 func _handle_recovery_save_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1299,12 +1516,7 @@ func _handle_recovery_save_result(
 	var evidence: Dictionary = _make_profile_result_evidence(result)
 	if result.is_successful():
 		_commit_active_profile(domain, transaction.target_profile_id)
-		var status: StringName = (
-			GFSaveProfileTransactionResult.STATUS_BOOTSTRAPPED
-			if transaction.operation.get_operation()
-				== GFSaveProfileTransactionOperation.OPERATION_BOOTSTRAP
-			else GFSaveProfileTransactionResult.STATUS_ADOPTED
-		)
+		var status: StringName = (GFSaveProfileTransactionResult.STATUS_BOOTSTRAPPED if transaction.operation.get_operation() == GFSaveProfileTransactionOperation.OPERATION_BOOTSTRAP else GFSaveProfileTransactionResult.STATUS_ADOPTED)
 		_finish_domain_transaction(
 			domain,
 			transaction,
@@ -1346,6 +1558,9 @@ func _handle_recovery_save_result(
 	)
 
 
+## 源 flush 成功后按恢复类型进入授权 family reset 或目标保存；结果未知阻断源档案对账，缺少必要 reset 授权则拒绝继续。
+## [br]
+## @api private
 func _handle_switch_recovery_flush_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1354,11 +1569,7 @@ func _handle_switch_recovery_flush_result(
 	var evidence: Dictionary = _make_profile_result_evidence(result)
 	if result.is_successful():
 		transaction.stage_evidence["source_flush"] = evidence
-		if (
-			transaction.operation.get_operation()
-				== GFSaveProfileTransactionOperation.OPERATION_ADOPT_AND_SWITCH
-			and transaction.requires_family_reset
-		):
+		if (transaction.operation.get_operation() == GFSaveProfileTransactionOperation.OPERATION_ADOPT_AND_SWITCH and transaction.requires_family_reset):
 			if transaction.reset_authorization != null:
 				_start_switch_recovery_reset(domain, transaction)
 			else:
@@ -1405,10 +1616,10 @@ func _handle_switch_recovery_flush_result(
 	)
 
 
-func _start_switch_recovery_reset(
-	domain: DomainState,
-	transaction: TransactionState
-) -> void:
+## 重新验证目标与 family reset 授权，提交 reset 后立即清除事务持有的授权；是否准入以授权已被领取为依据。
+## [br]
+## @api private
+func _start_switch_recovery_reset(domain: DomainState, transaction: TransactionState) -> void:
 	var target: ManagedProfile = _get_profile(transaction.target_profile_id)
 	if target == null or _profile_utility == null:
 		_finish_domain_transaction(
@@ -1421,10 +1632,12 @@ func _start_switch_recovery_reset(
 			transaction.stage_evidence
 		)
 		return
-	if not _profile_utility.validate_profile_family_reset_authorization_for_manager_for_framework(
-		transaction.target_profile_id,
-		transaction.reset_authorization,
-		target.permit
+	if not (
+		_profile_utility.validate_profile_family_reset_authorization_for_manager_for_framework(
+			transaction.target_profile_id,
+			transaction.reset_authorization,
+			target.permit
+		)
 	):
 		transaction.reset_authorization = null
 		_finish_domain_transaction(
@@ -1438,12 +1651,10 @@ func _start_switch_recovery_reset(
 		)
 		return
 	transaction.stage = _STAGE_RECOVERY_RESET
-	var operation: GFStorageAsyncOperation = (
-		_profile_utility.reset_profile_family_for_manager_for_framework(
-			transaction.target_profile_id,
-			transaction.reset_authorization,
-			target.permit
-		)
+	var operation: GFStorageAsyncOperation = _profile_utility.reset_profile_family_for_manager_for_framework(
+		transaction.target_profile_id,
+		transaction.reset_authorization,
+		target.permit
 	)
 	transaction.write_admitted = (
 		operation != null
@@ -1451,9 +1662,16 @@ func _start_switch_recovery_reset(
 		and transaction.reset_authorization.is_claimed()
 	)
 	transaction.reset_authorization = null
-	_observe_storage_reset_operation(domain, transaction, operation)
+	_observe_storage_reset_operation(
+		domain,
+		transaction,
+		operation
+	)
 
 
+## 记录事务 reset 操作，并按 domain 与 transaction id 观察完成；空操作报告 reset 阶段未准入。
+## [br]
+## @api private
 func _observe_storage_reset_operation(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1478,12 +1696,11 @@ func _observe_storage_reset_operation(
 			transaction.operation.get_transaction_id()
 		)
 		return
-	var callback: Callable = Callable(
-		self,
-		"_on_storage_reset_operation_completed"
-	).bind(
-		domain.domain_id,
-		transaction.operation.get_transaction_id()
+	var callback: Callable = (
+		Callable(self, "_on_storage_reset_operation_completed").bind(
+			domain.domain_id,
+			transaction.operation.get_transaction_id()
+		)
 	)
 	transaction.storage_callback = callback
 	var _connected: Error = operation.completed.connect(
@@ -1492,17 +1709,16 @@ func _observe_storage_reset_operation(
 	) as Error
 
 
+## 保存 reset 证据，仅在匹配 RESET 操作且 family reset 成功时继续目标保存，否则在 reset 阶段结束。
+## [br]
+## @api private
 func _handle_switch_recovery_reset_result(
 	domain: DomainState,
 	transaction: TransactionState,
 	result: GFStorageAsyncResult
 ) -> void:
-	var reset_result: GFStorageFamilyResetResult = (
-		result.get_reset_result() if result != null else null
-	)
-	var reset_evidence: Dictionary = (
-		reset_result.to_dict() if reset_result != null else {}
-	)
+	var reset_result: GFStorageFamilyResetResult = result.get_reset_result() if result != null else null
+	var reset_evidence: Dictionary = reset_result.to_dict() if reset_result != null else {}
 	if result != null:
 		reset_evidence["request_id"] = result.get_request_id()
 	transaction.stage_evidence["reset"] = reset_evidence
@@ -1514,11 +1730,7 @@ func _handle_switch_recovery_reset_result(
 	):
 		_start_switch_recovery_target_save(domain, transaction)
 		return
-	var error_code: Error = (
-		reset_result.get_error_code()
-		if reset_result != null
-		else ERR_INVALID_DATA
-	)
+	var error_code: Error = (reset_result.get_error_code() if reset_result != null else ERR_INVALID_DATA)
 	_finish_domain_transaction(
 		domain,
 		transaction,
@@ -1530,22 +1742,33 @@ func _handle_switch_recovery_reset_result(
 	)
 
 
-func _start_switch_recovery_target_save(
-	domain: DomainState,
-	transaction: TransactionState
-) -> void:
-	var request: GFSaveProfileRequest = GFSaveProfileRequest.take_ownership(
+## 将事务元数据和上下文交给保存请求后清空原槽，切换到目标保存阶段并启动保存。
+## [br]
+## @api private
+func _start_switch_recovery_target_save(domain: DomainState, transaction: TransactionState) -> void:
+	var request: GFSaveProfileRequest = GFSaveProfileRequest.create(
 		transaction.document_metadata,
 		transaction.context,
 		transaction.result_metadata
 	)
+	transaction.stage = _STAGE_RECOVERY_TARGET_SAVE
+	if request == null:
+		_reject_internal_save_request(domain, transaction)
+		return
 	transaction.document_metadata = {}
 	transaction.context = {}
 	transaction.result_metadata = {}
-	transaction.stage = _STAGE_RECOVERY_TARGET_SAVE
-	_start_save(domain, transaction, transaction.target_profile_id, request)
+	_start_save(
+		domain,
+		transaction,
+		transaction.target_profile_id,
+		request
+	)
 
 
+## 目标保存成功才提交活动档案并报告恢复切换成功；结果未知建立目标对账阻断，证据合并之前的 flush/reset 阶段。
+## [br]
+## @api private
 func _handle_switch_recovery_target_save_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1556,12 +1779,7 @@ func _handle_switch_recovery_target_save_result(
 	evidence["target_save"] = _make_profile_result_evidence(result)
 	if result.is_successful():
 		_commit_active_profile(domain, transaction.target_profile_id)
-		var status: StringName = (
-			GFSaveProfileTransactionResult.STATUS_BOOTSTRAPPED_AND_SWITCHED
-			if transaction.operation.get_operation()
-				== GFSaveProfileTransactionOperation.OPERATION_BOOTSTRAP_AND_SWITCH
-			else GFSaveProfileTransactionResult.STATUS_ADOPTED_AND_SWITCHED
-		)
+		var status: StringName = (GFSaveProfileTransactionResult.STATUS_BOOTSTRAPPED_AND_SWITCHED if transaction.operation.get_operation() == GFSaveProfileTransactionOperation.OPERATION_BOOTSTRAP_AND_SWITCH else GFSaveProfileTransactionResult.STATUS_ADOPTED_AND_SWITCHED)
 		_finish_domain_transaction(
 			domain,
 			transaction,
@@ -1603,6 +1821,9 @@ func _handle_switch_recovery_target_save_result(
 	)
 
 
+## flush 成功后将 mutation 排入后续 domain tick；结果未知先建立对账阻断，确定失败不应用候选。
+## [br]
+## @api private
 func _handle_mutation_flush_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1645,59 +1866,58 @@ func _handle_mutation_flush_result(
 	)
 
 
-func _apply_mutation_candidates(
-	domain: DomainState,
-	transaction: TransactionState
-) -> void:
-	if (
-		domain.current_transaction != transaction
-		or transaction.stage != _STAGE_MUTATION_QUEUED
-	):
+## 仅为当前排队事务消费候选记录并事务应用；失败保留回滚诊断，释放请求出现时回滚已应用候选，成功则保留回滚快照并发起固定候选的保存。
+## [br]
+## @api private
+func _apply_mutation_candidates(domain: DomainState, transaction: TransactionState) -> void:
+	if (domain.current_transaction != transaction or transaction.stage != _STAGE_MUTATION_QUEUED):
 		return
 	transaction.stage = _STAGE_MUTATION_APPLY
 	_begin_processing()
 	var candidates: Array[GFSaveSection] = []
 	for record: Dictionary in transaction.mutation_records:
-		var section_id: StringName = GFVariantData.get_option_string_name(
-			record,
-			"section_id"
-		)
+		var section_id: StringName = GFVariantData.get_option_string_name(record, "section_id")
 		var schema_version: int = GFVariantData.get_option_int(record, "schema_version")
 		var metadata: Dictionary = GFVariantData.get_option_dictionary(record, "metadata")
-		var candidate: GFSaveSection = GFSaveSection.new().configure(
-			section_id,
-			schema_version,
-			GFVariantData.get_option_value(record, "payload"),
-			metadata
+		var candidate: GFSaveSection = (
+			GFSaveSection.new().configure(
+				section_id,
+				schema_version,
+				GFVariantData.get_option_value(record, "payload"),
+				metadata
+			)
 		)
 		candidates.append(candidate)
 		record.clear()
 	transaction.mutation_records.clear()
 	var profile: ManagedProfile = _get_profile(transaction.target_profile_id)
 	var apply_result: Dictionary = (
-		_profile_utility.apply_profile_candidates_for_manager_for_framework(
-			transaction.target_profile_id,
-			candidates,
-			transaction.context,
-			profile.permit if profile != null else null
+		(
+			_profile_utility.apply_profile_candidates_for_manager_for_framework(
+				transaction.target_profile_id,
+				candidates,
+				transaction.context,
+				(profile.permit if profile != null else null)
+			)
 		)
 		if _profile_utility != null
 		else {}
 	)
-	if not GFVariantData.get_option_bool(apply_result, "ok", false):
+	if not GFVariantData.get_option_bool(
+		apply_result,
+		"ok",
+		false
+	):
 		candidates.clear()
 		var rollback_errors: Array[GFSaveRollbackFailure] = _read_rollback_errors(
-			GFVariantData.get_option_value(apply_result, "rollback_errors", [])
+			GFVariantData.get_option_value(
+				apply_result,
+				"rollback_errors",
+				[]
+			)
 		)
-		var failure_stage: StringName = GFVariantData.get_option_string_name(
-			apply_result,
-			"failure_stage"
-		)
-		var status: StringName = (
-			GFSaveProfileTransactionResult.STATUS_SNAPSHOT_FAILED
-			if failure_stage == &"snapshot"
-			else GFSaveProfileTransactionResult.STATUS_APPLY_FAILED
-		)
+		var failure_stage: StringName = GFVariantData.get_option_string_name(apply_result, "failure_stage")
+		var status: StringName = (GFSaveProfileTransactionResult.STATUS_SNAPSHOT_FAILED if failure_stage == &"snapshot" else GFSaveProfileTransactionResult.STATUS_APPLY_FAILED)
 		var lease: GFSaveProfileReconcileLease = null
 		if not rollback_errors.is_empty():
 			status = GFSaveProfileTransactionResult.STATUS_ROLLBACK_FAILED
@@ -1713,20 +1933,18 @@ func _apply_mutation_candidates(
 			domain,
 			transaction,
 			status,
-			_get_error_code(apply_result, "error_code", ERR_INVALID_DATA),
+			_get_error_code(
+				apply_result,
+				"error_code",
+				ERR_INVALID_DATA
+			),
 			GFVariantData.get_option_string(
 				apply_result,
 				"error",
 				"Mutation candidate apply failed."
 			),
 			_STAGE_MUTATION_APPLY,
-			{
-				"failure_stage": failure_stage,
-				"failed_section_id": GFVariantData.get_option_string_name(
-					apply_result,
-					"failed_section_id"
-				),
-			},
+			{ "failure_stage": failure_stage, "failed_section_id": GFVariantData.get_option_string_name(apply_result, "failed_section_id"), },
 			rollback_errors,
 			null,
 			lease,
@@ -1734,21 +1952,18 @@ func _apply_mutation_candidates(
 		)
 		_end_processing()
 		return
-	var provider_ids: PackedStringArray = _get_packed_string_array(
-		GFVariantData.get_option_value(apply_result, "provider_ids")
-	)
-	var snapshots: Dictionary = GFVariantData.get_option_dictionary(
-		apply_result,
-		"snapshots"
-	)
+	var provider_ids: PackedStringArray = _get_packed_string_array(GFVariantData.get_option_value(apply_result, "provider_ids"))
+	var snapshots: Dictionary = GFVariantData.get_option_dictionary(apply_result, "snapshots")
 	if _dispose_requested:
 		transaction.forced_rollback_errors = (
-			_profile_utility.rollback_profile_candidates_for_manager_for_framework(
-				transaction.target_profile_id,
-				provider_ids,
-				snapshots,
-				transaction.context,
-				profile.permit if profile != null else null
+			(
+				_profile_utility.rollback_profile_candidates_for_manager_for_framework(
+					transaction.target_profile_id,
+					provider_ids,
+					snapshots,
+					transaction.context,
+					(profile.permit if profile != null else null)
+				)
 			)
 			if _profile_utility != null
 			else _make_management_rollback_failures(provider_ids)
@@ -1760,31 +1975,37 @@ func _apply_mutation_candidates(
 	transaction.mutation_provider_ids = provider_ids
 	transaction.mutation_snapshots = snapshots
 	transaction.mutation_candidates = candidates
-	var save_request: GFSaveProfileRequest = GFSaveProfileRequest.take_ownership(
+	var save_request: GFSaveProfileRequest = GFSaveProfileRequest.create(
 		transaction.document_metadata,
-		transaction.context.duplicate(true),
+		transaction.context,
 		{}
 	)
+	transaction.stage = _STAGE_MUTATION_SAVE
+	if save_request == null:
+		_reject_internal_save_request(domain, transaction)
+		_end_processing()
+		return
 	transaction.document_metadata = {}
 	_end_processing()
 	if transaction.operation.is_completed():
 		return
-	transaction.stage = _STAGE_MUTATION_SAVE
-	_start_save(domain, transaction, transaction.target_profile_id, save_request)
+	_start_save(
+		domain,
+		transaction,
+		transaction.target_profile_id,
+		save_request
+	)
 
 
+## 保存成功提交 domain generation；确定保存失败逆序恢复内存候选，回滚失败建立强制对账阻断；结果未知时保留当前内存状态等待对账而不贸然回滚。
+## [br]
+## @api private
 func _handle_mutation_save_result(
 	domain: DomainState,
 	transaction: TransactionState,
 	result: GFSaveProfileResult
 ) -> void:
-	var evidence: Dictionary = {
-		"flush": GFVariantData.get_option_dictionary(
-			transaction.stage_evidence,
-			"flush"
-		),
-		"save": _make_profile_result_evidence(result),
-	}
+	var evidence: Dictionary = { "flush": GFVariantData.get_option_dictionary(transaction.stage_evidence, "flush"), "save": _make_profile_result_evidence(result), }
 	if result.is_successful():
 		transaction.mutation_snapshots.clear()
 		transaction.mutation_provider_ids = PackedStringArray()
@@ -1821,20 +2042,41 @@ func _handle_mutation_save_result(
 			unknown_lease
 		)
 		return
+	_rollback_failed_mutation(
+		domain,
+		transaction,
+		result.get_error_code(),
+		result.get_error(),
+		evidence,
+		result
+	)
+
+
+## 保存尚未准入或已确定未提交时恢复所有候选；回滚失败仍建立可对账 fence。
+## [br]
+## @api private
+func _rollback_failed_mutation(
+	domain: DomainState,
+	transaction: TransactionState,
+	error_code: Error,
+	error: String,
+	evidence: Dictionary,
+	profile_result: GFSaveProfileResult = null
+) -> void:
 	_begin_processing()
 	var profile: ManagedProfile = _get_profile(transaction.target_profile_id)
 	var rollback_errors: Array[GFSaveRollbackFailure] = (
-		_profile_utility.rollback_profile_candidates_for_manager_for_framework(
-			transaction.target_profile_id,
-			transaction.mutation_provider_ids,
-			transaction.mutation_snapshots,
-			transaction.context,
-			profile.permit if profile != null else null
+		(
+			_profile_utility.rollback_profile_candidates_for_manager_for_framework(
+				transaction.target_profile_id,
+				transaction.mutation_provider_ids,
+				transaction.mutation_snapshots,
+				transaction.context,
+				(profile.permit if profile != null else null)
+			)
 		)
 		if _profile_utility != null
-		else _make_management_rollback_failures(
-			transaction.mutation_provider_ids
-		)
+		else _make_management_rollback_failures(transaction.mutation_provider_ids)
 	)
 	transaction.mutation_snapshots.clear()
 	transaction.mutation_provider_ids = PackedStringArray()
@@ -1843,14 +2085,14 @@ func _handle_mutation_save_result(
 			domain,
 			transaction,
 			transaction.target_profile_id,
-			result,
+			profile_result,
 			true
 		)
 		_finish_domain_transaction(
 			domain,
 			transaction,
 			GFSaveProfileTransactionResult.STATUS_ROLLBACK_FAILED,
-			result.get_error_code(),
+			error_code,
 			"Mutation persistence failed and runtime rollback was incomplete.",
 			_STAGE_MUTATION_SAVE,
 			evidence,
@@ -1864,14 +2106,17 @@ func _handle_mutation_save_result(
 		domain,
 		transaction,
 		GFSaveProfileTransactionResult.STATUS_PERSIST_FAILED,
-		result.get_error_code(),
-		result.get_error(),
+		error_code,
+		error,
 		_STAGE_MUTATION_SAVE,
 		evidence
 	)
 	_end_processing()
 
 
+## 严格重载成功后提交活动档案和新 domain generation，解决并移除对账阻断；失败则释放本次对账占用，保留租约以供后续重试。
+## [br]
+## @api private
 func _handle_reconcile_load_result(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -1883,11 +2128,13 @@ func _handle_reconcile_load_result(
 		var previous: StringName = domain.active_profile_id
 		domain.active_profile_id = transaction.target_profile_id
 		domain.domain_generation += 1
-		var _resolved: bool = lease.mark_resolved_for_framework({
-			"state": &"reloaded",
-			"profile_id": transaction.target_profile_id,
-			"profile_result": evidence,
-		})
+		var _resolved: bool = lease.mark_resolved_for_framework(
+			{
+				"state": &"reloaded",
+				"profile_id": transaction.target_profile_id,
+				"profile_result": evidence,
+			}
+		)
 		var _record_erased: bool = _reconcile_records.erase(lease.get_lease_id())
 		domain.reconcile_lease = null
 		if previous != domain.active_profile_id:
@@ -1920,8 +2167,9 @@ func _handle_reconcile_load_result(
 	)
 
 
-# --- 私有/辅助方法（事务建立与终态） ---
-
+## 核对无活动档案的恢复租约、原因和请求可用性，先取得底层保存准入，再领取租约并建立事务；未准入不会消费恢复租约。
+## [br]
+## @api private
 func _start_recovery_save(
 	operation_kind: StringName,
 	expected_reason: StringName,
@@ -1991,13 +2239,29 @@ func _start_recovery_save(
 		)
 	var owned_request: GFSaveProfileRequest = request
 	if owned_request == null:
-		owned_request = GFSaveProfileRequest.take_ownership({}, {}, {})
+		owned_request = GFSaveProfileRequest.create(
+			{},
+			{},
+			{}
+		)
+	if owned_request == null:
+		return _reject_transaction(
+			operation_kind,
+			&"",
+			profile_id,
+			GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+			ERR_INVALID_PARAMETER,
+			"Recovery save request could not be created.",
+			_STAGE_RECOVERY_SAVE
+		)
 	_begin_processing()
 	var profile_operation: GFSaveProfileOperation = (
-		_profile_utility.save_profile_for_manager_for_framework(
-			profile_id,
-			owned_request,
-			profile.permit
+		(
+			_profile_utility.save_profile_for_manager_for_framework(
+				profile_id,
+				owned_request,
+				profile.permit
+			)
 		)
 		if _profile_utility != null
 		else null
@@ -2008,12 +2272,10 @@ func _start_recovery_save(
 		and profile_operation.get_requested_generation() > 0
 	)
 	if not save_admitted:
-		var rejected_operation: GFSaveProfileTransactionOperation = (
-			_reject_recovery_save_admission(
-				operation_kind,
-				profile_id,
-				profile_operation
-			)
+		var rejected_operation: GFSaveProfileTransactionOperation = _reject_recovery_save_admission(
+			operation_kind,
+			profile_id,
+			profile_operation
 		)
 		_end_processing()
 		return rejected_operation
@@ -2027,9 +2289,7 @@ func _start_recovery_save(
 	# 底层成功准入只会同步 claim request 与入队，不会执行 Provider 或开放回调；
 	# 因此同一调用栈内、同一 recovery record 的 Lease claim 失败属于内部不变量破坏。
 	if lease_claim.is_empty():
-		push_error(
-			"[GFSaveProfileTransactionCoordinator] Admitted recovery lease could not commit."
-		)
+		push_error("[GFSaveProfileTransactionCoordinator][save_profile_transaction_coordinator.recovery_lease_commit_failed] Admitted recovery lease could not commit.")
 	var _record_erased: bool = _recovery_records.erase(lease.get_lease_id())
 	var transaction: TransactionState = _begin_domain_transaction(
 		domain,
@@ -2040,11 +2300,18 @@ func _start_recovery_save(
 	)
 	transaction.stage = _STAGE_RECOVERY_SAVE
 	transaction.write_admitted = true
-	_observe_profile_operation(domain, transaction, profile_operation)
+	_observe_profile_operation(
+		domain,
+		transaction,
+		profile_operation
+	)
 	_end_processing()
 	return transaction.operation
 
 
+## 为当前活动源预留准入并先发起 reflush；返回后重新核对源、目标、domain 代次与租约，再领取请求和恢复权限，防止准入回调改变边界后继续切换。
+## [br]
+## @api private
 func _start_switch_recovery(
 	operation_kind: StringName,
 	expected_reason: StringName,
@@ -2052,9 +2319,7 @@ func _start_switch_recovery(
 	request: GFSaveProfileRequest
 ) -> GFSaveProfileTransactionOperation:
 	var target_profile_id: StringName = lease.get_profile_id() if lease != null else &""
-	var source_profile_id: StringName = (
-		lease.get_source_profile_id() if lease != null else &""
-	)
+	var source_profile_id: StringName = lease.get_source_profile_id() if lease != null else &""
 	var target: ManagedProfile = _get_profile(target_profile_id)
 	var source: ManagedProfile = _get_profile(source_profile_id)
 	var domain: DomainState = _get_domain_for_profile(target_profile_id)
@@ -2069,8 +2334,7 @@ func _start_switch_recovery(
 		or source.domain_id != domain.domain_id
 		or lease.get_reason() != expected_reason
 		or not lease.is_available()
-		or GFVariantData.get_option_string_name(record, "source_profile_id")
-			!= source_profile_id
+		or GFVariantData.get_option_string_name(record, "source_profile_id") != source_profile_id
 	):
 		return _reject_transaction(
 			operation_kind,
@@ -2122,15 +2386,31 @@ func _start_switch_recovery(
 		)
 	var owned_request: GFSaveProfileRequest = request
 	if owned_request == null:
-		owned_request = GFSaveProfileRequest.take_ownership({}, {}, {})
+		owned_request = GFSaveProfileRequest.create(
+			{},
+			{},
+			{}
+		)
+	if owned_request == null:
+		return _reject_transaction(
+			operation_kind,
+			source_profile_id,
+			target_profile_id,
+			GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+			ERR_INVALID_PARAMETER,
+			"Switch recovery save request could not be created.",
+			_STAGE_RECOVERY_SOURCE_FLUSH
+		)
 	domain.admission_reserved = true
 	_update_domain_managed_access(domain)
 	_begin_processing()
 	var flush_operation: GFSaveProfileOperation = (
-		_profile_utility.flush_profile_for_manager_for_framework(
-			source_profile_id,
-			{},
-			source.permit
+		(
+			_profile_utility.flush_profile_for_manager_for_framework(
+				source_profile_id,
+				{},
+				source.permit
+			)
 		)
 		if _profile_utility != null
 		else null
@@ -2148,13 +2428,11 @@ func _start_switch_recovery(
 		)
 	)
 	if not flush_admitted:
-		var rejected_operation: GFSaveProfileTransactionOperation = (
-			_reject_switch_recovery_flush_admission(
-				operation_kind,
-				source_profile_id,
-				target_profile_id,
-				flush_operation
-			)
+		var rejected_operation: GFSaveProfileTransactionOperation = _reject_switch_recovery_flush_admission(
+			operation_kind,
+			source_profile_id,
+			target_profile_id,
+			flush_operation
 		)
 		_update_domain_managed_access(domain)
 		_end_processing()
@@ -2175,8 +2453,7 @@ func _start_switch_recovery(
 		or lease.get_domain_generation() != domain.domain_generation
 		or lease.get_epoch() != domain.transaction_epoch
 		or not lease.is_available()
-		or GFVariantData.get_option_string_name(record, "source_profile_id")
-			!= source_profile_id
+		or GFVariantData.get_option_string_name(record, "source_profile_id") != source_profile_id
 	):
 		var stale_operation: GFSaveProfileTransactionOperation = _reject_transaction(
 			operation_kind,
@@ -2192,29 +2469,25 @@ func _start_switch_recovery(
 		return stale_operation
 	admission = _get_domain_admission_failure(domain)
 	if not admission.is_empty():
-		var unavailable_operation: GFSaveProfileTransactionOperation = (
-			_reject_from_admission(
-				operation_kind,
-				source_profile_id,
-				target_profile_id,
-				admission,
-				_STAGE_RECOVERY_SOURCE_FLUSH
-			)
+		var unavailable_operation: GFSaveProfileTransactionOperation = _reject_from_admission(
+			operation_kind,
+			source_profile_id,
+			target_profile_id,
+			admission,
+			_STAGE_RECOVERY_SOURCE_FLUSH
 		)
 		_update_domain_managed_access(domain)
 		_end_processing()
 		return unavailable_operation
 	if not owned_request.is_available_for_framework():
-		var invalid_request_operation: GFSaveProfileTransactionOperation = (
-			_reject_transaction(
-				operation_kind,
-				source_profile_id,
-				target_profile_id,
-				GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
-				ERR_INVALID_PARAMETER,
-				"Switch recovery save request changed during source flush admission.",
-				_STAGE_RECOVERY_SOURCE_FLUSH
-			)
+		var invalid_request_operation: GFSaveProfileTransactionOperation = _reject_transaction(
+			operation_kind,
+			source_profile_id,
+			target_profile_id,
+			GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+			ERR_INVALID_PARAMETER,
+			"Switch recovery save request changed during source flush admission.",
+			_STAGE_RECOVERY_SOURCE_FLUSH
 		)
 		_update_domain_managed_access(domain)
 		_end_processing()
@@ -2228,20 +2501,12 @@ func _start_switch_recovery(
 		domain.transaction_epoch
 	)
 	if request_claim.is_empty() or lease_claim.is_empty():
-		push_error(
-			"[GFSaveProfileTransactionCoordinator] Admitted switch recovery could not claim ownership."
-		)
+		push_error("[GFSaveProfileTransactionCoordinator][save_profile_transaction_coordinator.switch_recovery_claim_failed] Admitted switch recovery could not claim ownership.")
 	var reset_authorization: GFStorageFamilyResetAuthorization = null
-	var reset_authorization_value: Variant = GFVariantData.get_option_value(
-		record,
-		"reset_authorization"
-	)
+	var reset_authorization_value: Variant = GFVariantData.get_option_value(record, "reset_authorization")
 	if reset_authorization_value is GFStorageFamilyResetAuthorization:
 		reset_authorization = reset_authorization_value
-	var requires_family_reset: bool = GFVariantData.get_option_bool(
-		record,
-		"requires_family_reset"
-	)
+	var requires_family_reset: bool = GFVariantData.get_option_bool(record, "requires_family_reset")
 	var _record_erased: bool = _recovery_records.erase(lease.get_lease_id())
 	var transaction: TransactionState = _begin_domain_transaction(
 		domain,
@@ -2250,24 +2515,25 @@ func _start_switch_recovery(
 		target_profile_id,
 		{}
 	)
-	transaction.document_metadata = _get_dictionary_claim(
-		request_claim,
-		"document_metadata"
-	)
+	transaction.document_metadata = _get_dictionary_claim(request_claim, "document_metadata")
 	transaction.context = _get_dictionary_claim(request_claim, "context")
-	transaction.result_metadata = _get_dictionary_claim(
-		request_claim,
-		"result_metadata"
-	)
+	transaction.result_metadata = _get_dictionary_claim(request_claim, "result_metadata")
 	transaction.reset_authorization = reset_authorization
 	transaction.requires_family_reset = requires_family_reset
 	transaction.stage = _STAGE_RECOVERY_SOURCE_FLUSH
 	transaction.write_admitted = true
-	_observe_profile_operation(domain, transaction, flush_operation)
+	_observe_profile_operation(
+		domain,
+		transaction,
+		flush_operation
+	)
 	_end_processing()
 	return transaction.operation
 
 
+## 将底层恢复保存未准入的结果映射为事务拒绝状态，保留底层错误码和说明。
+## [br]
+## @api private
 func _reject_recovery_save_admission(
 	operation_kind: StringName,
 	profile_id: StringName,
@@ -2276,11 +2542,7 @@ func _reject_recovery_save_admission(
 	var status: StringName = GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST
 	var error_code: Error = ERR_CANT_CREATE
 	var error: String = "GFSaveProfileUtility did not admit the recovery save."
-	var result: GFSaveProfileResult = (
-		profile_operation.get_result()
-		if profile_operation != null and profile_operation.is_completed()
-		else null
-	)
+	var result: GFSaveProfileResult = (profile_operation.get_result() if profile_operation != null and profile_operation.is_completed() else null)
 	if result != null:
 		error_code = result.get_error_code()
 		error = result.get_error()
@@ -2306,6 +2568,9 @@ func _reject_recovery_save_admission(
 	)
 
 
+## 将源 reflush 未准入结果映射为恢复切换拒绝，保留源、目标身份及错误原因。
+## [br]
+## @api private
 func _reject_switch_recovery_flush_admission(
 	operation_kind: StringName,
 	source_profile_id: StringName,
@@ -2315,11 +2580,7 @@ func _reject_switch_recovery_flush_admission(
 	var status: StringName = GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST
 	var error_code: Error = ERR_CANT_CREATE
 	var error: String = "GFSaveProfileUtility did not admit the source reflush."
-	var result: GFSaveProfileResult = (
-		profile_operation.get_result()
-		if profile_operation != null and profile_operation.is_completed()
-		else null
-	)
+	var result: GFSaveProfileResult = (profile_operation.get_result() if profile_operation != null and profile_operation.is_completed() else null)
 	if result != null:
 		error_code = result.get_error_code()
 		error = result.get_error()
@@ -2345,6 +2606,9 @@ func _reject_switch_recovery_flush_admission(
 	)
 
 
+## 使旧恢复租约失效并推进事务 epoch，登记当前事务为 TRANSACTING 后更新托管访问权限。
+## [br]
+## @api private
 func _begin_domain_transaction(
 	domain: DomainState,
 	operation_kind: StringName,
@@ -2367,6 +2631,9 @@ func _begin_domain_transaction(
 	return transaction
 
 
+## 以现有对账租约创建并登记事务，不推进原阻断的 epoch，随后收紧托管访问。
+## [br]
+## @api private
 func _begin_reconcile_transaction(
 	domain: DomainState,
 	lease: GFSaveProfileReconcileLease,
@@ -2387,6 +2654,10 @@ func _begin_reconcile_transaction(
 	return transaction
 
 
+## 分配事务 ID、创建已启动的操作句柄并复制结果元数据到状态对象。
+## [br]
+## @api private
+## [br]
 func _make_transaction_state(
 	operation_kind: StringName,
 	source_profile_id: StringName,
@@ -2395,9 +2666,7 @@ func _make_transaction_state(
 	metadata: Dictionary
 ) -> TransactionState:
 	var transaction: TransactionState = TransactionState.new()
-	var operation: GFSaveProfileTransactionOperation = (
-		GFSaveProfileTransactionOperation.new()
-	)
+	var operation: GFSaveProfileTransactionOperation = GFSaveProfileTransactionOperation.new()
 	var transaction_id: int = _next_transaction_id
 	_next_transaction_id += 1
 	var started_at_msec: int = Time.get_ticks_msec()
@@ -2417,6 +2686,9 @@ func _make_transaction_state(
 	return transaction
 
 
+## 校验并构造一次性终态，先解除当前事务和观察回调、清空载荷，再派发完成通知；终态契约失败尝试诊断回退，通知退出后处理延期释放与静默完成。
+## [br]
+## @api private
 func _finish_domain_transaction(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -2434,61 +2706,57 @@ func _finish_domain_transaction(
 		return
 	if transaction.operation.is_completed():
 		return
-	var active_after: StringName = (
-		domain.active_profile_id
-		if domain != null
-		else transaction.active_profile_before
-	)
+	var active_after: StringName = (domain.active_profile_id if domain != null else transaction.active_profile_before)
 	var result: GFSaveProfileTransactionResult = GFSaveProfileTransactionResult.new()
-	var configured: bool = result.configure_for_framework({
-		"status": status,
-		"operation": transaction.operation.get_operation(),
-		"transaction_id": transaction.operation.get_transaction_id(),
-		"source_profile_id": transaction.source_profile_id,
-		"target_profile_id": transaction.target_profile_id,
-		"active_profile_before": transaction.active_profile_before,
-		"active_profile_after": active_after,
-		"phase": phase,
-		"error_code": int(error_code),
-		"error": error,
-		"failed_section_id": failed_section_id,
-		"rollback_errors": rollback_errors,
-		"stage_evidence": stage_evidence,
-		"recovery_lease": recovery_lease,
-		"reconcile_lease": reconcile_lease,
-		"metadata": transaction.result_metadata,
-		"started_at_msec": transaction.operation.get_started_at_msec_for_framework(),
-		"completed_at_msec": Time.get_ticks_msec(),
-	})
-	if not configured:
-		push_error("[GFSaveProfileTransactionCoordinator] Invalid terminal result contract.")
-		result = GFSaveProfileTransactionResult.new()
-		configured = result.configure_for_framework({
-			"status": GFSaveProfileTransactionResult.STATUS_DISPOSED,
+	var configured: bool = result.configure_for_framework(
+		{
+			"status": status,
 			"operation": transaction.operation.get_operation(),
 			"transaction_id": transaction.operation.get_transaction_id(),
 			"source_profile_id": transaction.source_profile_id,
 			"target_profile_id": transaction.target_profile_id,
 			"active_profile_before": transaction.active_profile_before,
 			"active_profile_after": active_after,
-			"phase": &"terminal_contract",
-			"error_code": int(ERR_BUG),
-			"error": "Transaction terminal contract validation failed.",
-			"failed_section_id": &"",
-			"rollback_errors": [],
-			"stage_evidence": {},
-			"recovery_lease": null,
+			"phase": phase,
+			"error_code": int(error_code),
+			"error": error,
+			"failed_section_id": failed_section_id,
+			"rollback_errors": rollback_errors,
+			"stage_evidence": stage_evidence,
+			"recovery_lease": recovery_lease,
 			"reconcile_lease": reconcile_lease,
-			"metadata": {},
-			"started_at_msec": (
-				transaction.operation.get_started_at_msec_for_framework()
-			),
+			"metadata": transaction.result_metadata,
+			"started_at_msec": transaction.operation.get_started_at_msec_for_framework(),
 			"completed_at_msec": Time.get_ticks_msec(),
-		})
+		}
+	)
 	if not configured:
-		push_error(
-			"[GFSaveProfileTransactionCoordinator] Fallback terminal contract failed."
+		push_error("[GFSaveProfileTransactionCoordinator][save_profile_transaction_coordinator.invalid_terminal_contract] Invalid terminal result contract.")
+		result = GFSaveProfileTransactionResult.new()
+		configured = result.configure_for_framework(
+			{
+				"status": GFSaveProfileTransactionResult.STATUS_DISPOSED,
+				"operation": transaction.operation.get_operation(),
+				"transaction_id": transaction.operation.get_transaction_id(),
+				"source_profile_id": transaction.source_profile_id,
+				"target_profile_id": transaction.target_profile_id,
+				"active_profile_before": transaction.active_profile_before,
+				"active_profile_after": active_after,
+				"phase": &"terminal_contract",
+				"error_code": int(ERR_BUG),
+				"error": "Transaction terminal contract validation failed.",
+				"failed_section_id": &"",
+				"rollback_errors": [],
+				"stage_evidence": {},
+				"recovery_lease": null,
+				"reconcile_lease": reconcile_lease,
+				"metadata": {},
+				"started_at_msec": transaction.operation.get_started_at_msec_for_framework(),
+				"completed_at_msec": Time.get_ticks_msec(),
+			}
 		)
+	if not configured:
+		push_error("[GFSaveProfileTransactionCoordinator][save_profile_transaction_coordinator.fallback_terminal_contract_failed] Fallback terminal contract failed.")
 		return
 	if domain != null and domain.current_transaction == transaction:
 		domain.current_transaction = null
@@ -2512,12 +2780,19 @@ func _finish_domain_transaction(
 		transaction_completed.emit(result.duplicate_result())
 		var _emitted: bool = transaction.operation.emit_completed_for_framework()
 		_notification_depth -= 1
-	if _dispose_requested and _processing_depth == 0 and _notification_depth == 0:
+	if (
+		_dispose_requested
+		and _processing_depth == 0
+		and _notification_depth == 0
+	):
 		_dispose_now()
 		return
 	_try_complete_quiesce()
 
 
+## 创建不占用 domain.current_transaction 的操作，并通过统一终态路径立即拒绝；活动档案前后身份取当前可解析的 domain。
+## [br]
+## @api private
 func _reject_transaction(
 	operation_kind: StringName,
 	source_profile_id: StringName,
@@ -2556,6 +2831,9 @@ func _reject_transaction(
 	return transaction.operation
 
 
+## 将准入失败字典的状态、错误码和说明转为拒绝操作；字段缺失时按 BUSY 处理。
+## [br]
+## @api private
 func _reject_from_admission(
 	operation_kind: StringName,
 	source_profile_id: StringName,
@@ -2573,7 +2851,11 @@ func _reject_from_admission(
 			"status",
 			GFSaveProfileTransactionResult.STATUS_BUSY
 		),
-		_get_error_code(admission, "error_code", ERR_BUSY),
+		_get_error_code(
+			admission,
+			"error_code",
+			ERR_BUSY
+		),
 		GFVariantData.get_option_string(
 			admission,
 			"error",
@@ -2584,8 +2866,9 @@ func _reject_from_admission(
 	)
 
 
-# --- 私有/辅助方法（Domain 与 Lease 管理） ---
-
+## 仅在活动档案改变时写入新身份并推进 domain generation，撤销旧恢复租约后发送变化通知。
+## [br]
+## @api private
 func _commit_active_profile(domain: DomainState, profile_id: StringName) -> void:
 	if domain == null or domain.active_profile_id == profile_id:
 		return
@@ -2596,15 +2879,18 @@ func _commit_active_profile(domain: DomainState, profile_id: StringName) -> void
 	_emit_active_profile_changed(previous_profile_id, profile_id)
 
 
-func _emit_active_profile_changed(
-	previous_profile_id: StringName,
-	current_profile_id: StringName
-) -> void:
+## 在 notification depth 保护内发出活动档案变化，供外层延迟处理释放与其他重入工作。
+## [br]
+## @api private
+func _emit_active_profile_changed(previous_profile_id: StringName, current_profile_id: StringName) -> void:
 	_notification_depth += 1
 	active_profile_changed.emit(previous_profile_id, current_profile_id)
 	_notification_depth -= 1
 
 
+## 将恢复权限绑定事务、档案、domain generation 与 epoch；切换中的结构损坏还必须取得 family reset 授权，否则返回 null。
+## [br]
+## @api private
 func _create_recovery_lease(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -2620,14 +2906,15 @@ func _create_recovery_lease(
 	)
 	var reset_authorization: GFStorageFamilyResetAuthorization = null
 	var target_profile: ManagedProfile = _get_profile(transaction.target_profile_id)
-	if requires_family_reset and target_profile != null and _profile_utility != null:
-		reset_authorization = (
-			_profile_utility
-			.create_profile_family_reset_authorization_for_manager_for_framework(
-				transaction.target_profile_id,
-				storage_result,
-				target_profile.permit
-			)
+	if (
+		requires_family_reset
+		and target_profile != null
+		and _profile_utility != null
+	):
+		reset_authorization = _profile_utility.create_profile_family_reset_authorization_for_manager_for_framework(
+			transaction.target_profile_id,
+			storage_result,
+			target_profile.permit
 		)
 	if requires_family_reset and reset_authorization == null:
 		return null
@@ -2656,6 +2943,9 @@ func _create_recovery_lease(
 	return lease
 
 
+## 捕获相关 generation 和存储请求证据，登记对账租约并阻断 domain；内存状态不确定时可直接标记待对账，否则依据写入证据刷新准备状态。
+## [br]
+## @api private
 func _create_reconcile_fence(
 	domain: DomainState,
 	transaction: TransactionState,
@@ -2663,7 +2953,11 @@ func _create_reconcile_fence(
 	profile_result: GFSaveProfileResult = null,
 	force_ready: bool = false
 ) -> GFSaveProfileReconcileLease:
-	if domain == null or transaction == null or profile_id == &"":
+	if (
+		domain == null
+		or transaction == null
+		or profile_id == &""
+	):
 		return null
 	var request_ids: PackedInt64Array = PackedInt64Array()
 	var generation: int = 0
@@ -2675,22 +2969,12 @@ func _create_reconcile_fence(
 	if transaction.storage_operation != null:
 		var storage_request_id: int = transaction.storage_operation.get_request_id()
 		if storage_request_id > 0 and not request_ids.has(storage_request_id):
-			var _appended_storage_request_id: bool = request_ids.append(
-				storage_request_id
-			)
+			var _appended_storage_request_id: bool = request_ids.append(storage_request_id)
 	var initial_evidence: Dictionary = {}
 	if _profile_utility != null and generation > 0:
-		initial_evidence = _profile_utility.get_generation_evidence_for_framework(
-			profile_id,
-			generation
-		)
+		initial_evidence = _profile_utility.get_generation_evidence_for_framework(profile_id, generation)
 		if request_ids.is_empty():
-			request_ids = _get_int64_array(
-				GFVariantData.get_option_value(
-					initial_evidence,
-					"storage_request_ids"
-				)
-			)
+			request_ids = _get_int64_array(GFVariantData.get_option_value(initial_evidence, "storage_request_ids"))
 	var lease: GFSaveProfileReconcileLease = GFSaveProfileReconcileLease.new()
 	var configured: bool = lease.configure_for_framework(
 		_next_lease_id,
@@ -2717,20 +3001,23 @@ func _create_reconcile_fence(
 	}
 	_update_domain_managed_access(domain)
 	if force_ready:
-		var _marked_memory_ready: bool = _mark_reconcile_ready(lease, {
-			"state": &"memory_state_uncertain",
-			"profile_id": profile_id,
-			"generation": generation,
-		})
+		var _marked_memory_ready: bool = _mark_reconcile_ready(
+			lease,
+			{
+				"state": &"memory_state_uncertain",
+				"profile_id": profile_id,
+				"generation": generation,
+			}
+		)
 	else:
 		_refresh_reconcile_lease(domain, lease)
 	return lease
 
 
-func _refresh_reconcile_lease(
-	domain: DomainState,
-	lease: GFSaveProfileReconcileLease
-) -> void:
+## 仅刷新 domain 当前仍等待中的租约；generation 证据进入 persisted、failed 或 unresolved 后标记可对账，其他状态继续等待。
+## [br]
+## @api private
+func _refresh_reconcile_lease(domain: DomainState, lease: GFSaveProfileReconcileLease) -> void:
 	if (
 		domain == null
 		or lease == null
@@ -2741,30 +3028,25 @@ func _refresh_reconcile_lease(
 	var record: Dictionary = _get_reconcile_record(lease)
 	if record.is_empty():
 		return
-	var profile_id: StringName = GFVariantData.get_option_string_name(
-		record,
-		"profile_id"
-	)
+	var profile_id: StringName = GFVariantData.get_option_string_name(record, "profile_id")
 	var generation: int = GFVariantData.get_option_int(record, "generation")
 	if generation <= 0 or _profile_utility == null:
 		return
-	var evidence: Dictionary = _profile_utility.get_generation_evidence_for_framework(
-		profile_id,
-		generation
-	)
-	var evidence_state: StringName = GFVariantData.get_option_string_name(
-		evidence,
-		"state"
-	)
-	if evidence_state not in [&"persisted", &"failed", &"unresolved"]:
+	var evidence: Dictionary = _profile_utility.get_generation_evidence_for_framework(profile_id, generation)
+	var evidence_state: StringName = GFVariantData.get_option_string_name(evidence, "state")
+	if evidence_state not in [
+		&"persisted",
+		&"failed",
+		&"unresolved",
+	]:
 		return
 	var _marked_ready: bool = _mark_reconcile_ready(lease, evidence)
 
 
-func _mark_reconcile_ready(
-	lease: GFSaveProfileReconcileLease,
-	evidence: Dictionary
-) -> bool:
+## 在通知深度保护内提交租约的准备状态与证据，返回租约是否接受该转换。
+## [br]
+## @api private
+func _mark_reconcile_ready(lease: GFSaveProfileReconcileLease, evidence: Dictionary) -> bool:
 	if lease == null:
 		return false
 	_notification_depth += 1
@@ -2773,9 +3055,10 @@ func _mark_reconcile_ready(
 	return marked
 
 
-func _mark_reconcile_disposed(
-	lease: GFSaveProfileReconcileLease
-) -> bool:
+## 在通知深度保护内把租约标为释放后未解决，空租约返回 false。
+## [br]
+## @api private
+func _mark_reconcile_disposed(lease: GFSaveProfileReconcileLease) -> bool:
 	if lease == null:
 		return false
 	_notification_depth += 1
@@ -2784,6 +3067,9 @@ func _mark_reconcile_disposed(
 	return marked
 
 
+## 将指定 domain 的恢复租约标为过期，再批量删除登记，遍历期间不直接修改字典键集合。
+## [br]
+## @api private
 func _invalidate_recovery_leases(domain: DomainState) -> void:
 	if domain == null:
 		return
@@ -2792,9 +3078,7 @@ func _invalidate_recovery_leases(domain: DomainState) -> void:
 		if typeof(lease_id_value) != TYPE_INT:
 			continue
 		var lease_id: int = lease_id_value
-		var record: Dictionary = GFVariantData.as_dictionary(
-			GFVariantData.get_option_value(_recovery_records, lease_id)
-		)
+		var record: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(_recovery_records, lease_id))
 		if GFVariantData.get_option_int(record, "domain_id") != domain.domain_id:
 			continue
 		var lease_value: Variant = GFVariantData.get_option_value(record, "lease")
@@ -2806,24 +3090,42 @@ func _invalidate_recovery_leases(domain: DomainState) -> void:
 		var _erased: bool = _recovery_records.erase(lease_id)
 
 
+## 依 Lease ID 查找记录，并仅在记录持有同一 Lease 实例时返回。
+## [br]
+## @api private
+## [br]
 func _get_recovery_record(lease: GFSaveProfileRecoveryLease) -> Dictionary:
 	if lease == null:
 		return {}
 	var record: Dictionary = GFVariantData.as_dictionary(
-		GFVariantData.get_option_value(_recovery_records, lease.get_lease_id())
+		GFVariantData.get_option_value(
+			_recovery_records,
+			lease.get_lease_id()
+		)
 	)
 	return record if GFVariantData.get_option_value(record, "lease") == lease else {}
 
 
+## 依 Lease ID 查找记录，并仅在记录持有同一 Lease 实例时返回。
+## [br]
+## @api private
+## [br]
 func _get_reconcile_record(lease: GFSaveProfileReconcileLease) -> Dictionary:
 	if lease == null:
 		return {}
 	var record: Dictionary = GFVariantData.as_dictionary(
-		GFVariantData.get_option_value(_reconcile_records, lease.get_lease_id())
+		GFVariantData.get_option_value(
+			_reconcile_records,
+			lease.get_lease_id()
+		)
 	)
 	return record if GFVariantData.get_option_value(record, "lease") == lease else {}
 
 
+## 返回 domain 缺失、Coordinator 关闭/忙碌或 domain 已占用时的 admission 错误。
+## [br]
+## @api private
+## [br]
 func _get_domain_admission_failure(domain: DomainState) -> Dictionary:
 	if domain == null:
 		return {
@@ -2870,9 +3172,11 @@ func _get_domain_admission_failure(domain: DomainState) -> Dictionary:
 	return {}
 
 
-func _inspect_registration_topology(
-	providers: Array[GFSaveSectionProvider]
-) -> Dictionary:
+## 比较候选 Provider 实例顺序与现存 domain，拒绝部分重叠拓扑。
+## [br]
+## @api private
+## [br]
+func _inspect_registration_topology(providers: Array[GFSaveSectionProvider]) -> Dictionary:
 	var provider_instance_ids: PackedInt64Array = PackedInt64Array()
 	for provider: GFSaveSectionProvider in providers:
 		if provider == null:
@@ -2894,23 +3198,14 @@ func _inspect_registration_topology(
 		var domain: DomainState = _get_domain_value(domain_value)
 		if domain == null:
 			continue
-		if _int64_arrays_equal(
-			domain.provider_instance_ids,
-			provider_instance_ids
-		):
+		if _int64_arrays_equal(domain.provider_instance_ids, provider_instance_ids):
 			matching_domain_id = domain.domain_id
 			continue
-		if _int64_arrays_overlap(
-			domain.provider_instance_ids,
-			provider_instance_ids
-		):
+		if _int64_arrays_overlap(domain.provider_instance_ids, provider_instance_ids):
 			return {
 				"ok": false,
 				"kind": &"overlapping_provider_domain",
-				"error": (
-					"Provider instances overlap an existing domain without an exact "
-					+ "ordered topology match."
-				),
+				"error": "Provider instances overlap an existing domain without an exact " + "ordered topology match.",
 			}
 	return {
 		"ok": true,
@@ -2919,17 +3214,23 @@ func _inspect_registration_topology(
 	}
 
 
+## 创建或复用 Provider domain，并登记 Profile 与 Provider 实例身份。
+## [br]
+## @api private
+## [br]
 func _attach_profile_to_domain(
 	profile_id: StringName,
 	descriptor: Dictionary,
 	permit: RefCounted,
 	matching_domain_id: int
 ) -> DomainState:
-	if profile_id == &"" or permit == null or _profiles.has(profile_id):
+	if (
+		profile_id == &""
+		or permit == null
+		or _profiles.has(profile_id)
+	):
 		return null
-	var providers: Array[GFSaveSectionProvider] = _read_providers(
-		GFVariantData.get_option_value(descriptor, "providers")
-	)
+	var providers: Array[GFSaveSectionProvider] = _read_providers(GFVariantData.get_option_value(descriptor, "providers"))
 	if providers.is_empty():
 		return null
 	var domain: DomainState = _get_domain(matching_domain_id)
@@ -2957,18 +3258,22 @@ func _attach_profile_to_domain(
 	return domain
 
 
-func _validate_mutation_request(
-	profile: ManagedProfile,
-	request: GFSaveProfileMutationRequest
-) -> Dictionary:
+## 检查请求仍可用且包含唯一非空 section，要求每项属于目标档案并匹配可读可写 Provider 的 schema；返回首项失败或 ok。
+## [br]
+## @api private
+func _validate_mutation_request(profile: ManagedProfile, request: GFSaveProfileMutationRequest) -> Dictionary:
 	if profile == null or request == null:
-		return {"ok": false, "error": "Mutation request is required."}
+		return { "ok": false, "error": "Mutation request is required." }
 	var inspection: Dictionary = request.inspect_for_framework()
-	if not GFVariantData.get_option_bool(inspection, "available", false):
-		return {"ok": false, "error": "Mutation request is not available."}
+	if not GFVariantData.get_option_bool(
+		inspection,
+		"available",
+		false
+	):
+		return { "ok": false, "error": "Mutation request is not available." }
 	var descriptors: Array = GFVariantData.get_option_array(inspection, "mutations")
 	if descriptors.is_empty():
-		return {"ok": false, "error": "Mutation request must contain a section."}
+		return { "ok": false, "error": "Mutation request must contain a section." }
 	var provider_by_id: Dictionary = {}
 	for provider: GFSaveSectionProvider in profile.providers:
 		if provider != null:
@@ -2976,41 +3281,27 @@ func _validate_mutation_request(
 	var seen_ids: Dictionary = {}
 	for descriptor_value: Variant in descriptors:
 		var descriptor: Dictionary = GFVariantData.as_dictionary(descriptor_value)
-		var section_id: StringName = GFVariantData.get_option_string_name(
-			descriptor,
-			"section_id"
-		)
+		var section_id: StringName = GFVariantData.get_option_string_name(descriptor, "section_id")
 		if section_id == &"" or seen_ids.has(section_id):
-			return {
-				"ok": false,
-				"error": "Mutation section IDs must be non-empty and unique.",
-			}
+			return { "ok": false, "error": "Mutation section IDs must be non-empty and unique.", }
 		seen_ids[section_id] = true
-		var provider_value: Variant = GFVariantData.get_option_value(
-			provider_by_id,
-			section_id
-		)
+		var provider_value: Variant = GFVariantData.get_option_value(provider_by_id, section_id)
 		if not provider_value is GFSaveSectionProvider:
-			return {
-				"ok": false,
-				"error": "Mutation section is not owned by the target Profile.",
-			}
+			return { "ok": false, "error": "Mutation section is not owned by the target Profile.", }
 		var provider: GFSaveSectionProvider = provider_value
 		if (
 			not provider.save_enabled
 			or not provider.load_enabled
-			or provider.schema_version
-				!= GFVariantData.get_option_int(descriptor, "schema_version")
+			or provider.schema_version != GFVariantData.get_option_int(descriptor, "schema_version")
 		):
-			return {
-				"ok": false,
-				"error": (
-					"Mutation section must match a readable and writable Provider schema."
-				),
-			}
-	return {"ok": true}
+			return { "ok": false, "error": "Mutation section must match a readable and writable Provider schema.", }
+	return { "ok": true }
 
 
+## 根据 Coordinator/domain 状态更新各受管 Profile 的直接访问级别。
+## [br]
+## @api private
+## [br]
 func _update_domain_managed_access(domain: DomainState) -> void:
 	if domain == null or _profile_utility == null:
 		return
@@ -3037,28 +3328,28 @@ func _update_domain_managed_access(domain: DomainState) -> void:
 		)
 
 
+## 构造含单条错误诊断和 Profile 标识的注册失败报告。
+## [br]
+## @api private
+## [br]
 func _make_registration_failure(
 	profile: GFSaveProfile,
 	kind: StringName,
 	error: String
 ) -> Dictionary:
-	var report: Dictionary = {"issues": []}
+	var report: Dictionary = { "issues": [] }
 	var _issue: Variant = GFValidationReportDictionary.append_issue(
 		report,
 		"error",
 		kind,
 		error,
-		{"path": "coordinator"}
+		{ "path": "coordinator" }
 	)
 	report["registered"] = false
 	report["managed"] = false
 	report["provider_domain_id"] = 0
 	report["profile_id"] = profile.profile_id if profile != null else &""
-	report["schema_id"] = (
-		profile.get_effective_schema_id()
-		if profile != null
-		else &""
-	)
+	report["schema_id"] = (profile.get_effective_schema_id() if profile != null else &"")
 	report["canonical_file_name"] = ""
 	return GFValidationReportDictionary.finalize_report(
 		report,
@@ -3071,6 +3362,10 @@ func _make_registration_failure(
 	)
 
 
+## 提取 Profile result 的事务证据，并将错误消息截到配置上限。
+## [br]
+## @api private
+## [br]
 func _make_profile_result_evidence(result: GFSaveProfileResult) -> Dictionary:
 	if result == null:
 		return {}
@@ -3086,9 +3381,7 @@ func _make_profile_result_evidence(result: GFSaveProfileResult) -> Dictionary:
 		"recovery_action": result.get_recovery_action(),
 		"failed_section_id": result.get_failed_section_id(),
 		"error_code": int(result.get_error_code()),
-		"error": result.get_error().left(
-			_MAX_PROFILE_RESULT_EVIDENCE_ERROR_LENGTH
-		),
+		"error": (result.get_error().left(_MAX_PROFILE_RESULT_EVIDENCE_ERROR_LENGTH)),
 		"duration_msec": result.get_duration_msec(),
 		"preparation_duration_msec": result.get_preparation_duration_msec(),
 		"storage_duration_msec": result.get_storage_duration_msec(),
@@ -3097,18 +3390,23 @@ func _make_profile_result_evidence(result: GFSaveProfileResult) -> Dictionary:
 	}
 
 
+## 复制事务阶段证据，并在 reset 仍进行时加入请求 ID 和操作类型。
+## [br]
+## @api private
+## [br]
 func _make_dispose_stage_evidence(transaction: TransactionState) -> Dictionary:
 	if transaction == null:
 		return {}
 	var evidence: Dictionary = transaction.stage_evidence.duplicate(true)
 	if transaction.storage_operation != null:
-		evidence["reset_in_flight"] = {
-			"request_id": transaction.storage_operation.get_request_id(),
-			"operation": transaction.storage_operation.get_operation(),
-		}
+		evidence["reset_in_flight"] = { "request_id": transaction.storage_operation.get_request_id(), "operation": transaction.storage_operation.get_operation(), }
 	return evidence
 
 
+## 将尚未排队的 domain ID 加入待处理队列，并设置其 pending 标记。
+## [br]
+## @api private
+## [br]
 func _enqueue_domain_tick(domain: DomainState) -> void:
 	if domain == null or domain.pending_tick:
 		return
@@ -3116,8 +3414,9 @@ func _enqueue_domain_tick(domain: DomainState) -> void:
 	var _appended: bool = _pending_domain_ids.append(domain.domain_id)
 
 
-# --- 私有/辅助方法（依赖与关闭） ---
-
+## 先置 disposed 防止重复进入，再逐 domain 收尾事务和租约，清空管理索引并断开 Profile Utility，最后尝试完成静默句柄。
+## [br]
+## @api private
 func _dispose_now() -> void:
 	if _disposed:
 		return
@@ -3138,6 +3437,9 @@ func _dispose_now() -> void:
 	_try_complete_quiesce()
 
 
+## 替换工具前断开旧证据通知，再订阅新工具的 generation 证据变化；相同实例不重复连接。
+## [br]
+## @api private
 func _set_profile_utility(profile_utility: GFSaveProfileUtility) -> void:
 	if _profile_utility == profile_utility:
 		return
@@ -3145,67 +3447,58 @@ func _set_profile_utility(profile_utility: GFSaveProfileUtility) -> void:
 	_profile_utility = profile_utility
 	if _profile_utility == null:
 		return
-	var callback: Callable = Callable(
-		self,
-		"_on_profile_generation_evidence_changed"
-	)
+	var callback: Callable = Callable(self, "_on_profile_generation_evidence_changed")
 	if not _profile_utility.profile_generation_evidence_changed.is_connected(callback):
-		var _connected: Error = (
-			_profile_utility.profile_generation_evidence_changed.connect(callback)
-			as Error
-		)
+		var _connected: Error = _profile_utility.profile_generation_evidence_changed.connect(callback) as Error
 
 
+## 断开证据变化通知并释放本协调器持有的工具引用，不释放外部工具对象。
+## [br]
+## @api private
 func _disconnect_profile_utility() -> void:
 	if _profile_utility == null:
 		return
-	var callback: Callable = Callable(
-		self,
-		"_on_profile_generation_evidence_changed"
-	)
+	var callback: Callable = Callable(self, "_on_profile_generation_evidence_changed")
 	if _profile_utility.profile_generation_evidence_changed.is_connected(callback):
 		_profile_utility.profile_generation_evidence_changed.disconnect(callback)
 	_profile_utility = null
 
 
-func _disconnect_transaction_profile_operation(
-	transaction: TransactionState
-) -> void:
+## 断开事务当前 Profile 操作的完成观察并清空引用，不取消底层操作。
+## [br]
+## @api private
+func _disconnect_transaction_profile_operation(transaction: TransactionState) -> void:
 	if transaction == null:
 		return
 	if (
 		transaction.profile_operation != null
 		and transaction.profile_callback.is_valid()
-		and transaction.profile_operation.completed.is_connected(
-			transaction.profile_callback
-		)
+		and (transaction.profile_operation.completed.is_connected(transaction.profile_callback))
 	):
-		transaction.profile_operation.completed.disconnect(
-			transaction.profile_callback
-		)
+		transaction.profile_operation.completed.disconnect(transaction.profile_callback)
 	transaction.profile_callback = Callable()
 	transaction.profile_operation = null
 
 
-func _disconnect_transaction_storage_operation(
-	transaction: TransactionState
-) -> void:
+## 断开事务当前 Storage 操作的完成观察并清空引用，不取消底层 reset。
+## [br]
+## @api private
+func _disconnect_transaction_storage_operation(transaction: TransactionState) -> void:
 	if transaction == null:
 		return
 	if (
 		transaction.storage_operation != null
 		and transaction.storage_callback.is_valid()
-		and transaction.storage_operation.completed.is_connected(
-			transaction.storage_callback
-		)
+		and (transaction.storage_operation.completed.is_connected(transaction.storage_callback))
 	):
-		transaction.storage_operation.completed.disconnect(
-			transaction.storage_callback
-		)
+		transaction.storage_operation.completed.disconnect(transaction.storage_callback)
 	transaction.storage_callback = Callable()
 	transaction.storage_operation = null
 
 
+## 根据已准入写入、加载应用阶段或强制回滚失败保留未解决对账证据，再终结事务、撤销恢复权限并放弃各档案管理；不把在途写入报告为确定未落盘。
+## [br]
+## @api private
 func _dispose_domain(domain: DomainState) -> void:
 	if domain == null or domain.state == DOMAIN_STATE_DISPOSED:
 		return
@@ -3215,28 +3508,24 @@ func _dispose_domain(domain: DomainState) -> void:
 		var lease: GFSaveProfileReconcileLease = transaction.reconcile_lease
 		if write_outcome_uncertain and lease == null:
 			var reconcile_profile_id: StringName = transaction.source_profile_id
-			if transaction.stage in [
-				_STAGE_RECOVERY_SAVE,
-				_STAGE_RECOVERY_RESET,
-				_STAGE_RECOVERY_TARGET_SAVE,
-				_STAGE_MUTATION_SAVE,
-			]:
+			if (
+				transaction.stage
+				in [
+					_STAGE_RECOVERY_SAVE,
+					_STAGE_RECOVERY_RESET,
+					_STAGE_RECOVERY_TARGET_SAVE,
+					_STAGE_MUTATION_SAVE,
+				]
+			):
 				reconcile_profile_id = transaction.target_profile_id
 			lease = _create_reconcile_fence(
 				domain,
 				transaction,
 				reconcile_profile_id
 			)
-		var load_apply_uncertain: bool = transaction.stage in [
-			_STAGE_ACTIVATE_LOAD,
-			_STAGE_TARGET_LOAD,
-		]
+		var load_apply_uncertain: bool = (transaction.stage in [_STAGE_ACTIVATE_LOAD, _STAGE_TARGET_LOAD,])
 		if load_apply_uncertain and lease == null:
-			var load_reconcile_profile_id: StringName = (
-				transaction.source_profile_id
-				if transaction.stage == _STAGE_TARGET_LOAD
-				else transaction.target_profile_id
-			)
+			var load_reconcile_profile_id: StringName = (transaction.source_profile_id if transaction.stage == _STAGE_TARGET_LOAD else transaction.target_profile_id)
 			lease = _create_reconcile_fence(
 				domain,
 				transaction,
@@ -3257,11 +3546,7 @@ func _dispose_domain(domain: DomainState) -> void:
 		_finish_domain_transaction(
 			domain,
 			transaction,
-			(
-				GFSaveProfileTransactionResult.STATUS_OUTCOME_UNKNOWN
-				if write_outcome_uncertain
-				else GFSaveProfileTransactionResult.STATUS_DISPOSED
-			),
+			(GFSaveProfileTransactionResult.STATUS_OUTCOME_UNKNOWN if write_outcome_uncertain else GFSaveProfileTransactionResult.STATUS_DISPOSED),
 			ERR_UNAVAILABLE,
 			"Save Profile transaction coordinator was disposed.",
 			transaction.stage,
@@ -3273,28 +3558,30 @@ func _dispose_domain(domain: DomainState) -> void:
 	if domain.reconcile_lease != null:
 		var reconcile_lease: GFSaveProfileReconcileLease = domain.reconcile_lease
 		var _disposed_lease: bool = _mark_reconcile_disposed(reconcile_lease)
-		var _record_erased: bool = _reconcile_records.erase(
-			reconcile_lease.get_lease_id()
-		)
+		var _record_erased: bool = _reconcile_records.erase(reconcile_lease.get_lease_id())
 		domain.reconcile_lease = null
 	_invalidate_recovery_leases(domain)
 	domain.state = DOMAIN_STATE_DISPOSED
 	for profile_id: StringName in domain.profile_ids:
 		var profile: ManagedProfile = _get_profile(profile_id)
-		if profile == null or profile.permit == null or _profile_utility == null:
+		if (
+			profile == null
+			or profile.permit == null
+			or _profile_utility == null
+		):
 			continue
 		var _blocked: bool = _profile_utility.set_profile_managed_access_for_framework(
 			profile_id,
 			profile.permit,
 			GFSaveProfileUtility.MANAGED_ACCESS_BLOCKED
 		)
-		var _abandoned: bool = _profile_utility.abandon_profile_management_for_framework(
-			profile_id,
-			profile.permit
-		)
+		var _abandoned: bool = _profile_utility.abandon_profile_management_for_framework(profile_id, profile.permit)
 		profile.permit = null
 
 
+## 只有处理与通知均已退出、所有 domain 无事务/对账阻断/待 tick，且底层档案工作已结算时才完成静默句柄。
+## [br]
+## @api private
 func _try_complete_quiesce() -> void:
 	if (
 		_quiesce_completion == null
@@ -3319,20 +3606,20 @@ func _try_complete_quiesce() -> void:
 	var _succeeded: bool = _quiesce_completion.succeed()
 
 
+## 读取各档案状态快照检查模式、排队、当前 generation 与脱离写入；缺少 Profile Utility 时保守视为尚有工作。
+## [br]
+## @api private
 func _domain_has_unsettled_profile_work(domain: DomainState) -> bool:
 	if domain == null:
 		return false
 	if _profile_utility == null:
 		return true
 	for profile_id: StringName in domain.profile_ids:
-		var snapshot: Dictionary = _profile_utility.get_profile_state_snapshot(
-			profile_id
-		)
+		var snapshot: Dictionary = _profile_utility.get_profile_state_snapshot(profile_id)
 		if snapshot.is_empty():
 			continue
 		if (
-			GFVariantData.get_option_string_name(snapshot, "state")
-				!= GFSaveProfileUtility.STATE_IDLE
+			GFVariantData.get_option_string_name(snapshot, "state") != GFSaveProfileUtility.STATE_IDLE
 			or GFVariantData.get_option_int(snapshot, "save_queue_size") > 0
 			or GFVariantData.get_option_int(snapshot, "load_queue_size") > 0
 			or GFVariantData.get_option_int(snapshot, "flush_queue_size") > 0
@@ -3345,22 +3632,39 @@ func _domain_has_unsettled_profile_work(domain: DomainState) -> bool:
 	return false
 
 
+## 增加同步事务处理嵌套深度。
+## [br]
+## @api private
+## [br]
 func _begin_processing() -> void:
 	_processing_depth += 1
 
 
+## 减少同步事务处理深度；归零且已有释放请求时执行延迟释放。
+## [br]
+## @api private
+## [br]
 func _end_processing() -> void:
-	_processing_depth = maxi(_processing_depth - 1, 0)
+	_processing_depth = maxi(
+		_processing_depth - 1,
+		0
+	)
 	if _processing_depth == 0 and _dispose_requested:
 		_dispose_now()
 
 
-# --- 私有/辅助方法（类型与集合辅助） ---
-
+## 按 Profile ID 读取记录，并返回类型匹配的 ManagedProfile。
+## [br]
+## @api private
+## [br]
 func _get_profile(profile_id: StringName) -> ManagedProfile:
 	return _get_profile_value(GFVariantData.get_option_value(_profiles, profile_id))
 
 
+## 将 Variant 值转换为 ManagedProfile，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_profile_value(value: Variant) -> ManagedProfile:
 	if value is ManagedProfile:
 		var profile: ManagedProfile = value
@@ -3368,10 +3672,18 @@ func _get_profile_value(value: Variant) -> ManagedProfile:
 	return null
 
 
+## 按 domain ID 读取状态，并返回类型匹配的 DomainState。
+## [br]
+## @api private
+## [br]
 func _get_domain(domain_id: int) -> DomainState:
 	return _get_domain_value(GFVariantData.get_option_value(_domains, domain_id))
 
 
+## 将 Variant 值转换为 DomainState，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_domain_value(value: Variant) -> DomainState:
 	if value is DomainState:
 		var domain: DomainState = value
@@ -3379,12 +3691,18 @@ func _get_domain_value(value: Variant) -> DomainState:
 	return null
 
 
+## 经 Profile 到 domain 的索引查找其 DomainState。
+## [br]
+## @api private
+## [br]
 func _get_domain_for_profile(profile_id: StringName) -> DomainState:
-	return _get_domain(
-		GFVariantData.get_option_int(_domain_id_by_profile, profile_id)
-	)
+	return _get_domain(GFVariantData.get_option_int(_domain_id_by_profile, profile_id))
 
 
+## 从 Variant Array 中筛出 GFSaveSectionProvider 项。
+## [br]
+## @api private
+## [br]
 func _read_providers(value: Variant) -> Array[GFSaveSectionProvider]:
 	var providers: Array[GFSaveSectionProvider] = []
 	if not value is Array:
@@ -3397,15 +3715,20 @@ func _read_providers(value: Variant) -> Array[GFSaveSectionProvider]:
 	return providers
 
 
+## 从字典读取指定字段，仅在值为 Dictionary 时返回该值。
+## [br]
+## @api private
+## [br]
 func _get_dictionary_claim(source: Dictionary, key: String) -> Dictionary:
 	var value: Variant = GFVariantData.get_option_value(source, key)
 	return value if value is Dictionary else {}
 
 
-func _get_dictionary_array_claim(
-	source: Dictionary,
-	key: String
-) -> Array[Dictionary]:
+## 从数组字段中筛出 Dictionary 项并按原顺序返回。
+## [br]
+## @api private
+## [br]
+func _get_dictionary_array_claim(source: Dictionary, key: String) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	var value: Variant = GFVariantData.get_option_value(source, key)
 	if not value is Array:
@@ -3418,6 +3741,10 @@ func _get_dictionary_array_claim(
 	return records
 
 
+## 从 Variant Array 中筛出 GFSaveRollbackFailure 项。
+## [br]
+## @api private
+## [br]
 func _read_rollback_errors(value: Variant) -> Array[GFSaveRollbackFailure]:
 	var errors: Array[GFSaveRollbackFailure] = []
 	if not value is Array:
@@ -3430,11 +3757,17 @@ func _read_rollback_errors(value: Variant) -> Array[GFSaveRollbackFailure]:
 	return errors
 
 
-func _make_management_rollback_failures(
-	provider_ids: PackedStringArray
-) -> Array[GFSaveRollbackFailure]:
+## 按 Provider ID 逆序构造错误码为 ERR_UNAVAILABLE 的回滚记录。
+## [br]
+## @api private
+## [br]
+func _make_management_rollback_failures(provider_ids: PackedStringArray) -> Array[GFSaveRollbackFailure]:
 	var failures: Array[GFSaveRollbackFailure] = []
-	for index: int in range(provider_ids.size() - 1, -1, -1):
+	for index: int in range(
+		provider_ids.size() - 1,
+		-1,
+		-1
+	):
 		var failure: GFSaveRollbackFailure = GFSaveRollbackFailure.new()
 		var _configured: bool = failure.configure_for_framework(
 			StringName(provider_ids[index]),
@@ -3444,6 +3777,10 @@ func _make_management_rollback_failures(
 	return failures
 
 
+## 复制 PackedStringArray，或从 String/StringName 数组项构建结果。
+## [br]
+## @api private
+## [br]
 func _get_packed_string_array(value: Variant) -> PackedStringArray:
 	if value is PackedStringArray:
 		var packed: PackedStringArray = value
@@ -3461,6 +3798,10 @@ func _get_packed_string_array(value: Variant) -> PackedStringArray:
 	return result
 
 
+## 复制 PackedInt64Array，或筛选 Variant Array 中的整数项。
+## [br]
+## @api private
+## [br]
 func _get_int64_array(value: Variant) -> PackedInt64Array:
 	if value is PackedInt64Array:
 		var packed: PackedInt64Array = value
@@ -3475,6 +3816,10 @@ func _get_int64_array(value: Variant) -> PackedInt64Array:
 	return result
 
 
+## 将 StringName 数组按原顺序转换为 PackedStringArray。
+## [br]
+## @api private
+## [br]
 func _string_name_array_to_packed(values: Array[StringName]) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for value: StringName in values:
@@ -3482,10 +3827,11 @@ func _string_name_array_to_packed(values: Array[StringName]) -> PackedStringArra
 	return result
 
 
-func _int64_arrays_equal(
-	left: PackedInt64Array,
-	right: PackedInt64Array
-) -> bool:
+## 逐项比较两个 PackedInt64Array 是否等长且内容相同。
+## [br]
+## @api private
+## [br]
+func _int64_arrays_equal(left: PackedInt64Array, right: PackedInt64Array) -> bool:
 	if left.size() != right.size():
 		return false
 	for index: int in range(left.size()):
@@ -3494,26 +3840,38 @@ func _int64_arrays_equal(
 	return true
 
 
-func _int64_arrays_overlap(
-	left: PackedInt64Array,
-	right: PackedInt64Array
-) -> bool:
+## 检查左侧数组是否存在也出现在右侧数组中的值。
+## [br]
+## @api private
+## [br]
+func _int64_arrays_overlap(left: PackedInt64Array, right: PackedInt64Array) -> bool:
 	for value: int in left:
 		if right.has(value):
 			return true
 	return false
 
 
+## 读取字典中的错误码；字段缺失时使用传入的 fallback。
+## [br]
+## @api private
+## [br]
 func _get_error_code(
 	source: Dictionary,
 	key: String,
 	fallback: Error
 ) -> Error:
-	return GFVariantData.get_option_int(source, key, int(fallback)) as Error
+	return GFVariantData.get_option_int(
+		source,
+		key,
+		int(fallback)
+	) as Error
 
 
 # --- 信号处理函数 ---
 
+## 仅接收当前 domain 事务身份匹配的结果，先断开观察并更新未知写入标记，再按事务阶段路由，非法阶段转为错误终态。
+## [br]
+## @api private
 func _on_profile_operation_completed(
 	result: GFSaveProfileResult,
 	domain_id: int,
@@ -3522,11 +3880,7 @@ func _on_profile_operation_completed(
 	if _disposed:
 		return
 	var domain: DomainState = _get_domain(domain_id)
-	var transaction: TransactionState = (
-		domain.current_transaction
-		if domain != null
-		else null
-	)
+	var transaction: TransactionState = (domain.current_transaction if domain != null else null)
 	if (
 		domain == null
 		or transaction == null
@@ -3535,28 +3889,62 @@ func _on_profile_operation_completed(
 	):
 		return
 	_disconnect_transaction_profile_operation(transaction)
-	transaction.write_admitted = (
-		result.get_status() == GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN
-	)
+	transaction.write_admitted = (result.get_status() == GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN)
 	match transaction.stage:
 		_STAGE_ACTIVATE_LOAD:
-			_handle_activate_load_result(domain, transaction, result)
+			_handle_activate_load_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_SOURCE_FLUSH:
-			_handle_switch_flush_result(domain, transaction, result)
+			_handle_switch_flush_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_TARGET_LOAD:
-			_handle_switch_target_result(domain, transaction, result)
+			_handle_switch_target_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_RECOVERY_SAVE:
-			_handle_recovery_save_result(domain, transaction, result)
+			_handle_recovery_save_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_RECOVERY_SOURCE_FLUSH:
-			_handle_switch_recovery_flush_result(domain, transaction, result)
+			_handle_switch_recovery_flush_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_RECOVERY_TARGET_SAVE:
-			_handle_switch_recovery_target_save_result(domain, transaction, result)
+			_handle_switch_recovery_target_save_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_MUTATION_FLUSH:
-			_handle_mutation_flush_result(domain, transaction, result)
+			_handle_mutation_flush_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_MUTATION_SAVE:
-			_handle_mutation_save_result(domain, transaction, result)
+			_handle_mutation_save_result(
+				domain,
+				transaction,
+				result
+			)
 		_STAGE_RECONCILE_LOAD:
-			_handle_reconcile_load_result(domain, transaction, result)
+			_handle_reconcile_load_result(
+				domain,
+				transaction,
+				result
+			)
 		_:
 			_finish_domain_transaction(
 				domain,
@@ -3568,6 +3956,9 @@ func _on_profile_operation_completed(
 			)
 
 
+## 仅接收当前事务且仍处于恢复 reset 阶段的结果，断开观察并清除在途写入标记后处理 reset 结果。
+## [br]
+## @api private
 func _on_storage_reset_operation_completed(
 	result: GFStorageAsyncResult,
 	domain_id: int,
@@ -3576,11 +3967,7 @@ func _on_storage_reset_operation_completed(
 	if _disposed:
 		return
 	var domain: DomainState = _get_domain(domain_id)
-	var transaction: TransactionState = (
-		domain.current_transaction
-		if domain != null
-		else null
-	)
+	var transaction: TransactionState = (domain.current_transaction if domain != null else null)
 	if (
 		domain == null
 		or transaction == null
@@ -3591,29 +3978,37 @@ func _on_storage_reset_operation_completed(
 		return
 	_disconnect_transaction_storage_operation(transaction)
 	transaction.write_admitted = false
-	_handle_switch_recovery_reset_result(domain, transaction, result)
+	_handle_switch_recovery_reset_result(
+		domain,
+		transaction,
+		result
+	)
 
 
-func _on_profile_generation_evidence_changed(
-	profile_id: StringName,
-	generation: int
-) -> void:
+## 从登记值快照中刷新档案与 generation 匹配的对账租约，再处理延期释放或静默完成。
+## [br]
+## @api private
+func _on_profile_generation_evidence_changed(profile_id: StringName, generation: int) -> void:
 	if _disposed:
 		return
 	var records: Array = _reconcile_records.values()
 	for record_value: Variant in records:
 		var record: Dictionary = GFVariantData.as_dictionary(record_value)
-		if (
-			GFVariantData.get_option_string_name(record, "profile_id") != profile_id
-			or GFVariantData.get_option_int(record, "generation") != generation
-		):
+		if (GFVariantData.get_option_string_name(record, "profile_id") != profile_id or GFVariantData.get_option_int(record, "generation") != generation):
 			continue
 		var lease_value: Variant = GFVariantData.get_option_value(record, "lease")
 		if not lease_value is GFSaveProfileReconcileLease:
 			continue
 		var lease: GFSaveProfileReconcileLease = lease_value
-		_refresh_reconcile_lease(_get_domain(lease.get_domain_id()), lease)
-	if _dispose_requested and _processing_depth == 0 and _notification_depth == 0:
+		_refresh_reconcile_lease(
+			_get_domain(lease.get_domain_id()),
+			lease
+		)
+	if (
+		_dispose_requested
+		and _processing_depth == 0
+		and _notification_depth == 0
+	):
 		_dispose_now()
 	else:
 		_try_complete_quiesce()
@@ -3863,6 +4258,9 @@ class TransactionState extends RefCounted:
 	## [br]
 	## @api framework_internal
 	var write_admitted: bool = false
+
+
+	# --- 框架内部方法 ---
 
 	## 在终态提交前清空不应跨操作生命期保留的请求与 mutation payload。
 	## [br]

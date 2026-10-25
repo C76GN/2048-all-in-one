@@ -70,7 +70,16 @@ signal workflow_replay_completed(result: Dictionary)
 
 # --- 常量 ---
 
+## 请求信封允许配置的最大重试次数。
+## [br]
+## @api private
+## [br]
 const _MAX_REQUEST_ATTEMPTS: int = 64
+
+## 工作流接受的报告 ID 最大字符数。
+## [br]
+## @api private
+## [br]
 const _MAX_REPORT_ID_LENGTH: int = 4096
 
 
@@ -159,11 +168,40 @@ var session_metadata: Dictionary = {}
 
 # --- 私有变量 ---
 
+## 当前工作流实例构建的报告总数。
+## [br]
+## @api private
+## [br]
 var _reports_built_count: int = 0
+
+## 当前工作流实例直接提交成功的报告总数。
+## [br]
+## @api private
+## [br]
 var _reports_submitted_count: int = 0
+
+## 当前工作流实例成功持久化入队的报告总数。
+## [br]
+## @api private
+## [br]
 var _reports_queued_count: int = 0
+
+## 生命周期仍匹配并完成回放后累计的次数。
+## [br]
+## @api private
+## [br]
 var _replay_completed_count: int = 0
+
+## 记录由当前工作流自动安装传输回调的 Outbox。
+## [br]
+## @api private
+## [br]
 var _wired_outbox: GFRequestOutboxUtility = null
+
+## 工作流或 Outbox 生命周期变更的代次，用于拒绝过期回放结果。
+## [br]
+## @api private
+## [br]
 var _lifecycle_generation: int = 0
 
 
@@ -200,10 +238,7 @@ func dispose() -> void:
 ## @param outbox: 离线请求队列；为空时保持现有值。
 ## [br]
 ## @return 当前工作流。
-func setup(
-	report_utility: GFSupportReportUtility = null,
-	outbox: GFRequestOutboxUtility = null
-) -> GFSupportReportWorkflow:
+func setup(report_utility: GFSupportReportUtility = null, outbox: GFRequestOutboxUtility = null) -> GFSupportReportWorkflow:
 	if report_utility != null:
 		support_report_utility = report_utility
 	if outbox != null:
@@ -242,7 +277,10 @@ func set_transport(callback: Callable) -> GFSupportReportWorkflow:
 ## @schema metadata: Dictionary，项目自定义诊断上下文。
 func set_session_metadata(metadata: Dictionary, merge_existing: bool = false) -> GFSupportReportWorkflow:
 	if merge_existing:
-		session_metadata.merge(metadata.duplicate(true), true)
+		session_metadata.merge(
+			metadata.duplicate(true),
+			true
+		)
 	else:
 		session_metadata = metadata.duplicate(true)
 	return self
@@ -266,7 +304,10 @@ func set_session_metadata(metadata: Dictionary, merge_existing: bool = false) ->
 func build_report(description: String = "", options: Dictionary = {}) -> Dictionary:
 	var build_options: Dictionary = options.duplicate(true)
 	var metadata: Dictionary = session_metadata.duplicate(true)
-	metadata.merge(GFVariantData.get_option_dictionary(options, "metadata"), true)
+	metadata.merge(
+		GFVariantData.get_option_dictionary(options, "metadata"),
+		true
+	)
 	build_options["metadata"] = metadata
 
 	var report: Dictionary = _get_support_report_utility().build_report(description, build_options)
@@ -314,24 +355,54 @@ func submit_report(description: String = "", options: Dictionary = {}) -> Dictio
 ## @schema return: Dictionary，包含 ok、status、report、submit_result、queue_result、error。
 func submit_built_report(report: Dictionary, options: Dictionary = {}) -> Dictionary:
 	if report.is_empty():
-		return _make_workflow_result(false, &"failed", report, {}, {}, "report is empty")
+		return _make_workflow_result(
+			false,
+			&"failed",
+			report,
+			{},
+			{},
+			"report is empty"
+		)
 
 	var transport: Callable = _get_transport_from_options(options)
 	if transport.is_valid():
-		var submit_result: Dictionary = _get_support_report_utility().submit_report(
-			report,
-			transport,
-			GFVariantData.get_option_dictionary(options, "transport_options")
+		var submit_result: Dictionary = (
+			_get_support_report_utility().submit_report(
+				report,
+				transport,
+				GFVariantData.get_option_dictionary(options, "transport_options")
+			)
 		)
 		if GFVariantData.get_option_bool(submit_result, "ok"):
 			_reports_submitted_count += 1
-			workflow_report_submitted.emit(report.duplicate(true), submit_result.duplicate(true))
-			return _make_workflow_result(true, &"submitted", report, submit_result, {}, "")
+			workflow_report_submitted.emit(
+				report.duplicate(true),
+				submit_result.duplicate(true)
+			)
+			return _make_workflow_result(
+				true,
+				&"submitted",
+				report,
+				submit_result,
+				{},
+				""
+			)
 
-		if GFVariantData.get_option_bool(options, "queue_on_failure", queue_on_submit_failure):
+		if GFVariantData.get_option_bool(
+			options,
+			"queue_on_failure",
+			queue_on_submit_failure
+		):
 			var failed_queue_result: Dictionary = queue_report(report, options)
 			if GFVariantData.get_option_bool(failed_queue_result, "ok"):
-				return _make_workflow_result(true, &"queued", report, submit_result, failed_queue_result, "")
+				return _make_workflow_result(
+					true,
+					&"queued",
+					report,
+					submit_result,
+					failed_queue_result,
+					""
+				)
 			return _make_workflow_result(
 				false,
 				&"failed",
@@ -341,15 +412,41 @@ func submit_built_report(report: Dictionary, options: Dictionary = {}) -> Dictio
 				GFVariantData.get_option_string(
 					failed_queue_result,
 					"error",
-					GFVariantData.get_option_string(submit_result, "error", "submit failed")
+					GFVariantData.get_option_string(
+						submit_result,
+						"error",
+						"submit failed"
+					)
 				)
 			)
-		return _make_workflow_result(false, &"failed", report, submit_result, {}, GFVariantData.get_option_string(submit_result, "error", "submit failed"))
+		return _make_workflow_result(
+			false,
+			&"failed",
+			report,
+			submit_result,
+			{},
+			GFVariantData.get_option_string(
+				submit_result,
+				"error",
+				"submit failed"
+			)
+		)
 
-	if GFVariantData.get_option_bool(options, "queue_when_missing_transport", queue_when_transport_missing):
+	if GFVariantData.get_option_bool(
+		options,
+		"queue_when_missing_transport",
+		queue_when_transport_missing
+	):
 		var missing_transport_queue_result: Dictionary = queue_report(report, options)
 		if GFVariantData.get_option_bool(missing_transport_queue_result, "ok"):
-			return _make_workflow_result(true, &"queued", report, {}, missing_transport_queue_result, "")
+			return _make_workflow_result(
+				true,
+				&"queued",
+				report,
+				{},
+				missing_transport_queue_result,
+				""
+			)
 		return _make_workflow_result(
 			false,
 			&"failed",
@@ -362,7 +459,14 @@ func submit_built_report(report: Dictionary, options: Dictionary = {}) -> Dictio
 				"transport callback is invalid"
 			)
 		)
-	return _make_workflow_result(false, &"failed", report, {}, {}, "transport callback is invalid")
+	return _make_workflow_result(
+		false,
+		&"failed",
+		report,
+		{},
+		{},
+		"transport callback is invalid"
+	)
 
 
 ## 将支持报告可靠写入离线请求队列。
@@ -411,12 +515,14 @@ func queue_report(report: Dictionary, options: Dictionary = {}) -> Dictionary:
 	metadata["report_id"] = GFVariantData.get_option_string(report, "report_id")
 	metadata["transport_options"] = GFVariantData.get_option_dictionary(options, "transport_options")
 
-	var body: Dictionary = {
-		"report": report.duplicate(true),
-	}
+	var body: Dictionary = { "report": report.duplicate(true), }
 	var envelope: GFRequestEnvelope = GFRequestEnvelope.new(
 		HTTPClient.METHOD_POST,
-		GFVariantData.get_option_string(options, "request_url", request_url),
+		GFVariantData.get_option_string(
+			options,
+			"request_url",
+			request_url
+		),
 		body,
 		GFVariantData.get_option_packed_string_array(options, "headers"),
 		metadata
@@ -481,9 +587,7 @@ func queue_report(report: Dictionary, options: Dictionary = {}) -> Dictionary:
 			missing_persistence_error
 		)
 
-	envelope = _variant_to_request_envelope(
-		GFVariantData.get_option_value(enqueue_report, "envelope")
-	)
+	envelope = _variant_to_request_envelope(GFVariantData.get_option_value(enqueue_report, "envelope"))
 	if envelope == null:
 		return _make_queue_result(
 			false,
@@ -493,7 +597,10 @@ func queue_report(report: Dictionary, options: Dictionary = {}) -> Dictionary:
 			&"invalid_receipt"
 		)
 	_reports_queued_count += 1
-	workflow_report_queued.emit(report.duplicate(true), envelope.duplicate_request())
+	workflow_report_queued.emit(
+		report.duplicate(true),
+		envelope.duplicate_request()
+	)
 	return _make_queue_result(
 		true,
 		&"queued",
@@ -533,10 +640,7 @@ func replay_queued(max_count: int = 0) -> Dictionary:
 	var replay_generation: int = _lifecycle_generation
 	_wire_outbox_transport()
 	var result: Dictionary = await replay_outbox.replay(max_count)
-	if (
-		replay_generation != _lifecycle_generation
-		or request_outbox != replay_outbox
-	):
+	if (replay_generation != _lifecycle_generation or request_outbox != replay_outbox):
 		return _make_stale_replay_result(result)
 	_replay_completed_count += 1
 	workflow_replay_completed.emit(result.duplicate(true))
@@ -575,18 +679,9 @@ func handles_request(envelope: GFRequestEnvelope) -> bool:
 	if report.is_empty():
 		return false
 	var report_id_value: Variant = GFVariantData.get_option_value(report, "report_id")
-	var metadata_report_id_value: Variant = GFVariantData.get_option_value(
-		envelope.metadata,
-		"report_id"
-	)
-	var request_kind_value: Variant = GFVariantData.get_option_value(
-		envelope.metadata,
-		"request_kind"
-	)
-	var transport_options_value: Variant = GFVariantData.get_option_value(
-		envelope.metadata,
-		"transport_options"
-	)
+	var metadata_report_id_value: Variant = GFVariantData.get_option_value(envelope.metadata, "report_id")
+	var request_kind_value: Variant = GFVariantData.get_option_value(envelope.metadata, "request_kind")
+	var transport_options_value: Variant = GFVariantData.get_option_value(envelope.metadata, "transport_options")
 	if (
 		not _is_text_value(report_id_value)
 		or not _is_text_value(metadata_report_id_value)
@@ -631,33 +726,54 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 返回已配置的报告工具；未配置时创建并缓存新实例。
+## [br]
+## @api private
+## [br]
 func _get_support_report_utility() -> GFSupportReportUtility:
 	if support_report_utility == null:
 		support_report_utility = GFSupportReportUtility.new()
 	return support_report_utility
 
 
+## 从选项读取传输回调；不是 Callable 时返回空回调。
+## [br]
+## @api private
+## [br]
 func _get_transport_from_options(options: Dictionary) -> Callable:
-	var transport_value: Variant = GFVariantData.get_option_value(options, "transport", transport_callback)
+	var transport_value: Variant = GFVariantData.get_option_value(
+		options,
+		"transport",
+		transport_callback
+	)
 	if transport_value is Callable:
 		var callback: Callable = transport_value
 		return callback
 	return Callable()
 
 
+## 仅在启用自动绑定且未安装其他传输时，将本工作流回调绑定到 Outbox。
+## [br]
+## @api private
+## [br]
 func _wire_outbox_transport() -> void:
-	if request_outbox == null or not auto_wire_outbox_transport or not transport_callback.is_valid():
+	if (
+		request_outbox == null
+		or not auto_wire_outbox_transport
+		or not transport_callback.is_valid()
+	):
 		return
 	var workflow_transport: Callable = Callable(self, "_send_outbox_envelope")
-	if (
-		request_outbox.transport_callback.is_valid()
-		and request_outbox.transport_callback != workflow_transport
-	):
+	if (request_outbox.transport_callback.is_valid() and request_outbox.transport_callback != workflow_transport):
 		return
 	request_outbox.transport_callback = workflow_transport
 	_wired_outbox = request_outbox
 
 
+## 仅当 Outbox 仍使用本工作流回调时清除绑定，然后清空所有权记录。
+## [br]
+## @api private
+## [br]
 func _unwire_outbox_transport() -> void:
 	if _wired_outbox == null:
 		return
@@ -667,35 +783,42 @@ func _unwire_outbox_transport() -> void:
 	_wired_outbox = null
 
 
+## 校验 Support Report 请求信封及传输回调后，将报告和传输选项交给回调。
+## [br]
+## @api private
+## [br]
 func _send_outbox_envelope(envelope: GFRequestEnvelope) -> Variant:
 	if not handles_request(envelope):
-		return {
-			"ok": false,
-			"error": "unsupported support report envelope",
-		}
+		return { "ok": false, "error": "unsupported support report envelope", }
 	if not transport_callback.is_valid():
-		return {
-			"ok": false,
-			"error": "transport callback is invalid",
-		}
+		return { "ok": false, "error": "transport callback is invalid", }
 
 	var report: Dictionary = GFVariantData.get_option_dictionary(envelope.body, "report")
 	var transport_options: Dictionary = GFVariantData.get_option_dictionary(envelope.metadata, "transport_options")
 	return transport_callback.call(report, transport_options)
 
 
+## 判断值是否为 String 或 StringName。
+## [br]
+## @api private
+## [br]
 func _is_text_value(value: Variant) -> bool:
 	return value is String or value is StringName
 
 
+## 读取报告的 report_id，并检查其文本类型、长度及控制字符。
+## [br]
+## @api private
+## [br]
 func _has_valid_report_id(report: Dictionary) -> bool:
 	var report_id_value: Variant = GFVariantData.get_option_value(report, "report_id")
-	return (
-		_is_text_value(report_id_value)
-		and _is_valid_report_id(GFVariantData.to_text(report_id_value))
-	)
+	return (_is_text_value(report_id_value) and _is_valid_report_id(GFVariantData.to_text(report_id_value)))
 
 
+## 要求 ID 非空、不超过长度上限且不含 C0 或 DEL 控制字符。
+## [br]
+## @api private
+## [br]
 func _is_valid_report_id(report_id: String) -> bool:
 	if report_id.is_empty() or report_id.length() > _MAX_REPORT_ID_LENGTH:
 		return false
@@ -706,6 +829,10 @@ func _is_valid_report_id(report_id: String) -> bool:
 	return true
 
 
+## 将 Variant 转换为 GFRequestEnvelope；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_request_envelope(value: Variant) -> GFRequestEnvelope:
 	if value is GFRequestEnvelope:
 		var envelope: GFRequestEnvelope = value
@@ -713,6 +840,10 @@ func _variant_to_request_envelope(value: Variant) -> GFRequestEnvelope:
 	return null
 
 
+## 构造工作流结果并深复制报告、直接提交结果和排队结果。
+## [br]
+## @api private
+## [br]
 func _make_workflow_result(
 	ok: bool,
 	status: StringName,
@@ -731,6 +862,10 @@ func _make_workflow_result(
 	}
 
 
+## 构造排队结果，并复制请求信封及记录持久化状态和错误。
+## [br]
+## @api private
+## [br]
 func _make_queue_result(
 	ok: bool,
 	status: StringName,
@@ -751,6 +886,10 @@ func _make_queue_result(
 	}
 
 
+## 保留 Outbox 原结果副本，同时标记工作流生命周期已变化且不应用该回放提交。
+## [br]
+## @api private
+## [br]
 func _make_stale_replay_result(outbox_result: Dictionary) -> Dictionary:
 	var result: Dictionary = outbox_result.duplicate(true)
 	result["outbox_reason"] = GFVariantData.get_option_string(outbox_result, "reason")

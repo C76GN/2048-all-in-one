@@ -236,8 +236,7 @@ func _release_consumed_tile(consumed: Tile, release_token: RefCounted) -> void:
 		_game_board.release_visual_tile(consumed)
 		return
 
-	consumed.reset_animation_state()
-	consumed.queue_free()
+	# 棋盘控制器负责所有已交付 Lease 的离场归还；不能越权销毁池节点。
 
 
 func _release_all_pending_consumed_tiles() -> void:

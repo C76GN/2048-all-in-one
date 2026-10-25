@@ -776,7 +776,7 @@ func test_report_writer_rejects_paths_outside_owned_report_roots() -> void:
 		harness.write_report({"passed": true}, forbidden_path)
 		== ERR_INVALID_PARAMETER
 	)
-	assert_push_error("输出路径不在允许的生成根目录内")
+	assert_push_error("generated_artifact_report.output_path_invalid")
 	assert_false(
 		FileAccess.file_exists(forbidden_path),
 		"性能证据只能写入工具拥有的 build 或 user 报告根。"

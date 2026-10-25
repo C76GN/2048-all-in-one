@@ -19,7 +19,7 @@ if (-not (Test-Path -LiteralPath $reportPath)) {
 }
 $report = Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if (
-	[int]$report.schema_version -ne 1 `
+	[int]$report.schema_version -ne 2 `
 	-or [string]$report.kind -ne "project_layout_analysis" `
 	-or [string]$report.evaluation_status -ne "complete" `
 	-or -not $report.input_complete `

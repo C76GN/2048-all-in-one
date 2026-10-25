@@ -60,13 +60,52 @@ const STATUS_CLAIMED: StringName = &"claimed"
 
 # --- 私有变量 ---
 
+## Snapshot Operation 当前状态。
+## [br]
+## @api private
+## [br]
 var _status: StringName = STATUS_PENDING
+
+## 配置后绑定的 section ID。
+## [br]
+## @api private
+## [br]
 var _section_id: StringName = &""
+
+## 配置后绑定的 section schema 版本。
+## [br]
+## @api private
+## [br]
 var _schema_version: int = 0
+
+## Provider 已成功准备但尚未被框架接管的 Snapshot。
+## [br]
+## @api private
+## [br]
 var _snapshot: GFSaveSectionSnapshot = null
+
+## 失败或取消状态下保存的 Error 码。
+## [br]
+## @api private
+## [br]
 var _error_code: Error = OK
+
+## 失败或取消状态下保存的错误描述。
+## [br]
+## @api private
+## [br]
 var _error: String = ""
+
+## 框架按 slice 计入的累计 work units。
+## [br]
+## @api private
+## [br]
 var _consumed_work_units: int = 0
+
+## 标记 section 身份是否已由框架配置。
+## [br]
+## @api private
+## [br]
 var _configured: bool = false
 
 
@@ -87,10 +126,7 @@ var _configured: bool = false
 static func completed(snapshot: GFSaveSectionSnapshot) -> GFSaveSectionSnapshotOperation:
 	var operation: GFSaveSectionSnapshotOperation = GFSaveSectionSnapshotOperation.new()
 	if not operation._complete_snapshot(snapshot):
-		var _failed: bool = operation._fail_snapshot(
-			ERR_INVALID_DATA,
-			"Completed snapshot is invalid or unavailable."
-		)
+		var _failed: bool = operation._fail_snapshot(ERR_INVALID_DATA, "Completed snapshot is invalid or unavailable.")
 	return operation
 
 
@@ -205,13 +241,14 @@ func get_consumed_work_units() -> int:
 ## [br]
 ## @return 首次成功完成时返回 true。
 func _complete_snapshot(snapshot: GFSaveSectionSnapshot) -> bool:
-	if not is_pending() or snapshot == null or not snapshot.is_available():
+	if (
+		not is_pending()
+		or snapshot == null
+		or not snapshot.is_available()
+	):
 		return false
 	if _configured and not _snapshot_matches_definition(snapshot):
-		var _failed: bool = _fail_snapshot(
-			ERR_INVALID_DATA,
-			"Snapshot identity does not match its Provider."
-		)
+		var _failed: bool = _fail_snapshot(ERR_INVALID_DATA, "Snapshot identity does not match its Provider.")
 		return false
 	_snapshot = snapshot
 	_status = STATUS_SUCCEEDED
@@ -258,10 +295,7 @@ func _fail_snapshot(error_code: Error, error: String) -> bool:
 ## [br]
 ## @return 实际消费量；框架至少按 1 计费。
 func _advance_snapshot(_step_budget: int) -> int:
-	var _failed: bool = _fail_snapshot(
-		ERR_UNAVAILABLE,
-		"Snapshot operation must override _advance_snapshot()."
-	)
+	var _failed: bool = _fail_snapshot(ERR_UNAVAILABLE, "Snapshot operation must override _advance_snapshot().")
 	return 1
 
 
@@ -288,16 +322,17 @@ func _cancel_snapshot() -> void:
 ## [br]
 ## @return 首次合法配置时返回 true。
 func configure_for_framework(section_id: StringName, schema_version: int) -> bool:
-	if _configured or section_id == &"" or schema_version <= 0:
+	if (
+		_configured
+		or section_id == &""
+		or schema_version <= 0
+	):
 		return false
 	_configured = true
 	_section_id = section_id
 	_schema_version = schema_version
 	if _snapshot != null and not _snapshot_matches_definition(_snapshot):
-		var _failed: bool = _replace_success_with_failure(
-			ERR_INVALID_DATA,
-			"Snapshot identity does not match its Provider."
-		)
+		var _failed: bool = _replace_success_with_failure(ERR_INVALID_DATA, "Snapshot identity does not match its Provider.")
 		return false
 	return true
 
@@ -312,11 +347,19 @@ func configure_for_framework(section_id: StringName, schema_version: int) -> boo
 ## [br]
 ## @return 计入全局预算的 work units。
 func advance_for_framework(step_budget: int) -> int:
-	if not _configured or not is_pending() or step_budget <= 0:
+	if (
+		not _configured
+		or not is_pending()
+		or step_budget <= 0
+	):
 		return 0
 	_status = STATUS_RUNNING
 	var reported_units: int = _advance_snapshot(step_budget)
-	var charged_units: int = clampi(reported_units, 1, step_budget)
+	var charged_units: int = clampi(
+		reported_units,
+		1,
+		step_budget
+	)
 	_consumed_work_units += charged_units
 	return charged_units
 
@@ -367,6 +410,10 @@ func cancel_for_framework() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 检查 Snapshot 的 section ID 和 schema 版本是否匹配配置身份。
+## [br]
+## @api private
+## [br]
 func _snapshot_matches_definition(snapshot: GFSaveSectionSnapshot) -> bool:
 	return (
 		snapshot != null
@@ -375,6 +422,10 @@ func _snapshot_matches_definition(snapshot: GFSaveSectionSnapshot) -> bool:
 	)
 
 
+## 仅在成功态释放未领取 Snapshot，并将该操作改为失败态。
+## [br]
+## @api private
+## [br]
 func _replace_success_with_failure(error_code: Error, error: String) -> bool:
 	if _status != STATUS_SUCCEEDED:
 		return false

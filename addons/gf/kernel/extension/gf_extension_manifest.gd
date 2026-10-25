@@ -30,10 +30,29 @@ const KIND_STANDARD: String = "standard"
 ## @api public
 const KIND_EXTENSION: String = "extension"
 
+## 读取 manifest 字典中 Variant 字段的辅助脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
+
+## 规范化资源路径并判断扩展根目录边界的辅助脚本。
+## [br]
+## @api private
 const _GF_PATH_TOOLS = preload("res://addons/gf/kernel/core/gf_path_tools.gd")
+
+## 校验扩展 ID 的辅助脚本。
+## [br]
+## @api private
 const _GF_EXTENSION_ID_VALIDATOR_SCRIPT = preload("res://addons/gf/kernel/extension/gf_extension_id_validator.gd")
+
+## 读取 JSON object 文件报告的辅助脚本。
+## [br]
+## @api private
 const _GF_EXTENSION_JSON_FILE_READER_SCRIPT = preload("res://addons/gf/kernel/extension/gf_extension_json_file_reader.gd")
+
+## manifest 当前支持的字段名称。
+## [br]
+## @api private
 const _SUPPORTED_FIELDS: Array[String] = [
 	"dependencies",
 	"description",
@@ -48,6 +67,10 @@ const _SUPPORTED_FIELDS: Array[String] = [
 	"tags",
 	"version",
 ]
+
+## 已迁移到 editor/gf_tool_contribution.json 的旧 manifest 字段名称。
+## [br]
+## @api private
 const _MOVED_TO_TOOL_CONTRIBUTION_FIELDS: Array[String] = [
 	"access_generator_extension_paths",
 	"editor_action_paths",
@@ -57,6 +80,10 @@ const _MOVED_TO_TOOL_CONTRIBUTION_FIELDS: Array[String] = [
 	"gltf_document_extension_paths",
 	"import_plugin_paths",
 ]
+
+## manifest 中禁止声明的扩展关系字段名称。
+## [br]
+## @api private
 const _FORBIDDEN_RELATION_FIELDS: Array[String] = [
 	"after",
 	"before",
@@ -77,6 +104,10 @@ const _FORBIDDEN_RELATION_FIELDS: Array[String] = [
 	"soft_dependencies",
 	"suggests",
 ]
+
+## 按字符串类型检查的 manifest 字段名称。
+## [br]
+## @api private
 const _STRING_FIELDS: Array[String] = [
 	"description",
 	"display_name",
@@ -86,6 +117,10 @@ const _STRING_FIELDS: Array[String] = [
 	"kind",
 	"version",
 ]
+
+## 按字符串数组类型检查的 manifest 字段名称。
+## [br]
+## @api private
 const _STRING_ARRAY_FIELDS: Array[String] = [
 	"dependencies",
 	"installer_paths",
@@ -170,7 +205,14 @@ var source_path: String = ""
 
 # --- 私有变量 ---
 
+## 从源字典键名规范化得到、供后续检查未知字段使用的列表。
+## [br]
+## @api private
 var _source_field_names: Array[String] = []
+
+## 从源字典值类型检查收集的 schema 错误。
+## [br]
+## @api private
 var _source_schema_errors: Array[String] = []
 
 
@@ -198,27 +240,33 @@ static func from_dictionary(
 	manifest._source_field_names = _normalize_field_name_list(data.keys())
 	manifest._source_schema_errors = _get_source_schema_errors(data)
 	manifest.id = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(data, "id"))
-	manifest.display_name = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		data,
-		"display_name"
-	))
+	manifest.display_name = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(data, "display_name"))
 	manifest.version = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(data, "version"))
-	manifest.extension_version = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		data,
-		"extension_version",
-		manifest.version
-	))
-	manifest.kind = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(data, "kind", KIND_EXTENSION))
+	manifest.extension_version = _normalize_manifest_text(
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			data,
+			"extension_version",
+			manifest.version
+		)
+	)
+	manifest.kind = _normalize_manifest_text(
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			data,
+			"kind",
+			KIND_EXTENSION
+		)
+	)
 	if manifest.kind.is_empty():
 		manifest.kind = KIND_EXTENSION
 	manifest.root_path = _GF_PATH_TOOLS.normalize_root_path(extension_root_path)
-	manifest.description = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-		data,
-		"description"
-	))
+	manifest.description = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(data, "description"))
 	manifest.dependencies = _normalize_identifier_list(_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(data, "dependencies"))
 	manifest.installer_paths = _normalize_resource_path_list(_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(data, "installer_paths"))
-	manifest.editor_dock_order = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(data, "editor_dock_order", manifest.editor_dock_order)
+	manifest.editor_dock_order = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+		data,
+		"editor_dock_order",
+		manifest.editor_dock_order
+	)
 	manifest.editor_dock_short_label = _normalize_manifest_text(_GF_VARIANT_ACCESS_SCRIPT.get_option_string(data, "editor_dock_short_label"))
 	manifest.tags = _normalize_identifier_list(_GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(data, "tags"))
 	manifest.enabled_by_default = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
@@ -239,7 +287,11 @@ static func from_dictionary(
 ## @return 读取成功时返回 manifest；失败时返回 null。
 static func from_json_file(path: String) -> GFExtensionManifest:
 	var report: Dictionary = _from_json_file_object_report(path)
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "ok", false):
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		report,
+		"ok",
+		false
+	):
 		return null
 	var manifest_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(report, "manifest")
 	if manifest_value is GFExtensionManifest:
@@ -267,7 +319,11 @@ static func from_json_file_report(path: String) -> Dictionary:
 		var manifest: GFExtensionManifest = manifest_value
 		manifest_data = manifest.to_dictionary()
 	return {
-		"ok": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(report, "ok", false),
+		"ok": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+			report,
+			"ok",
+			false
+		),
 		"source_path": _GF_VARIANT_ACCESS_SCRIPT.get_option_string(report, "source_path"),
 		"manifest_data": manifest_data,
 		"errors": _GF_VARIANT_ACCESS_SCRIPT.get_option_array(report, "errors").duplicate(true),
@@ -385,36 +441,74 @@ func get_validation_errors() -> Array[String]:
 		errors.append("kind must be standard or extension")
 	if root_path.strip_edges().is_empty():
 		errors.append("root_path is required")
-	_append_identifier_errors(errors, "dependencies", dependencies)
-	_append_script_resource_path_errors(errors, "installer_paths", installer_paths)
+	_append_identifier_errors(
+		errors,
+		"dependencies",
+		dependencies
+	)
+	_append_script_resource_path_errors(
+		errors,
+		"installer_paths",
+		installer_paths
+	)
 	return errors
 
 
 # --- 私有/辅助方法 ---
 
+## 读取 JSON object 报告，构造 manifest 并将字段校验错误合并到读取报告中。
+## [br]
+## @api private
 static func _from_json_file_object_report(path: String) -> Dictionary:
-	var json_report: Dictionary = _GF_EXTENSION_JSON_FILE_READER_SCRIPT.read_object_report(path, {
-		"empty_path_error": "manifest path is empty",
-		"open_error_prefix": "could not open manifest",
-		"read_error_prefix": "could not read manifest",
-		"parse_error_prefix": "could not parse JSON manifest",
-		"root_type_error": "manifest JSON root must be an object",
-	})
+	var json_report: Dictionary = _GF_EXTENSION_JSON_FILE_READER_SCRIPT.read_object_report(
+		path,
+		{
+			"empty_path_error": "manifest path is empty",
+			"open_error_prefix": "could not open manifest",
+			"read_error_prefix": "could not read manifest",
+			"parse_error_prefix": "could not parse JSON manifest",
+			"root_type_error": "manifest JSON root must be an object",
+		}
+	)
 	var normalized_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(json_report, "source_path")
 	var errors: Array[String] = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_array(json_report, "errors")
-	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(json_report, "ok", false):
-		return _make_json_file_report(false, normalized_path, null, errors)
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		json_report,
+		"ok",
+		false
+	):
+		return _make_json_file_report(
+			false,
+			normalized_path,
+			null,
+			errors
+		)
 
 	var parsed_dictionary: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(json_report, "data")
-	var manifest: GFExtensionManifest = from_dictionary(parsed_dictionary, normalized_path.get_base_dir(), normalized_path)
+	var manifest: GFExtensionManifest = from_dictionary(
+		parsed_dictionary,
+		normalized_path.get_base_dir(),
+		normalized_path
+	)
 	errors.append_array(manifest.get_validation_errors())
-	return _make_json_file_report(errors.is_empty(), normalized_path, manifest, errors)
+	return _make_json_file_report(
+		errors.is_empty(),
+		normalized_path,
+		manifest,
+		errors
+	)
 
 
+## 去除 manifest 文本首尾空白。
+## [br]
+## @api private
 static func _normalize_manifest_text(value: String) -> String:
 	return value.strip_edges()
 
 
+## 按字段清单检查源字典的字符串、字符串数组、整数和布尔值类型。
+## [br]
+## @api private
 static func _get_source_schema_errors(data: Dictionary) -> Array[String]:
 	var errors: Array[String] = []
 	for field_name: String in _STRING_FIELDS:
@@ -432,8 +526,9 @@ static func _get_source_schema_errors(data: Dictionary) -> Array[String]:
 			continue
 		if raw_value is Array:
 			var raw_values: Array = raw_value
-			if raw_values.any(func(item: Variant) -> bool:
-				return not (item is String or item is StringName)
+			if raw_values.any(
+				func(item: Variant) -> bool:
+					return not (item is String or item is StringName)
 			):
 				errors.append("manifest %s must contain only strings" % field_name)
 	if _has_dictionary_key(data, "editor_dock_order"):
@@ -447,10 +542,16 @@ static func _get_source_schema_errors(data: Dictionary) -> Array[String]:
 	return errors
 
 
+## 检查字典中是否存在给定 String 或其 StringName 形式的键。
+## [br]
+## @api private
 static func _has_dictionary_key(data: Dictionary, key: String) -> bool:
 	return data.has(key) or data.has(StringName(key))
 
 
+## 接受 int，或有限且等于其 floor 值的 float。
+## [br]
+## @api private
 static func _is_integer_value(value: Variant) -> bool:
 	if value is int:
 		return true
@@ -460,6 +561,9 @@ static func _is_integer_value(value: Variant) -> bool:
 	return false
 
 
+## 将源字典键转成去首尾空格的字符串，并按首次出现顺序去重。
+## [br]
+## @api private
 static func _normalize_field_name_list(values: Array) -> Array[String]:
 	var result: Array[String] = []
 	for value: Variant in values:
@@ -470,6 +574,9 @@ static func _normalize_field_name_list(values: Array) -> Array[String]:
 	return result
 
 
+## 去除标识符首尾空白、空项和重复项，同时保留首次出现顺序。
+## [br]
+## @api private
 static func _normalize_identifier_list(values: Array[String]) -> Array[String]:
 	var result: Array[String] = []
 	for value: String in values:
@@ -480,6 +587,9 @@ static func _normalize_identifier_list(values: Array[String]) -> Array[String]:
 	return result
 
 
+## 逐项规范化资源路径，并保留数组顺序与重复项。
+## [br]
+## @api private
 static func _normalize_resource_path_list(values: Array[String]) -> Array[String]:
 	var result: Array[String] = []
 	for value: String in values:
@@ -487,18 +597,22 @@ static func _normalize_resource_path_list(values: Array[String]) -> Array[String
 	return result
 
 
+## 按字段列表将已迁移、禁止关系和其他未知字段分别追加为错误。
+## [br]
+## @api private
 func _append_unsupported_field_errors(errors: Array[String]) -> void:
 	for field_name: String in _source_field_names:
 		if _MOVED_TO_TOOL_CONTRIBUTION_FIELDS.has(field_name):
-			errors.append(
-				"manifest field moved to editor/gf_tool_contribution.json: %s" % field_name
-			)
+			errors.append("manifest field moved to editor/gf_tool_contribution.json: %s" % field_name)
 		elif _FORBIDDEN_RELATION_FIELDS.has(field_name):
 			errors.append("unsupported manifest relation field: %s" % field_name)
 		elif not _SUPPORTED_FIELDS.has(field_name):
 			errors.append("unsupported manifest field: %s" % field_name)
 
 
+## 组装 JSON 文件报告，并复制传入的 errors 数组。
+## [br]
+## @api private
 static func _make_json_file_report(
 	ok: bool,
 	report_source_path: String,
@@ -513,6 +627,9 @@ static func _make_json_file_report(
 	}
 
 
+## 检查资源路径的非空、res:// 前缀、扩展根边界、gd 后缀及来源文件下的脚本存在性。
+## [br]
+## @api private
 func _append_script_resource_path_errors(
 	errors: Array[String],
 	property_name: String,
@@ -524,18 +641,33 @@ func _append_script_resource_path_errors(
 			errors.append("%s contains empty path" % property_name)
 			continue
 		if not normalized_path.begins_with("res://"):
-			errors.append("%s path must be res://: %s" % [property_name, normalized_path])
+			errors.append(
+				"%s path must be res://: %s"
+				% [property_name, normalized_path]
+			)
 			continue
 		if not _path_is_under_root(normalized_path):
-			errors.append("%s path must stay under root_path: %s" % [property_name, normalized_path])
+			errors.append(
+				"%s path must stay under root_path: %s"
+				% [property_name, normalized_path]
+			)
 			continue
 		if normalized_path.get_extension().to_lower() != "gd":
-			errors.append("%s path must point to a GDScript resource: %s" % [property_name, normalized_path])
+			errors.append(
+				"%s path must point to a GDScript resource: %s"
+				% [property_name, normalized_path]
+			)
 			continue
 		if not source_path.is_empty() and not ResourceLoader.exists(normalized_path, "Script"):
-			errors.append("%s path must point to an existing script resource: %s" % [property_name, normalized_path])
+			errors.append(
+				"%s path must point to an existing script resource: %s"
+				% [property_name, normalized_path]
+			)
 
 
+## 校验每个标识符并将非空错误消息追加到 errors。
+## [br]
+## @api private
 func _append_identifier_errors(
 	errors: Array[String],
 	property_name: String,
@@ -547,5 +679,13 @@ func _append_identifier_errors(
 			errors.append(id_error)
 
 
+## 使用允许根目录相等且空根匹配的路径工具判断 path 是否位于 manifest 根目录。
+## [br]
+## @api private
 func _path_is_under_root(path: String) -> bool:
-	return _GF_PATH_TOOLS.is_path_under_root(path, root_path, true, true)
+	return _GF_PATH_TOOLS.is_path_under_root(
+		path,
+		root_path,
+		true,
+		true
+	)

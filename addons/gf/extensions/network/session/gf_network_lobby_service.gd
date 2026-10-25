@@ -117,7 +117,11 @@ signal member_joined(lobby_id: String, member: GFNetworkLobbyMember)
 ## @param peer_id: 成员 peer ID。
 ## [br]
 ## @param reason: 离开原因。
-signal member_left(lobby_id: String, peer_id: int, reason: String)
+signal member_left(
+	lobby_id: String,
+	peer_id: int,
+	reason: String
+)
 
 ## 收到 Lobby 邀请后发出。
 ## [br]
@@ -141,7 +145,11 @@ signal invite_received(invite: GFNetworkLobbyInvite)
 ## @param details: 已脱敏错误详情。
 ## [br]
 ## @schema details: Dictionary backend-defined error metadata.
-signal backend_error(operation: StringName, error: StringName, details: Dictionary)
+signal backend_error(
+	operation: StringName,
+	error: StringName,
+	details: Dictionary
+)
 
 
 # --- 公共变量 ---
@@ -174,12 +182,46 @@ var default_timeout_msec: int = 15000
 
 # --- 私有变量 ---
 
+## 用于操作超时和持续时间的单调时钟。
+## [br]
+## @api private
+## [br]
 var _clock: GFClock = null
+
+## 标记时钟是否由调用方显式配置。
+## [br]
+## @api private
+## [br]
 var _clock_explicit: bool = false
+
+## 当前由 Lobby Service 驱动的 Backend。
+## [br]
+## @api private
+## [br]
 var _backend: GFNetworkLobbyBackend = null
+
+## Backend 替换代次，用于区分新旧连接回调。
+## [br]
+## @api private
+## [br]
 var _backend_generation: int = 0
+
+## 按 Lobby ID 保存的 Lobby 描述副本。
+## [br]
+## @api private
+## [br]
 var _known_lobbies: Dictionary = {}
+
+## 按 request_id 保存待完成操作及其截止时间。
+## [br]
+## @api private
+## [br]
 var _pending_operations: Dictionary = {}
+
+## 自动生成 Lobby 请求 ID 时使用的递增序号。
+## [br]
+## @api private
+## [br]
 var _request_serial: int = 0
 
 
@@ -193,7 +235,7 @@ func _init(clock: GFClock = null) -> void:
 	ignore_time_scale = true
 
 
-# --- GF 生命周期方法 ---
+# --- 公共方法 ---
 
 ## 在架构中自动采用已注册 GFTimeProvider 的底层时钟。
 ## [br]
@@ -209,7 +251,10 @@ func ready() -> void:
 	var provider_value: Variant = architecture.get_utility(GFTimeProvider)
 	if provider_value is GFTimeProvider:
 		var provider: GFTimeProvider = provider_value
-		var _clock_applied: bool = _apply_clock(provider.get_clock(), false)
+		var _clock_applied: bool = _apply_clock(
+			provider.get_clock(),
+			false
+		)
 
 
 ## 推进 Backend callback pump 并处理操作超时。
@@ -238,8 +283,6 @@ func dispose() -> void:
 	_known_lobbies.clear()
 	_pending_operations.clear()
 
-
-# --- 公共方法 ---
 
 ## 设置 Lobby Backend。
 ##
@@ -306,10 +349,7 @@ func get_clock() -> GFClock:
 ## [br]
 ## @return 一次性操作句柄。
 func create_lobby(options: Dictionary = {}) -> GFNetworkLobbyOperationHandle:
-	return invoke_operation(_make_request(
-		GFNetworkLobbyOperationRequest.OP_CREATE_LOBBY,
-		options
-	))
+	return invoke_operation(_make_request(GFNetworkLobbyOperationRequest.OP_CREATE_LOBBY, options))
 
 
 ## 查询 Lobby。
@@ -325,15 +365,14 @@ func create_lobby(options: Dictionary = {}) -> GFNetworkLobbyOperationHandle:
 ## @schema options: Dictionary lobby query options.
 ## [br]
 ## @return 一次性操作句柄。
-func query_lobbies(
-	query: GFNetworkLobbyQuery = null,
-	options: Dictionary = {}
-) -> GFNetworkLobbyOperationHandle:
-	return invoke_operation(_make_request(
-		GFNetworkLobbyOperationRequest.OP_QUERY_LOBBIES,
-		options,
-		{"query": query}
-	))
+func query_lobbies(query: GFNetworkLobbyQuery = null, options: Dictionary = {}) -> GFNetworkLobbyOperationHandle:
+	return invoke_operation(
+		_make_request(
+			GFNetworkLobbyOperationRequest.OP_QUERY_LOBBIES,
+			options,
+			{ "query": query }
+		)
+	)
 
 
 ## 加入 Lobby。
@@ -349,15 +388,14 @@ func query_lobbies(
 ## @schema options: Dictionary lobby join options.
 ## [br]
 ## @return 一次性操作句柄。
-func join_lobby(
-	lobby_id: String,
-	options: Dictionary = {}
-) -> GFNetworkLobbyOperationHandle:
-	return invoke_operation(_make_request(
-		GFNetworkLobbyOperationRequest.OP_JOIN_LOBBY,
-		options,
-		{"lobby_id": lobby_id.strip_edges()}
-	))
+func join_lobby(lobby_id: String, options: Dictionary = {}) -> GFNetworkLobbyOperationHandle:
+	return invoke_operation(
+		_make_request(
+			GFNetworkLobbyOperationRequest.OP_JOIN_LOBBY,
+			options,
+			{ "lobby_id": lobby_id.strip_edges() }
+		)
+	)
 
 
 ## 离开当前或指定 Lobby。
@@ -373,15 +411,14 @@ func join_lobby(
 ## @schema options: Dictionary lobby leave options.
 ## [br]
 ## @return 一次性操作句柄。
-func leave_lobby(
-	lobby_id: String = "",
-	options: Dictionary = {}
-) -> GFNetworkLobbyOperationHandle:
-	return invoke_operation(_make_request(
-		GFNetworkLobbyOperationRequest.OP_LEAVE_LOBBY,
-		options,
-		{"lobby_id": _resolve_lobby_id(lobby_id)}
-	))
+func leave_lobby(lobby_id: String = "", options: Dictionary = {}) -> GFNetworkLobbyOperationHandle:
+	return invoke_operation(
+		_make_request(
+			GFNetworkLobbyOperationRequest.OP_LEAVE_LOBBY,
+			options,
+			{ "lobby_id": _resolve_lobby_id(lobby_id) }
+		)
+	)
 
 
 ## 更新当前或指定 Lobby metadata。
@@ -406,14 +443,13 @@ func set_lobby_metadata(
 	lobby_id: String = "",
 	options: Dictionary = {}
 ) -> GFNetworkLobbyOperationHandle:
-	return invoke_operation(_make_request(
-		GFNetworkLobbyOperationRequest.OP_SET_LOBBY_METADATA,
-		options,
-		{
-			"lobby_id": _resolve_lobby_id(lobby_id),
-			"payload": metadata_patch,
-		}
-	))
+	return invoke_operation(
+		_make_request(
+			GFNetworkLobbyOperationRequest.OP_SET_LOBBY_METADATA,
+			options,
+			{ "lobby_id": _resolve_lobby_id(lobby_id), "payload": metadata_patch, }
+		)
+	)
 
 
 ## 更新当前或指定 Lobby 的成员 metadata。
@@ -441,15 +477,17 @@ func set_member_metadata(
 	lobby_id: String = "",
 	options: Dictionary = {}
 ) -> GFNetworkLobbyOperationHandle:
-	return invoke_operation(_make_request(
-		GFNetworkLobbyOperationRequest.OP_SET_MEMBER_METADATA,
-		options,
-		{
-			"lobby_id": _resolve_lobby_id(lobby_id),
-			"peer_id": peer_id,
-			"payload": metadata_patch,
-		}
-	))
+	return invoke_operation(
+		_make_request(
+			GFNetworkLobbyOperationRequest.OP_SET_MEMBER_METADATA,
+			options,
+			{
+				"lobby_id": _resolve_lobby_id(lobby_id),
+				"peer_id": peer_id,
+				"payload": metadata_patch,
+			}
+		)
+	)
 
 
 ## 提交完整 Lobby 操作请求。
@@ -461,9 +499,7 @@ func set_member_metadata(
 ## @param request: 完整请求。
 ## [br]
 ## @return 一次性操作句柄。
-func invoke_operation(
-	request: GFNetworkLobbyOperationRequest
-) -> GFNetworkLobbyOperationHandle:
+func invoke_operation(request: GFNetworkLobbyOperationRequest) -> GFNetworkLobbyOperationHandle:
 	if request == null or not request.is_valid():
 		var invalid_handle: GFNetworkLobbyOperationHandle = _make_rejected_handle(
 			request,
@@ -491,18 +527,10 @@ func invoke_operation(
 		_finalize_handle(missing_handle)
 		return missing_handle
 	var effective_request: GFNetworkLobbyOperationRequest = request.duplicate_request()
-	var timeout_msec: int = (
-		effective_request.timeout_msec
-		if effective_request.timeout_msec > 0
-		else maxi(default_timeout_msec, 0)
-	)
+	var timeout_msec: int = (effective_request.timeout_msec if effective_request.timeout_msec > 0 else maxi(default_timeout_msec, 0))
 	effective_request.timeout_msec = timeout_msec
 	var started_at_msec: int = _clock.get_monotonic_msec()
-	var deadline_msec: int = (
-		started_at_msec + timeout_msec
-		if timeout_msec > 0
-		else -1
-	)
+	var deadline_msec: int = (started_at_msec + timeout_msec if timeout_msec > 0 else -1)
 	var target_generation: int = _backend_generation
 	_pending_operations[request_key] = {
 		"backend_generation": target_generation,
@@ -520,10 +548,7 @@ func invoke_operation(
 		)
 		_finalize_handle(replaced_handle)
 		return replaced_handle
-	var handle: GFNetworkLobbyOperationHandle = target_backend.invoke_from_service(
-		effective_request,
-		started_at_msec
-	)
+	var handle: GFNetworkLobbyOperationHandle = target_backend.invoke_from_service(effective_request, started_at_msec)
 	if not handle.is_pending():
 		var _completed_reservation_erased: bool = _pending_operations.erase(request_key)
 		_finalize_handle(handle)
@@ -559,10 +584,7 @@ func invoke_operation(
 ## @param reason: 取消原因。
 ## [br]
 ## @return 找到并首次取消返回 true。
-func cancel_operation(
-	request_id: StringName,
-	reason: StringName = &"cancelled"
-) -> bool:
+func cancel_operation(request_id: StringName, reason: StringName = &"cancelled") -> bool:
 	var handle: GFNetworkLobbyOperationHandle = _get_pending_handle(request_id)
 	return handle != null and handle.cancel(reason)
 
@@ -625,6 +647,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 生成或接受 request_id，并将服务选项、Provider 选项和请求字段分开封装。
+## [br]
+## @api private
+## [br]
 func _make_request(
 	operation: StringName,
 	options: Dictionary,
@@ -642,13 +668,19 @@ func _make_request(
 	request_options["provider_options"] = provider_options
 	request_options["timeout_msec"] = GFVariantData.get_option_int(options, "timeout_msec")
 	request_options["metadata"] = GFVariantData.get_option_dictionary(options, "metadata")
-	return GFNetworkLobbyOperationRequest.new().configure(
-		request_id,
-		operation,
-		request_options
+	return (
+		GFNetworkLobbyOperationRequest.new().configure(
+			request_id,
+			operation,
+			request_options
+		)
 	)
 
 
+## 构造已终结的 Lobby 操作拒绝句柄。
+## [br]
+## @api private
+## [br]
 func _make_rejected_handle(
 	request: GFNetworkLobbyOperationRequest,
 	status: StringName,
@@ -664,24 +696,22 @@ func _make_rejected_handle(
 	return handle
 
 
+## 连接 Backend 的 Lobby、成员、邀请和错误信号。
+## [br]
+## @api private
+## [br]
 func _connect_backend_signals(target_backend: GFNetworkLobbyBackend) -> void:
-	var _lobby_connected: Error = target_backend.lobby_updated.connect(
-		_on_backend_lobby_updated
-	) as Error
-	var _member_joined_connected: Error = target_backend.member_joined.connect(
-		_on_backend_member_joined
-	) as Error
-	var _member_left_connected: Error = target_backend.member_left.connect(
-		_on_backend_member_left
-	) as Error
-	var _invite_connected: Error = target_backend.invite_received.connect(
-		_on_backend_invite_received
-	) as Error
-	var _error_connected: Error = target_backend.backend_error.connect(
-		_on_backend_error
-	) as Error
+	var _lobby_connected: Error = target_backend.lobby_updated.connect(_on_backend_lobby_updated) as Error
+	var _member_joined_connected: Error = target_backend.member_joined.connect(_on_backend_member_joined) as Error
+	var _member_left_connected: Error = target_backend.member_left.connect(_on_backend_member_left) as Error
+	var _invite_connected: Error = target_backend.invite_received.connect(_on_backend_invite_received) as Error
+	var _error_connected: Error = target_backend.backend_error.connect(_on_backend_error) as Error
 
 
+## 移除 Service 对 Backend 建立的 Lobby 和成员信号连接。
+## [br]
+## @api private
+## [br]
 func _disconnect_backend_signals(target_backend: GFNetworkLobbyBackend) -> void:
 	if target_backend.lobby_updated.is_connected(_on_backend_lobby_updated):
 		target_backend.lobby_updated.disconnect(_on_backend_lobby_updated)
@@ -695,9 +725,11 @@ func _disconnect_backend_signals(target_backend: GFNetworkLobbyBackend) -> void:
 		target_backend.backend_error.disconnect(_on_backend_error)
 
 
-func _get_pending_handle(
-	request_id: StringName
-) -> GFNetworkLobbyOperationHandle:
+## 从待处理记录读取并类型检查操作句柄。
+## [br]
+## @api private
+## [br]
+func _get_pending_handle(request_id: StringName) -> GFNetworkLobbyOperationHandle:
 	var record_value: Variant = GFVariantData.get_option_value(
 		_pending_operations,
 		String(request_id)
@@ -712,34 +744,39 @@ func _get_pending_handle(
 	return null
 
 
+## 按给定单调时间遍历待处理请求并终结已到期句柄。
+## [br]
+## @api private
+## [br]
 func _expire_operations(now_msec: int) -> void:
 	for request_key: Variant in _pending_operations.keys().duplicate():
-		var record_value: Variant = GFVariantData.get_option_value(
-			_pending_operations,
-			request_key
-		)
+		var record_value: Variant = GFVariantData.get_option_value(_pending_operations, request_key)
 		if not (record_value is Dictionary):
 			continue
 		var record: Dictionary = record_value
 		var deadline_msec: int = GFVariantData.get_option_int(record, "deadline_msec")
 		if deadline_msec < 0 or now_msec < deadline_msec:
 			continue
-		var handle: GFNetworkLobbyOperationHandle = _get_pending_handle(
-			StringName(str(request_key))
-		)
+		var handle: GFNetworkLobbyOperationHandle = _get_pending_handle(StringName(str(request_key)))
 		if handle != null:
 			var _timed_out: bool = handle.timeout_from_network_layer()
 
 
+## 取消当前全部待处理 Lobby 操作。
+## [br]
+## @api private
+## [br]
 func _cancel_pending_operations(reason: StringName) -> void:
 	for request_key: Variant in _pending_operations.keys().duplicate():
-		var handle: GFNetworkLobbyOperationHandle = _get_pending_handle(
-			StringName(str(request_key))
-		)
+		var handle: GFNetworkLobbyOperationHandle = _get_pending_handle(StringName(str(request_key)))
 		if handle != null:
 			var _cancelled: bool = handle.cancel(reason)
 
 
+## 仅在没有待处理操作且 Backend 接受时更换 Service 单调时钟。
+## [br]
+## @api private
+## [br]
 func _apply_clock(clock: GFClock, explicit: bool) -> bool:
 	if clock == null or not _pending_operations.is_empty():
 		return false
@@ -751,14 +788,10 @@ func _apply_clock(clock: GFClock, explicit: bool) -> bool:
 	return true
 
 
-func _on_operation_completed(
-	result: GFNetworkLobbyOperationResult,
-	request_id: StringName
-) -> void:
-	var _erased: bool = _pending_operations.erase(String(request_id))
-	_finalize_result(result)
-
-
+## 读取操作句柄结果并交由结果终结流程处理。
+## [br]
+## @api private
+## [br]
 func _finalize_handle(handle: GFNetworkLobbyOperationHandle) -> void:
 	if handle == null:
 		return
@@ -767,6 +800,10 @@ func _finalize_handle(handle: GFNetworkLobbyOperationHandle) -> void:
 		_finalize_result(result)
 
 
+## 复制结果、更新成功状态并发出通用及操作专属完成信号。
+## [br]
+## @api private
+## [br]
 func _finalize_result(result: GFNetworkLobbyOperationResult) -> void:
 	if result == null:
 		return
@@ -789,6 +826,10 @@ func _finalize_result(result: GFNetworkLobbyOperationResult) -> void:
 			member_metadata_set.emit(copy.duplicate_result())
 
 
+## 缓存成功结果中的 Lobby，并更新创建、加入或离开后的当前 Lobby。
+## [br]
+## @api private
+## [br]
 func _apply_successful_result(result: GFNetworkLobbyOperationResult) -> void:
 	if result.lobby != null:
 		_store_lobby(result.lobby)
@@ -802,6 +843,56 @@ func _apply_successful_result(result: GFNetworkLobbyOperationResult) -> void:
 				current_lobby = null
 
 
+## 以 Lobby ID 缓存有效 Lobby 的副本。
+## [br]
+## @api private
+## [br]
+func _store_lobby(lobby: GFNetworkLobbyDescriptor) -> void:
+	if lobby != null and not lobby.lobby_id.is_empty():
+		_known_lobbies[lobby.lobby_id] = lobby.duplicate_lobby()
+
+
+## 裁剪 Lobby ID 后读取并类型检查缓存描述。
+## [br]
+## @api private
+## [br]
+func _get_stored_lobby(lobby_id: String) -> GFNetworkLobbyDescriptor:
+	var value: Variant = GFVariantData.get_option_value(
+		_known_lobbies,
+		lobby_id.strip_edges()
+	)
+	if value is GFNetworkLobbyDescriptor:
+		var lobby: GFNetworkLobbyDescriptor = value
+		return lobby.duplicate_lobby()
+	return null
+
+
+## 优先使用显式 Lobby ID，空值时回退到当前 Lobby ID。
+## [br]
+## @api private
+## [br]
+func _resolve_lobby_id(lobby_id: String) -> String:
+	var resolved_lobby_id: String = lobby_id.strip_edges()
+	if resolved_lobby_id.is_empty() and current_lobby != null:
+		resolved_lobby_id = current_lobby.lobby_id
+	return resolved_lobby_id
+
+
+# --- 信号处理函数 ---
+
+## 移除已完成请求记录并执行结果汇总与派发。
+## [br]
+## @api private
+## [br]
+func _on_operation_completed(result: GFNetworkLobbyOperationResult, request_id: StringName) -> void:
+	var _erased: bool = _pending_operations.erase(String(request_id))
+	_finalize_result(result)
+
+
+## 缓存 Backend 的 Lobby 更新并转发副本。
+## [br]
+## @api private
+## [br]
 func _on_backend_lobby_updated(lobby: GFNetworkLobbyDescriptor) -> void:
 	if lobby == null:
 		return
@@ -811,10 +902,11 @@ func _on_backend_lobby_updated(lobby: GFNetworkLobbyDescriptor) -> void:
 	lobby_updated.emit(lobby.duplicate_lobby())
 
 
-func _on_backend_member_joined(
-	lobby_id: String,
-	member: GFNetworkLobbyMember
-) -> void:
+## 更新缓存成员及当前 Lobby 后转发加入事件。
+## [br]
+## @api private
+## [br]
+func _on_backend_member_joined(lobby_id: String, member: GFNetworkLobbyMember) -> void:
 	var lobby: GFNetworkLobbyDescriptor = _get_stored_lobby(lobby_id)
 	if lobby != null and member != null:
 		lobby.set_member(member)
@@ -827,6 +919,10 @@ func _on_backend_member_joined(
 	)
 
 
+## 从缓存 Lobby 移除成员、更新当前 Lobby 并转发离开事件。
+## [br]
+## @api private
+## [br]
 func _on_backend_member_left(
 	lobby_id: String,
 	peer_id: int,
@@ -838,39 +934,32 @@ func _on_backend_member_left(
 		_store_lobby(lobby)
 		if current_lobby != null and current_lobby.lobby_id == lobby_id:
 			current_lobby = lobby.duplicate_lobby()
-	member_left.emit(lobby_id, peer_id, reason)
+	member_left.emit(
+		lobby_id,
+		peer_id,
+		reason
+	)
 
 
+## 转发 Backend 邀请的副本。
+## [br]
+## @api private
+## [br]
 func _on_backend_invite_received(invite: GFNetworkLobbyInvite) -> void:
 	invite_received.emit(invite.duplicate_invite() if invite != null else null)
 
 
+## 复制错误详情并转发 Backend 错误。
+## [br]
+## @api private
+## [br]
 func _on_backend_error(
 	operation: StringName,
 	error: StringName,
 	details: Dictionary
 ) -> void:
-	backend_error.emit(operation, error, details.duplicate(true))
-
-
-func _store_lobby(lobby: GFNetworkLobbyDescriptor) -> void:
-	if lobby != null and not lobby.lobby_id.is_empty():
-		_known_lobbies[lobby.lobby_id] = lobby.duplicate_lobby()
-
-
-func _get_stored_lobby(lobby_id: String) -> GFNetworkLobbyDescriptor:
-	var value: Variant = GFVariantData.get_option_value(
-		_known_lobbies,
-		lobby_id.strip_edges()
+	backend_error.emit(
+		operation,
+		error,
+		details.duplicate(true)
 	)
-	if value is GFNetworkLobbyDescriptor:
-		var lobby: GFNetworkLobbyDescriptor = value
-		return lobby.duplicate_lobby()
-	return null
-
-
-func _resolve_lobby_id(lobby_id: String) -> String:
-	var resolved_lobby_id: String = lobby_id.strip_edges()
-	if resolved_lobby_id.is_empty() and current_lobby != null:
-		resolved_lobby_id = current_lobby.lobby_id
-	return resolved_lobby_id

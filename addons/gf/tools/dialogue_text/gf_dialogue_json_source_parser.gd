@@ -8,25 +8,103 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 有限浮点规范化时保留的十进制有效数字上限。
+## [br]
+## @api private
+## [br]
 const _MAX_FLOAT_SIGNIFICANT_DIGITS: int = 768
+
+## 规范化指数为 308 时用于边界比较的十进制前缀。
+## [br]
+## @api private
+## [br]
 const _MAX_FLOAT_DECIMAL_PREFIX: String = "17976931348623157"
 
 
 # --- 私有变量 ---
 
+## 当前 strict JSON 文本输入。
+## [br]
+## @api private
+## [br]
 var _text: String = ""
+
+## 当前输入的 String 长度缓存。
+## [br]
+## @api private
+## [br]
 var _text_length: int = 0
+
+## 解析游标的当前位置。
+## [br]
+## @api private
+## [br]
 var _index: int = 0
+
+## 解析游标当前所在的行号，初始为 1。
+## [br]
+## @api private
+## [br]
 var _line: int = 1
+
+## 解析游标当前所在的列号，初始为 1。
+## [br]
+## @api private
+## [br]
 var _column: int = 1
+
+## 标记上一个 codepoint 是否为 CR，用于识别 CRLF 行尾。
+## [br]
+## @api private
+## [br]
 var _previous_was_cr: bool = false
+
+## 本次解析接受的最大容器深度。
+## [br]
+## @api private
+## [br]
 var _max_depth: int = 1
+
+## 本次解析接受的最大节点数量。
+## [br]
+## @api private
+## [br]
 var _max_nodes: int = 1
+
+## 单个 JSON 字符串接受的最大 UTF-8 字节数。
+## [br]
+## @api private
+## [br]
 var _max_string_bytes: int = 1
+
+## 本次解析已经预留的节点数量。
+## [br]
+## @api private
+## [br]
 var _node_count: int = 0
+
+## 本次解析已读取字符串及对象键的 UTF-8 字节数。
+## [br]
+## @api private
+## [br]
 var _string_byte_count: int = 0
+
+## JSON Pointer 到值 token 来源片段的映射。
+## [br]
+## @api private
+## [br]
 var _value_spans: Dictionary = {}
+
+## JSON Pointer 到对象 member 名称来源片段的映射。
+## [br]
+## @api private
+## [br]
 var _key_spans: Dictionary = {}
+
+## 本次解析记录的首个错误信息。
+## [br]
+## @api private
+## [br]
 var _error: Dictionary = {}
 
 
@@ -93,6 +171,9 @@ func parse_text(text: String, limits: Dictionary) -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 先预留节点预算，再按当前字符解析值；只有未发生错误时才记录该 JSON Pointer 的完整值范围，null 是否有效须同时检查错误状态。
+## [br]
+## @api private
 func _parse_value(pointer: String, depth: int) -> Variant:
 	if _has_error():
 		return null
@@ -100,29 +181,53 @@ func _parse_value(pointer: String, depth: int) -> Variant:
 	var start_index: int = _index
 	var start_line: int = _line
 	var start_column: int = _column
-	if not _reserve_node(pointer, start_line, start_column):
+	if not _reserve_node(
+		pointer,
+		start_line,
+		start_column
+	):
 		return null
 	var codepoint: int = _peek()
 	var value: Variant = null
 	match codepoint:
 		123:
 			if depth > _max_depth:
-				_set_budget_error("JSON nesting exceeds max_depth.", pointer, _make_current_span())
+				_set_budget_error(
+					"JSON nesting exceeds max_depth.",
+					pointer,
+					_make_current_span()
+				)
 				return null
 			value = _parse_object(pointer, depth)
 		91:
 			if depth > _max_depth:
-				_set_budget_error("JSON nesting exceeds max_depth.", pointer, _make_current_span())
+				_set_budget_error(
+					"JSON nesting exceeds max_depth.",
+					pointer,
+					_make_current_span()
+				)
 				return null
 			value = _parse_array(pointer, depth)
 		34:
 			value = _parse_string(pointer)
 		116:
-			value = _parse_keyword("true", true, pointer)
+			value = _parse_keyword(
+				"true",
+				true,
+				pointer
+			)
 		102:
-			value = _parse_keyword("false", false, pointer)
+			value = _parse_keyword(
+				"false",
+				false,
+				pointer
+			)
 		110:
-			value = _parse_keyword("null", null, pointer)
+			value = _parse_keyword(
+				"null",
+				null,
+				pointer
+			)
 		_:
 			if codepoint == 45 or _is_digit(codepoint):
 				value = _parse_number(pointer)
@@ -145,6 +250,9 @@ func _parse_value(pointer: String, depth: int) -> Variant:
 	return value
 
 
+## 逐成员解析并记录键范围，以转义后的 JSON Pointer 关联值；重复键报告首次和重复位置并停止，失败时返回的部分字典不能作为成功结果。
+## [br]
+## @api private
 func _parse_object(pointer: String, depth: int) -> Dictionary:
 	var result: Dictionary = {}
 	var _opening_codepoint: int = _advance()
@@ -166,7 +274,11 @@ func _parse_object(pointer: String, depth: int) -> Dictionary:
 		var key_start_index: int = _index
 		var key_start_line: int = _line
 		var key_start_column: int = _column
-		if not _reserve_node(pointer, key_start_line, key_start_column):
+		if not _reserve_node(
+			pointer,
+			key_start_line,
+			key_start_column
+		):
 			break
 		var key: String = _parse_string(pointer)
 		if _has_error():
@@ -181,10 +293,7 @@ func _parse_object(pointer: String, depth: int) -> Dictionary:
 			_column
 		)
 		if result.has(key):
-			var first_span: Dictionary = GFVariantData.get_option_dictionary(
-				_key_spans,
-				member_pointer
-			)
+			var first_span: Dictionary = GFVariantData.get_option_dictionary(_key_spans, member_pointer)
 			_set_error(
 				&"duplicate_field",
 				"Strict JSON object member names must be unique.",
@@ -207,7 +316,10 @@ func _parse_object(pointer: String, depth: int) -> Dictionary:
 			)
 			break
 		var _colon_codepoint: int = _advance()
-		var member_value: Variant = _parse_value(member_pointer, depth + 1)
+		var member_value: Variant = _parse_value(
+			member_pointer,
+			depth + 1
+		)
 		if _has_error():
 			break
 		result[key] = member_value
@@ -238,6 +350,9 @@ func _parse_object(pointer: String, depth: int) -> Dictionary:
 	return result
 
 
+## 按零基下标构建元素 JSON Pointer 并逐项解析；拒绝缺少逗号和尾逗号，错误状态下可能留下包含失败空值的部分数组。
+## [br]
+## @api private
 func _parse_array(pointer: String, depth: int) -> Array:
 	var result: Array = []
 	var _opening_codepoint: int = _advance()
@@ -247,8 +362,16 @@ func _parse_array(pointer: String, depth: int) -> Array:
 		return result
 	var item_index: int = 0
 	while not _has_error():
-		var item_pointer: String = _append_pointer(pointer, str(item_index))
-		result.append(_parse_value(item_pointer, depth + 1))
+		var item_pointer: String = _append_pointer(
+			pointer,
+			str(item_index)
+		)
+		result.append(
+			_parse_value(
+				item_pointer,
+				depth + 1
+			)
+		)
 		if _has_error():
 			break
 		item_index += 1
@@ -278,6 +401,9 @@ func _parse_array(pointer: String, depth: int) -> Array:
 	return result
 
 
+## 解码字符串并拒绝原始控制字符及未配对代理码位；闭合后按 UTF-8 字节检查单字符串预算，再累加成功字符串的字节统计。
+## [br]
+## @api private
 func _parse_string(pointer: String) -> String:
 	var start_index: int = _index
 	var start_line: int = _line
@@ -333,11 +459,21 @@ func _parse_string(pointer: String) -> String:
 			&"invalid_json",
 			"Strict JSON string is not terminated.",
 			pointer,
-			_make_span(start_index, start_line, start_column, _index, _line, _column)
+			_make_span(
+				start_index,
+				start_line,
+				start_column,
+				_index,
+				_line,
+				_column
+			)
 		)
 	return ""
 
 
+## 把合法 JSON 转义追加到共享片段数组；Unicode 高代理必须紧随低代理并合成码点，孤立代理和非法转义立即记录错误。
+## [br]
+## @api private
 func _parse_escape(fragments: PackedStringArray, pointer: String) -> void:
 	var escape_codepoint: int = _peek()
 	if escape_codepoint < 0:
@@ -388,11 +524,7 @@ func _parse_escape(fragments: PackedStringArray, pointer: String) -> void:
 						_make_current_span()
 					)
 					return
-				var scalar_value: int = (
-					0x10000
-					+ ((first_codepoint - 0xD800) << 10)
-					+ (low_codepoint - 0xDC00)
-				)
+				var scalar_value: int = 0x10000 + ((first_codepoint - 0xD800) << 10) + (low_codepoint - 0xDC00)
 				var _append_pair_result: bool = fragments.append(String.chr(scalar_value))
 			elif first_codepoint >= 0xDC00 and first_codepoint <= 0xDFFF:
 				_set_error(
@@ -412,6 +544,10 @@ func _parse_escape(fragments: PackedStringArray, pointer: String) -> void:
 			)
 
 
+## 从当前位置读取四个十六进制数字并组合为整数；遇到非十六进制字符时设置 Unicode 错误。
+## [br]
+## @api private
+## [br]
 func _read_hex_quad(pointer: String) -> int:
 	var result: int = 0
 	for _offset: int in range(4):
@@ -430,6 +566,9 @@ func _read_hex_quad(pointer: String) -> int:
 	return result
 
 
+## 先验证 JSON 数字语法，再分别按有符号 64 位整数或有限浮点路径转换；越界、非有限及不受支持的非零下溢都返回错误空值。
+## [br]
+## @api private
 func _parse_number(pointer: String) -> Variant:
 	var start_index: int = _index
 	var start_line: int = _line
@@ -483,14 +622,24 @@ func _parse_number(pointer: String) -> Variant:
 			)
 			return null
 		_advance_digits()
-	var token: String = _text.substr(start_index, _index - start_index)
+	var token: String = _text.substr(
+		start_index,
+		_index - start_index
+	)
 	if not has_fraction_or_exponent:
 		if not _is_supported_int64_token(token):
 			_set_error(
 				&"number_out_of_range",
 				"JSON integer is outside the supported signed 64-bit domain.",
 				pointer,
-				_make_span(start_index, start_line, start_column, _index, _line, _column)
+				_make_span(
+					start_index,
+					start_line,
+					start_column,
+					_index,
+					_line,
+					_column
+				)
 			)
 			return null
 		return token.to_int()
@@ -500,12 +649,23 @@ func _parse_number(pointer: String) -> Variant:
 			&"non_finite_number",
 			"JSON number is outside the supported finite float domain.",
 			pointer,
-			_make_span(start_index, start_line, start_column, _index, _line, _column)
+			_make_span(
+				start_index,
+				start_line,
+				start_column,
+				_index,
+				_line,
+				_column
+			)
 		)
 		return null
 	return GFVariantData.get_option_float(float_result, "value")
 
 
+## 判断已通过整数词法分析的 token 是否落在有符号 64 位整数范围内。
+## [br]
+## @api private
+## [br]
 func _is_supported_int64_token(token: String) -> bool:
 	var negative: bool = token.begins_with("-")
 	var digits: String = token.substr(1) if negative else token
@@ -515,6 +675,9 @@ func _is_supported_int64_token(token: String) -> bool:
 	return _compare_decimal_digits(digits, boundary) <= 0
 
 
+## 将已通过词法检查的数字归一为有界科学计数文本，截断有效位时保留非零尾部标记；拒绝超出支持指数范围、非有限或非零变零的结果。
+## [br]
+## @api private
 func _convert_finite_float_token(token: String) -> Dictionary:
 	var negative: bool = token.begins_with("-")
 	var unsigned_token: String = token.substr(1) if token.begins_with("-") else token
@@ -539,23 +702,18 @@ func _convert_finite_float_token(token: String) -> Dictionary:
 	var digits: String = mantissa.replace(".", "")
 	var first_nonzero: int = _find_first_nonzero_digit(digits)
 	if first_nonzero < 0:
-		return {
-			"ok": true,
-			"value": -0.0 if negative else 0.0,
-		}
-	var normalized_exponent: int = (
-		digits_before_decimal
-		- first_nonzero
-		- 1
-		+ explicit_exponent
-	)
+		return { "ok": true, "value": -0.0 if negative else 0.0, }
+	var normalized_exponent: int = digits_before_decimal - first_nonzero - 1 + explicit_exponent
 	if normalized_exponent > 308 or normalized_exponent < -307:
 		return { "ok": false }
 	var significant_digits: String = digits.substr(first_nonzero)
 	if normalized_exponent == 308:
 		var comparable_prefix: String = significant_digits.substr(
 			0,
-			mini(significant_digits.length(), _MAX_FLOAT_DECIMAL_PREFIX.length())
+			mini(
+				significant_digits.length(),
+				_MAX_FLOAT_DECIMAL_PREFIX.length()
+			)
 		)
 		while comparable_prefix.length() < _MAX_FLOAT_DECIMAL_PREFIX.length():
 			comparable_prefix += "0"
@@ -563,12 +721,12 @@ func _convert_finite_float_token(token: String) -> Dictionary:
 			return { "ok": false }
 	var canonical_digits: String = significant_digits.substr(
 		0,
-		mini(significant_digits.length(), _MAX_FLOAT_SIGNIFICANT_DIGITS)
+		mini(
+			significant_digits.length(),
+			_MAX_FLOAT_SIGNIFICANT_DIGITS
+		)
 	)
-	if (
-		significant_digits.length() > _MAX_FLOAT_SIGNIFICANT_DIGITS
-		and _contains_nonzero_digit(significant_digits, _MAX_FLOAT_SIGNIFICANT_DIGITS)
-	):
+	if (significant_digits.length() > _MAX_FLOAT_SIGNIFICANT_DIGITS and _contains_nonzero_digit(significant_digits, _MAX_FLOAT_SIGNIFICANT_DIGITS)):
 		canonical_digits += "1"
 	var canonical_token: String = "-" if negative else ""
 	canonical_token += canonical_digits.left(1)
@@ -576,14 +734,19 @@ func _convert_finite_float_token(token: String) -> Dictionary:
 	canonical_token += canonical_digits.substr(1) if canonical_digits.length() > 1 else "0"
 	canonical_token += "e%d" % normalized_exponent
 	var number: float = canonical_token.to_float()
-	if is_nan(number) or is_inf(number) or number == 0.0:
+	if (
+		is_nan(number)
+		or is_inf(number)
+		or number == 0.0
+	):
 		return { "ok": false }
-	return {
-		"ok": true,
-		"value": number,
-	}
+	return { "ok": true, "value": number, }
 
 
+## 累加十进制指数，并在绝对值超过 saturation 后停止累加并返回带符号结果。
+## [br]
+## @api private
+## [br]
 func _read_saturating_decimal_exponent(
 	digits: String,
 	negative: bool,
@@ -599,6 +762,10 @@ func _read_saturating_decimal_exponent(
 	return -value if negative else value
 
 
+## 返回十进制字符串中首个非零数字的索引；全为零时返回 -1。
+## [br]
+## @api private
+## [br]
 func _find_first_nonzero_digit(digits: String) -> int:
 	for index: int in range(digits.length()):
 		if digits.unicode_at(index) != 48:
@@ -606,15 +773,31 @@ func _find_first_nonzero_digit(digits: String) -> int:
 	return -1
 
 
+## 检查从 start_index 开始的十进制字符串后缀是否含非零数字。
+## [br]
+## @api private
+## [br]
 func _contains_nonzero_digit(digits: String, start_index: int) -> bool:
-	for index: int in range(start_index, digits.length()):
+	for index: int in range(
+		start_index,
+		digits.length()
+	):
 		if digits.unicode_at(index) != 48:
 			return true
 	return false
 
 
+## 按十进制数字逐位并结合长度比较两个数字串，返回 -1、0 或 1。
+## [br]
+## @api private
+## [br]
 func _compare_decimal_digits(left: String, right: String) -> int:
-	for index: int in range(mini(left.length(), right.length())):
+	for index: int in range(
+		mini(
+			left.length(),
+			right.length()
+		)
+	):
 		var left_digit: int = left.unicode_at(index)
 		var right_digit: int = right.unicode_at(index)
 		if left_digit < right_digit:
@@ -628,7 +811,15 @@ func _compare_decimal_digits(left: String, right: String) -> int:
 	return 0
 
 
-func _parse_keyword(keyword: String, value: Variant, pointer: String) -> Variant:
+## 匹配当前位置起的 keyword；发现不同字符时设置 invalid_json，否则返回对应 Variant 值。
+## [br]
+## @api private
+## [br]
+func _parse_keyword(
+	keyword: String,
+	value: Variant,
+	pointer: String
+) -> Variant:
 	for offset: int in range(keyword.length()):
 		if _peek() != keyword.unicode_at(offset):
 			_set_error(
@@ -642,12 +833,24 @@ func _parse_keyword(keyword: String, value: Variant, pointer: String) -> Variant
 	return value
 
 
+## 连续消费当前位置的 ASCII 十进制数字。
+## [br]
+## @api private
+## [br]
 func _advance_digits() -> void:
 	while _is_digit(_peek()):
 		var _digit_codepoint: int = _advance()
 
 
-func _reserve_node(pointer: String, line: int, column: int) -> bool:
+## 在 max_nodes 预算内递增节点数；超限时用给定位置设置 input_budget_exceeded。
+## [br]
+## @api private
+## [br]
+func _reserve_node(
+	pointer: String,
+	line: int,
+	column: int
+) -> bool:
 	if _node_count >= _max_nodes:
 		_set_budget_error(
 			"JSON structure exceeds max_nodes.",
@@ -665,11 +868,19 @@ func _reserve_node(pointer: String, line: int, column: int) -> bool:
 	return true
 
 
+## 跳过当前 JSON 语法允许的空白字符。
+## [br]
+## @api private
+## [br]
 func _skip_whitespace() -> void:
 	while _is_json_whitespace(_peek()):
 		var _whitespace_codepoint: int = _advance()
 
 
+## 读取游标偏移处的 Unicode codepoint；目标索引越界时返回 -1。
+## [br]
+## @api private
+## [br]
 func _peek(offset: int = 0) -> int:
 	var target_index: int = _index + offset
 	if target_index < 0 or target_index >= _text_length:
@@ -677,6 +888,9 @@ func _peek(offset: int = 0) -> int:
 	return _text.unicode_at(target_index)
 
 
+## 消费一个字符串码点并更新行列；CRLF 视为一次换行，单独 CR 或 LF 也换行，到达输入末尾返回 -1。
+## [br]
+## @api private
 func _advance() -> int:
 	if _index >= _text_length:
 		return -1
@@ -697,18 +911,40 @@ func _advance() -> int:
 	return codepoint
 
 
+## 将 token 中的 ~ 与 / 按 JSON Pointer 规则转义后追加到父路径。
+## [br]
+## @api private
+## [br]
 func _append_pointer(parent: String, token: String) -> String:
 	var escaped_token: String = token.replace("~", "~0").replace("/", "~1")
-	return "%s/%s" % [parent, escaped_token]
+	return (
+		"%s/%s"
+		% [parent, escaped_token]
+	)
 
 
-func _set_budget_error(message: String, pointer: String, span: Dictionary) -> void:
-	_set_error(&"input_budget_exceeded", message, pointer, span, {
-		"node_count": _node_count,
-		"string_byte_count": _string_byte_count,
-	})
+## 将预算失败记录为 input_budget_exceeded，并附上当前节点和字符串字节计数。
+## [br]
+## @api private
+## [br]
+func _set_budget_error(
+	message: String,
+	pointer: String,
+	span: Dictionary
+) -> void:
+	_set_error(
+		&"input_budget_exceeded",
+		message,
+		pointer,
+		span,
+		{ "node_count": _node_count, "string_byte_count": _string_byte_count, }
+	)
 
 
+## 只在 _error 为空时写入首个错误，并深复制 span 与 metadata。
+## [br]
+## @api private
+## [br]
 func _set_error(
 	kind: StringName,
 	message: String,
@@ -727,6 +963,10 @@ func _set_error(
 	}
 
 
+## 组合解析失败报告，保留已收集片段映射、计数和首个错误字段。
+## [br]
+## @api private
+## [br]
 func _make_failure_result() -> Dictionary:
 	return {
 		"ok": false,
@@ -735,14 +975,25 @@ func _make_failure_result() -> Dictionary:
 		"key_spans": _key_spans.duplicate(true),
 		"node_count": _node_count,
 		"string_byte_count": _string_byte_count,
-		"error_kind": GFVariantData.get_option_string_name(_error, "error_kind", &"invalid_json"),
-		"error": GFVariantData.get_option_string(_error, "error", "Strict JSON parsing failed."),
+		"error_kind": GFVariantData.get_option_string_name(
+			_error,
+			"error_kind",
+			&"invalid_json"
+		),
+		"error": GFVariantData.get_option_string(
+			_error,
+			"error",
+			"Strict JSON parsing failed."
+		),
 		"pointer": GFVariantData.get_option_string(_error, "pointer"),
 		"span": GFVariantData.get_option_dictionary(_error, "span"),
 		"metadata": GFVariantData.get_option_dictionary(_error, "metadata"),
 	}
 
 
+## 为当前位置构造一个码点宽的诊断范围；即使位于输入末尾也保留该占位宽度。
+## [br]
+## @api private
 func _make_current_span() -> Dictionary:
 	return {
 		"line": _line,
@@ -753,6 +1004,9 @@ func _make_current_span() -> Dictionary:
 	}
 
 
+## 用起止行列构造范围；单行 length 使用字符串索引差，多行 length 置零并依赖显式结束位置。
+## [br]
+## @api private
 func _make_span(
 	start_index: int,
 	start_line: int,
@@ -764,24 +1018,50 @@ func _make_span(
 	return {
 		"line": start_line,
 		"column": start_column,
-		"length": maxi(end_index - start_index, 0) if start_line == end_line else 0,
+		"length": maxi(
+			end_index - start_index,
+			0
+		) if start_line == end_line else 0,
 		"end_line": end_line,
 		"end_column": end_column,
 	}
 
 
+## 读取限制字典中的整数选项，并将缺失或小于 1 的值限制为 1。
+## [br]
+## @api private
+## [br]
 func _read_positive_limit(limits: Dictionary, key: String) -> int:
-	return maxi(GFVariantData.get_option_int(limits, key, 1), 1)
+	return maxi(
+		GFVariantData.get_option_int(
+			limits,
+			key,
+			1
+		),
+		1
+	)
 
 
+## 判断首个错误字典是否已被设置。
+## [br]
+## @api private
+## [br]
 func _has_error() -> bool:
 	return not _error.is_empty()
 
 
+## 判断 codepoint 是否为 ASCII 数字 0–9。
+## [br]
+## @api private
+## [br]
 func _is_digit(codepoint: int) -> bool:
 	return codepoint >= 48 and codepoint <= 57
 
 
+## 将 ASCII 十六进制数字转换为 0–15；其他 codepoint 返回 -1。
+## [br]
+## @api private
+## [br]
 func _hex_digit_value(codepoint: int) -> int:
 	if codepoint >= 48 and codepoint <= 57:
 		return codepoint - 48
@@ -792,5 +1072,14 @@ func _hex_digit_value(codepoint: int) -> int:
 	return -1
 
 
+## 判断 codepoint 是否为 JSON 空白 HT、LF、CR 或空格。
+## [br]
+## @api private
+## [br]
 func _is_json_whitespace(codepoint: int) -> bool:
-	return codepoint in [9, 10, 13, 32]
+	return codepoint in [
+		9,
+		10,
+		13,
+		32,
+	]

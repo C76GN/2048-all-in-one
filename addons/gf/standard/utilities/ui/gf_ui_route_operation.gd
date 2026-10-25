@@ -43,12 +43,39 @@ const OPERATION_REPLACE: StringName = &"replace"
 
 # --- 私有变量 ---
 
+## UI Router 分配的唯一请求 ID；0 表示尚未配置。
+## [br]
+## @api private
 var _request_id: int = 0
+
+## 请求创建时保存的规范化路由 ID。
+## [br]
+## @api private
 var _route_id: StringName = &""
+
+## 请求使用的 push 或 replace 操作。
+## [br]
+## @api private
 var _operation: StringName = &""
+
+## 请求采用的预加载策略标识。
+## [br]
+## @api private
 var _preload_policy: StringName = &""
+
+## Router 创建请求时记录的单调时钟毫秒值。
+## [br]
+## @api private
 var _started_at_msec: int = 0
+
+## 已启动并关联到请求的资产预加载会话。
+## [br]
+## @api private
 var _preload_session: GFAssetLoadSession = null
+
+## 唯一终态结果；等待中为 null。
+## [br]
+## @api private
 var _result: GFUIRouteResult = null
 
 
@@ -153,6 +180,21 @@ func get_result() -> GFUIRouteResult:
 	return _result.duplicate_result() if _result != null else null
 
 
+## 等待导航终态并取得隔离结果；已经完成时立即返回。
+##
+## 等待不会重新导航或取得额外的面板所有权。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 当前导航的终态结果。
+func wait_result_async() -> GFUIRouteResult:
+	if not is_completed():
+		await completed
+	return get_result()
+
+
 ## 获取稳定调试快照。
 ## [br]
 ## @api public
@@ -224,7 +266,11 @@ func configure_for_framework(
 ## [br]
 ## @return 首次关联成功返回 true。
 func attach_preload_session_for_framework(session: GFAssetLoadSession) -> bool:
-	if not is_pending() or session == null or _preload_session != null:
+	if (
+		not is_pending()
+		or session == null
+		or _preload_session != null
+	):
 		return false
 	_preload_session = session
 	return true

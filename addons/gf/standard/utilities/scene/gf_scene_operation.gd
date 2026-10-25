@@ -33,7 +33,7 @@ signal progressed(progress_ratio: float)
 ## 当前 consumer 进入唯一终态时发出一次。
 ##
 ## 同步 validation、cache hit 或生命周期拒绝可能在 request 方法返回前完成；调用方
-## 必须先查询 `is_completed()`，只在仍 pending 时连接该信号。
+## 可使用 `wait_result_async()` 同时处理立即完成与等待；直接连接信号时先查询终态。
 ## [br]
 ## @api public
 ## [br]
@@ -60,14 +60,58 @@ enum Kind {
 
 # --- 私有变量 ---
 
+## Scene Utility 分配的请求身份；未配置时为零。
+## [br]
+## @api private
+## [br]
 var _request_id: int = 0
+
+## 当前 Operation 的 LOAD 或 PRELOAD 种类。
+## [br]
+## @api private
+## [br]
 var _kind: Kind = Kind.LOAD
+
+## 请求配置时复制并冻结的资源身份。
+## [br]
+## @api private
+## [br]
 var _scene_identity: GFResourceIdentity = null
+
+## 当前 consumer 的进度比例。
+## [br]
+## @api private
+## [br]
 var _progress_ratio: float = 0.0
+
+## 完成后冻结的终态结果副本。
+## [br]
+## @api private
+## [br]
 var _result: GFSceneOperationResult = null
+
+## 指向 Scene Utility 方法的弱取消委托。
+## [br]
+## @api private
+## [br]
 var _cancel_delegate: GFWeakMethodInvocation = null
+
+## 标记取消委托是否已接受本次 caller 的取消 intent。
+## [br]
+## @api private
+## [br]
 var _cancel_requested: bool = false
+
+## 防止同一 Operation 重复发出完成信号。
+## [br]
+## @api private
+## [br]
 var _completed_signal_emitted: bool = false
+
+## 标记完成信号发出前是否还要发送最终进度通知。
+## [br]
+## @api private
+## [br]
 var _final_progress_signal_pending: bool = false
 
 
@@ -148,6 +192,21 @@ func is_completed() -> bool:
 ## @return 已完成时返回隔离结果；等待中返回 null。
 func get_result() -> GFSceneOperationResult:
 	return _result.duplicate_result() if _result != null else null
+
+
+## 等待当前消费者的终态；同步命中或拒绝时立即取得结果。
+##
+## 多次等待不创建新请求，也不改变共享物理加载的所有权。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 当前请求的隔离终态结果。
+func wait_result_async() -> GFSceneOperationResult:
+	if not is_completed():
+		await completed
+	return get_result()
 
 
 ## 取消当前 caller 仍在等待的请求。
@@ -232,7 +291,11 @@ func configure_for_framework(
 func update_progress_for_framework(progress_ratio: float) -> bool:
 	if not Thread.is_main_thread() or not is_pending():
 		return false
-	var next_ratio: float = clampf(progress_ratio, 0.0, 1.0)
+	var next_ratio: float = clampf(
+		progress_ratio,
+		0.0,
+		1.0
+	)
 	if is_equal_approx(next_ratio, _progress_ratio):
 		return false
 	_progress_ratio = next_ratio
@@ -256,10 +319,7 @@ func update_progress_for_framework(progress_ratio: float) -> bool:
 ## @param should_emit_signal: false 时只冻结终态，稍后显式通知。
 ## [br]
 ## @return 首次完成成功返回 true。
-func complete_for_framework(
-	result: GFSceneOperationResult,
-	should_emit_signal: bool = true
-) -> bool:
+func complete_for_framework(result: GFSceneOperationResult, should_emit_signal: bool = true) -> bool:
 	if (
 		not Thread.is_main_thread()
 		or not is_pending()
@@ -272,10 +332,7 @@ func complete_for_framework(
 	var result_copy: GFSceneOperationResult = result.duplicate_result()
 	if not result_copy.is_configured_for_framework():
 		return false
-	var should_emit_final_progress: bool = (
-		result_copy.is_successful()
-		and _progress_ratio < 1.0
-	)
+	var should_emit_final_progress: bool = (result_copy.is_successful() and _progress_ratio < 1.0)
 	_result = result_copy
 	_cancel_delegate = null
 	if result_copy.is_successful():
@@ -326,11 +383,12 @@ func is_configured_for_framework() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 将无绑定参数的对象方法 Callable 转为弱方法调用句柄。
+## [br]
+## @api private
+## [br]
 static func _make_weak_invocation(method_delegate: Callable) -> GFWeakMethodInvocation:
-	if (
-		not method_delegate.is_valid()
-		or method_delegate.get_bound_arguments_count() != 0
-	):
+	if (not method_delegate.is_valid() or method_delegate.get_bound_arguments_count() != 0):
 		return null
 	var delegate_owner: Object = method_delegate.get_object()
 	var delegate_method: StringName = method_delegate.get_method()
@@ -343,6 +401,10 @@ static func _make_weak_invocation(method_delegate: Callable) -> GFWeakMethodInvo
 	return GFWeakMethodInvocation.new(delegate_owner, delegate_method)
 
 
+## 仅当调用已发生且返回值严格为布尔 true 时返回 true。
+## [br]
+## @api private
+## [br]
 static func _invocation_returned_true(invocation_result: Dictionary) -> bool:
 	var invoked_value: Variant = invocation_result.get("invoked", false)
 	var return_value: Variant = invocation_result.get("value", false)

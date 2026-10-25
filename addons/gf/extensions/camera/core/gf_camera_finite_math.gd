@@ -4,6 +4,9 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 判断 Basis 分量退化或行列式接近零时使用的阈值。
+## [br]
+## @api private
 const _BASIS_EPSILON: float = 0.000001
 
 
@@ -77,7 +80,11 @@ static func sanitize_vector2(value: Vector2, fallback: Vector2 = Vector2.ZERO) -
 ## [br]
 ## @return 所有分量有限时返回 true。
 static func is_finite_vector3(value: Vector3) -> bool:
-	return is_finite(value.x) and is_finite(value.y) and is_finite(value.z)
+	return (
+		is_finite(value.x)
+		and is_finite(value.y)
+		and is_finite(value.z)
+	)
 
 
 ## 收敛 Vector3。
@@ -151,10 +158,7 @@ static func is_valid_transform3d(value: Transform3D) -> bool:
 ## @param fallback: 非法分量回退。
 ## [br]
 ## @return 可安全应用的 Transform3D。
-static func sanitize_transform3d(
-	value: Transform3D,
-	fallback: Transform3D = Transform3D.IDENTITY
-) -> Transform3D:
+static func sanitize_transform3d(value: Transform3D, fallback: Transform3D = Transform3D.IDENTITY) -> Transform3D:
 	var safe_fallback_origin: Vector3 = sanitize_vector3(fallback.origin, Vector3.ZERO)
 	var safe_fallback_basis: Basis = sanitize_basis(fallback.basis, Basis.IDENTITY)
 	return Transform3D(
@@ -165,6 +169,9 @@ static func sanitize_transform3d(
 
 # --- 私有/辅助方法 ---
 
+## 检查 Basis 分量有限且非退化、行列式有限且绝对值高于阈值。
+## [br]
+## @api private
 static func _is_finite_non_degenerate_basis(value: Basis) -> bool:
 	if (
 		not is_finite_vector3(value.x)
@@ -182,6 +189,9 @@ static func _is_finite_non_degenerate_basis(value: Basis) -> bool:
 	return is_finite(determinant) and absf(determinant) > _BASIS_EPSILON
 
 
+## 从有效 Basis 提取正交旋转；输入或结果无效时返回回退 Basis。
+## [br]
+## @api private
 static func _extract_proper_rotation(value: Basis, fallback: Basis) -> Basis:
 	if not _is_finite_non_degenerate_basis(value):
 		return fallback

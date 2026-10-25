@@ -1,3 +1,5 @@
+@tool
+
 ## GFConfigPipelineProfile: 配置导表工具的批量构建声明。
 ##
 ## 描述一组表来源、数据库标识、输出路径和构建选项，供编辑器工具、CI 或项目脚本复用。
@@ -14,6 +16,10 @@ extends Resource
 
 # --- 常量 ---
 
+## 允许从 Profile 构建选项顶层覆盖的键名清单。
+## [br]
+## @api private
+## [br]
 const _BUILD_OPTION_KEYS: PackedStringArray = [
 	"database_id",
 	"version",
@@ -22,6 +28,10 @@ const _BUILD_OPTION_KEYS: PackedStringArray = [
 	"validate_schema",
 	"parse_options",
 	"rebuild_indexes",
+	"max_validation_cells",
+	"max_source_file_bytes",
+	"max_xlsx_file_bytes",
+	"work_limits",
 ]
 
 
@@ -91,7 +101,7 @@ const _BUILD_OPTION_KEYS: PackedStringArray = [
 ## [br]
 ## @since 5.2.0
 ## [br]
-## @schema build_options: Dictionary，可包含 database_id、version、metadata、validate_database、validate_schema、parse_options 和 rebuild_indexes。
+## @schema build_options: Dictionary，可包含 database_id、version、metadata、validate_database、validate_schema、parse_options、rebuild_indexes 和 work_limits。work_limits 是 GFConfigWorkBudget 的有限限额；Profile 不持有 work_budget，每次构建创建新会话。
 @export var build_options: Dictionary = {}
 
 ## 传给 GFConfigPipeline.save_database() 的保存选项。
@@ -132,7 +142,7 @@ const _BUILD_OPTION_KEYS: PackedStringArray = [
 ## [br]
 ## @param overrides: 本次构建的覆盖选项；build_options 子字典和直接字段都会覆盖 Profile 默认值。
 ## [br]
-## @schema overrides: Dictionary，可包含 build_options、database_id、version、metadata、validate_database、validate_schema、parse_options 和 rebuild_indexes。
+## @schema overrides: Dictionary，可包含 build_options、database_id、version、metadata、validate_database、validate_schema、parse_options、rebuild_indexes、max_validation_cells、max_source_file_bytes、max_xlsx_file_bytes 和 work_limits；直接字段覆盖 Profile 同名选项。work_limits 由 Pipeline 在复制前解析为本次新会话，parse_options 不得设置预算。
 ## [br]
 ## @return: 传给 GFConfigPipeline.build_database() 的选项。
 ## [br]
@@ -148,7 +158,10 @@ func make_build_options(overrides: Dictionary = {}) -> Dictionary:
 		var _merge_profile_metadata_result: Dictionary = GFVariantData.merge_dictionary(merged_metadata, metadata)
 		result["metadata"] = merged_metadata
 
-	var _merge_build_options_result: Dictionary = GFVariantData.merge_dictionary(result, GFVariantData.get_option_dictionary(overrides, "build_options"))
+	var _merge_build_options_result: Dictionary = GFVariantData.merge_dictionary(
+		result,
+		GFVariantData.get_option_dictionary(overrides, "build_options")
+	)
 	for key: String in _BUILD_OPTION_KEYS:
 		if overrides.has(key):
 			result[key] = GFVariantData.duplicate_variant(overrides[key])
@@ -170,7 +183,10 @@ func make_build_options(overrides: Dictionary = {}) -> Dictionary:
 ## @schema return: Dictionary，包含合成后的保存选项。
 func make_save_options(overrides: Dictionary = {}) -> Dictionary:
 	var result: Dictionary = save_options.duplicate(true)
-	var _merge_save_options_result: Dictionary = GFVariantData.merge_dictionary(result, GFVariantData.get_option_dictionary(overrides, "save_options"))
+	var _merge_save_options_result: Dictionary = GFVariantData.merge_dictionary(
+		result,
+		GFVariantData.get_option_dictionary(overrides, "save_options")
+	)
 	return result
 
 
@@ -189,7 +205,10 @@ func make_save_options(overrides: Dictionary = {}) -> Dictionary:
 ## @schema return: Dictionary，包含合成后的访问器生成选项。
 func make_access_options(overrides: Dictionary = {}) -> Dictionary:
 	var result: Dictionary = access_options.duplicate(true)
-	var _merge_access_options_result: Dictionary = GFVariantData.merge_dictionary(result, GFVariantData.get_option_dictionary(overrides, "access_options"))
+	var _merge_access_options_result: Dictionary = GFVariantData.merge_dictionary(
+		result,
+		GFVariantData.get_option_dictionary(overrides, "access_options")
+	)
 	return result
 
 
@@ -265,19 +284,31 @@ func resolve_access_provider_accessor(overrides: Dictionary = {}) -> String:
 	return access_provider_accessor if not access_provider_accessor.is_empty() else "null"
 
 
-## 创建同内容拷贝。
+## 创建同内容拷贝；逐来源确认显式 Schema 可复制后，才采用完整 Profile 副本。
+## 来源委托 duplicate_source()，嵌套声明遵循各自领域复制方法的扩展契约。
 ## [br]
 ## @api public
 ## [br]
 ## @since 5.2.0
 ## [br]
-## @return: 新 Profile 资源。
+## @return: 新 Profile 资源；任一非空来源或 Profile 无法复制时返回 null，不交付部分来源列表。
 func duplicate_profile() -> GFConfigPipelineProfile:
+	var copied_sources: Array[GFConfigPipelineTableSource] = []
+	for source: GFConfigPipelineTableSource in sources:
+		if source == null:
+			copied_sources.append(null)
+			continue
+		var copied_source: GFConfigPipelineTableSource = source.duplicate_source()
+		if copied_source == null:
+			return null
+		copied_sources.append(copied_source)
+	# 保留 Profile 子类导出字段的深复制语义；受控来源副本只在全部成功后替换。
 	var duplicated: Variant = duplicate(true)
 	if duplicated is GFConfigPipelineProfile:
 		var profile: GFConfigPipelineProfile = duplicated
+		profile.sources = copied_sources
 		return profile
-	return GFConfigPipelineProfile.new()
+	return null
 
 
 ## 导出 Profile 摘要。
@@ -309,6 +340,10 @@ func describe() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 按来源列表顺序生成摘要；空引用转换为 valid=false 标记。
+## [br]
+## @api private
+## [br]
 func _describe_sources() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for source: GFConfigPipelineTableSource in sources:

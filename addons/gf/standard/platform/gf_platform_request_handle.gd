@@ -35,16 +35,49 @@ signal cancel_requested(reason: StringName)
 
 # --- 常量 ---
 
+## 截止时间加法可表示的最大有符号 64 位整数。
+## [br]
+## @api private
+## [br]
 const _INT64_MAX: int = 9_223_372_036_854_775_807
 
 
 # --- 私有变量 ---
 
+## 初始化时冻结的桥接请求副本。
+## [br]
+## @api private
+## [br]
 var _request: GFPlatformBridgeRequest = null
+
+## 请求的唯一终态结果；null 表示仍在等待。
+## [br]
+## @api private
+## [br]
 var _result: GFPlatformBridgeResult = null
+
+## 请求初始化时使用的单调时钟。
+## [br]
+## @api private
+## [br]
 var _clock: GFClock = null
+
+## 句柄初始化时捕获的单调起始毫秒。
+## [br]
+## @api private
+## [br]
 var _started_at_msec: int = -1
+
+## 根据起始时间与请求 timeout 计算的饱和单调截止毫秒；无 timeout 时为 -1。
+## [br]
+## @api private
+## [br]
 var _deadline_msec: int = -1
+
+## 句柄是否已由 Platform 层初始化，包括立即拒绝的终态句柄。
+## [br]
+## @api private
+## [br]
 var _initialized: bool = false
 
 
@@ -132,7 +165,12 @@ func cancel(reason: StringName = &"cancelled") -> bool:
 	if _has_expired():
 		return timeout_from_platform_layer()
 	var normalized_reason: StringName = reason if reason != &"" else &"cancelled"
-	return _finish_failure(normalized_reason, "Platform request cancelled.", {}, true)
+	return _finish_failure(
+		normalized_reason,
+		"Platform request cancelled.",
+		{},
+		true
+	)
 
 
 ## 获取稳定调试快照。
@@ -176,7 +214,12 @@ func configure_from_platform_layer(
 	clock: GFClock,
 	started_at_msec: int = -1
 ) -> bool:
-	if _initialized or request == null or request.is_empty() or clock == null:
+	if (
+		_initialized
+		or request == null
+		or request.is_empty()
+		or clock == null
+	):
 		return false
 	_request = request.duplicate_request()
 	_clock = clock
@@ -229,7 +272,12 @@ func reject_from_platform_layer(
 	_started_at_msec = _clock.get_monotonic_msec()
 	_deadline_msec = -1
 	_initialized = true
-	return _finish_failure(status, error, {}, false)
+	return _finish_failure(
+		status,
+		error,
+		{},
+		false
+	)
 
 
 ## 由 Platform 层提交已构造结果。
@@ -279,13 +327,15 @@ func succeed_from_platform_layer(
 		return false
 	if _has_expired():
 		return timeout_from_platform_layer()
-	var result: GFPlatformBridgeResult = GFPlatformBridgeResult.new().configure_success(
-		_request,
-		value,
-		status,
-		_started_at_msec,
-		_clock.get_monotonic_msec(),
-		metadata
+	var result: GFPlatformBridgeResult = (
+		GFPlatformBridgeResult.new().configure_success(
+			_request,
+			value,
+			status,
+			_started_at_msec,
+			_clock.get_monotonic_msec(),
+			metadata
+		)
 	)
 	return resolve_from_platform_layer(result)
 
@@ -314,7 +364,12 @@ func fail_from_platform_layer(
 ) -> bool:
 	if status != &"timed_out" and _has_expired():
 		return timeout_from_platform_layer()
-	return _finish_failure(status, error, metadata, false)
+	return _finish_failure(
+		status,
+		error,
+		metadata,
+		false
+	)
 
 
 ## 由 Platform 层提交超时终态。
@@ -327,11 +382,20 @@ func fail_from_platform_layer(
 ## [br]
 ## @return 首次超时完成返回 true。
 func timeout_from_platform_layer() -> bool:
-	return _finish_failure(&"timed_out", "Platform request timed out.", {}, true)
+	return _finish_failure(
+		&"timed_out",
+		"Platform request timed out.",
+		{},
+		true
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 只允许 pending 句柄首次生成失败结果；可选先发出取消/超时通知，再发出完成副本。
+## [br]
+## @api private
+## [br]
 func _finish_failure(
 	status: StringName,
 	error: String,
@@ -341,13 +405,15 @@ func _finish_failure(
 	if not is_pending():
 		return false
 	var normalized_status: StringName = status if status != &"" else &"failed"
-	_result = GFPlatformBridgeResult.new().configure_failure(
-		_request,
-		error,
-		normalized_status,
-		_started_at_msec,
-		_clock.get_monotonic_msec(),
-		metadata
+	_result = (
+		GFPlatformBridgeResult.new().configure_failure(
+			_request,
+			error,
+			normalized_status,
+			_started_at_msec,
+			_clock.get_monotonic_msec(),
+			metadata
+		)
 	)
 	if emit_cancellation:
 		cancel_requested.emit(normalized_status)
@@ -355,6 +421,10 @@ func _finish_failure(
 	return true
 
 
+## 检查句柄仍等待且有限截止时间已到。
+## [br]
+## @api private
+## [br]
 func _has_expired() -> bool:
 	return (
 		is_pending()
@@ -363,6 +433,10 @@ func _has_expired() -> bool:
 	)
 
 
+## 生成仅包含请求标识、契约方法和 timeout 的调试摘要。
+## [br]
+## @api private
+## [br]
 func _make_request_debug_summary() -> Dictionary:
 	if _request == null:
 		return {}
@@ -374,6 +448,10 @@ func _make_request_debug_summary() -> Dictionary:
 	}
 
 
+## 生成脱敏结果摘要，不包含原始 value、error 或 metadata。
+## [br]
+## @api private
+## [br]
 func _make_result_debug_summary() -> Dictionary:
 	if _result == null:
 		return {}
@@ -388,6 +466,10 @@ func _make_result_debug_summary() -> Dictionary:
 	}
 
 
+## 对正 timeout 计算饱和的单调截止值；无 timeout 返回 -1。
+## [br]
+## @api private
+## [br]
 static func _make_deadline_msec(started_at_msec: int, timeout_msec: int) -> int:
 	if timeout_msec <= 0:
 		return -1
@@ -397,6 +479,10 @@ static func _make_deadline_msec(started_at_msec: int, timeout_msec: int) -> int:
 	return safe_started_at_msec + timeout_msec
 
 
+## 检查结果的 request、contract 和 method ID 是否均匹配冻结请求。
+## [br]
+## @api private
+## [br]
 func _matches_request(result: GFPlatformBridgeResult) -> bool:
 	return (
 		result.request_id == _request.request_id
@@ -405,8 +491,16 @@ func _matches_request(result: GFPlatformBridgeResult) -> bool:
 	)
 
 
+## 校验终态结果身份、起止时间、未来时间约束及成功/失败字段组合。
+## [br]
+## @api private
+## [br]
 func _is_valid_terminal_result(result: GFPlatformBridgeResult) -> bool:
-	if result == null or not _matches_request(result) or result.status == &"":
+	if (
+		result == null
+		or not _matches_request(result)
+		or result.status == &""
+	):
 		return false
 	if result.started_at_msec != _started_at_msec:
 		return false

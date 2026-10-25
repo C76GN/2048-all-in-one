@@ -1,7 +1,7 @@
 ## GFSaveProfileOperation: Save Profile 异步操作句柄。
 ##
-## 句柄由 `GFSaveProfileUtility` 完成一次且只完成一次。调用方可在连接信号前检查
-## `is_completed()`，避免立即拒绝或同步恢复结果造成竞态。
+## 句柄由 `GFSaveProfileUtility` 完成一次且只完成一次。`wait_result_async()` 同时
+## 支持已经完成和仍在等待的请求，不要求调用方先判断信号是否已经发出。
 ## [br]
 ## @api public
 ## [br]
@@ -25,6 +25,12 @@ signal completed(result: GFSaveProfileResult)
 
 
 # --- 常量 ---
+
+## 隔离 load 与 flush 入口的小型纯数据上下文。
+## [br]
+## @api private
+## [br]
+const _REQUEST_SNAPSHOT_SCRIPT = preload("res://addons/gf/extensions/save/profile/gf_save_request_snapshot.gd")
 
 ## 保存操作。
 ## [br]
@@ -50,16 +56,70 @@ const OPERATION_FLUSH: StringName = &"flush"
 
 # --- 私有变量 ---
 
+## 当前操作的 save、load 或 flush 标识。
+## [br]
+## @api private
+## [br]
 var _operation: StringName = &""
+
+## 当前操作关联的存档 Profile ID。
+## [br]
+## @api private
+## [br]
 var _profile_id: StringName = &""
+
+## 请求执行所针对的 Profile generation。
+## [br]
+## @api private
+## [br]
 var _requested_generation: int = 0
+
+## 操作开始时记录的单调时钟毫秒值。
+## [br]
+## @api private
+## [br]
 var _started_at_msec: int = 0
+
+## 标记操作当前是否处于运行阶段。
+## [br]
+## @api private
+## [br]
 var _running: bool = false
+
+## 操作完成后保存的结果对象。
+## [br]
+## @api private
+## [br]
 var _result: GFSaveProfileResult = null
+
+## 标记完成信号是否已发出。
+## [br]
+## @api private
+## [br]
 var _completion_emitted: bool = false
+
+## 操作使用的 Provider 上下文。
+## [br]
+## @api private
+## [br]
 var _context: Dictionary = {}
+
+## 附加到操作结果的元数据。
+## [br]
+## @api private
+## [br]
 var _result_metadata: Dictionary = {}
+
+## 标记该操作是否要求严格恢复路径。
+## [br]
+## @api private
+## [br]
 var _strict_recovery: bool = false
+
+## 与操作关联的框架管理许可对象。
+## [br]
+## @api private
+## [br]
 var _manager_permit: RefCounted = null
 
 
@@ -142,6 +202,21 @@ func get_result() -> GFSaveProfileResult:
 	return _result.duplicate_result() if _result != null else null
 
 
+## 等待唯一终态并取得隔离结果；已经完成时立即返回。
+##
+## 多个等待者独立观察同一次操作，等待本身不会启动、取消或重新提交保存。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 当前操作的终态结果副本。
+func wait_result_async() -> GFSaveProfileResult:
+	if not is_completed():
+		await completed
+	return get_result()
+
+
 # --- 框架内部方法 ---
 
 ## 由 Save Profile Utility 配置 load 或 flush 句柄。
@@ -184,16 +259,29 @@ func configure_for_framework(
 	if (
 		_operation != &""
 		or operation not in [OPERATION_LOAD, OPERATION_FLUSH]
-		or (strict_recovery and operation != OPERATION_LOAD)
-		or (manager_permit != null and operation != OPERATION_LOAD)
+		or (
+			strict_recovery
+			and operation != OPERATION_LOAD
+		)
+		or (
+			manager_permit != null
+			and operation != OPERATION_LOAD
+		)
 	):
+		return false
+	var snapshot: Dictionary = _REQUEST_SNAPSHOT_SCRIPT.capture(
+		{},
+		context,
+		result_metadata
+	)
+	if snapshot.is_empty():
 		return false
 	_operation = operation
 	_profile_id = profile_id
 	_requested_generation = maxi(requested_generation, 0)
 	_started_at_msec = maxi(started_at_msec, 0)
-	_context = context.duplicate(true)
-	_result_metadata = result_metadata.duplicate(true)
+	_context = GFVariantData.as_dictionary(snapshot.get("context"))
+	_result_metadata = GFVariantData.as_dictionary(snapshot.get("result_metadata"))
 	_strict_recovery = strict_recovery
 	_manager_permit = manager_permit
 	return true

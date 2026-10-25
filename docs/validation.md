@@ -21,7 +21,7 @@ python addons/gf/tools/ai_developer/gf_ai_project.py validate --project-root .
 
 ### 3. GF vendor 来源
 
-GF 11 使用完整 addon 快照，不再提供 Package Manager、包管理 CLI、registry、离线 bundle 或 `.gf/packages.lock.json` 安装流。项目的框架安装来源只由 `addons/gf/` 与 `.gf/vendor.lock.json` 共同定义；`.gf/project_contract.json` 中的 package declarations 继续表示能力与 API policy，不是本地安装记录。扩展选择只以 `project.godot` 的 `gf/extensions/enabled` 为准。
+GF 自 11 起使用完整 addon 快照，不再提供 Package Manager、包管理 CLI、registry、离线 bundle 或 `.gf/packages.lock.json` 安装流。项目的框架安装来源只由 `addons/gf/` 与 `.gf/vendor.lock.json` 共同定义；`.gf/project_contract.json` 中的 package declarations 继续表示能力与 API policy，不是本地安装记录。扩展选择只以 `project.godot` 的 `gf/extensions/enabled` 为准。
 
 先执行离线来源校验：
 
@@ -37,7 +37,7 @@ powershell -ExecutionPolicy Bypass -File tools/verify_gf_vendor.ps1 -VerifyRemot
 
 远程校验会通过 GitHub API 比对本地每个文件的 Git blob，并把它们与官方仓库的 commit 和 `addons/gf` Git tree 绑定为同一份 provenance。`development` 渠道继续要求规范 `.github/workflows/ci.yml` 的 `mode=full` main push run、`GF full validation` 和 `GF merge gate` 成功终态；`stable` 渠道要求版本 ref 是可有界 peel 到同一 `source_commit` 的 annotated tag，并验证精确 tag 上 `.github/workflows/release.yml` 的 build、static、GUT、integration、LSP 与发布 job 全部成功。稳定版还会下载有界的 `gf-release-artifacts-<version>.json` 和 `gf-framework-<version>.zip`，把严格 UTF-8 manifest 的 `version`、`source_revision`、单次构建计数、文件大小和 SHA-256 与 GitHub Release asset digest 及实际下载字节交叉绑定。CI 可通过 `GITHUB_TOKEN` 提高 API 配额。若本地有已锁定 commit 的干净 GF checkout，可再传入 `-UpstreamRepositoryPath <path>`，以独立 checkout 复核同一份内容。GF Python 工具运行时生成的 `__pycache__` / `*.pyc` 不属于 vendor 快照，校验和 Git 均明确排除；除此之外的额外文件仍会导致校验失败。
 
-稳定示例线只采用 GF 正式发布；开发兼容线只采用 GF 官方 `main` 最新且全量上游门禁成功的精确 commit。开发版验证失败时不得移动稳定线、放宽基线或局部修补 vendor，应保留上一绿色身份并先完成项目误用排查和必要二分。
+游戏项目统一在 `main` 维护，可采用 GF 正式发布或官方 `main` 最新且全量上游门禁成功的精确开发 commit，渠道由 vendor lock 声明。开发版验证失败时不得放宽基线、局部修补 vendor 或宣称可发布，应先完成项目误用排查、必要适配和二分，再重新验证完整候选。
 
 GF 官方仓库可用性与本地 vendored 源码完整性必须分别报告。精确版本、文件数、commit 和内容哈希直接读取当次校验输出与 `.gf/vendor.lock.json`，不在本指南中复制易过期的验证结果。
 
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File tools/validate_project_layout.ps1 -Godo
 powershell -ExecutionPolicy Bypass -File tools/test_invoke_godot_project_tool.ps1 -GodotExecutable godot
 ```
 
-`tools/validate_project_layout.ps1` 负责隔离运行并判定进程终态，`tools/validate_project_layout.gd` 负责调用只读 `GFProjectLayoutAnalyzer`、合并 `ProjectResourceReferenceValidator` 报告、写入 `build/project_layout_report.json` 并判定完整结果。资源引用门禁有界扫描 `app/`、运行时 `features/` 与 `shared/` 的 `.tscn/.tres`：每条 `ext_resource` 的 `res://` 路径必须存在；引用与目标都提供规范 UID 时还必须一致；`sub_resource`、内建值和没有可比 UID 真值的合法路径不会误报。作者评审与原始 source pack 不进入发布运行时，继续由素材审计门禁负责。该执行路径要求输入与求值完整，同时把 warning 与 error 都视为失败；全量 GUT 不再重复扫描同一份目录库存。当前 profile 为 `c76.2048.feature_cohesive.v1`，基于 GF 内置 `gf.project_layout.feature_cohesive.v1` 收紧而来。文件、目录与引用计数仅作诊断信息，因为 `build/` 内的本地报告会随验证命令变化。
+`tools/validate_project_layout.ps1` 负责隔离运行并判定进程终态，`tools/validate_project_layout.gd` 负责调用只读 `GFProjectLayoutAnalyzer`、合并 `ProjectResourceReferenceValidator` 报告、写入 `build/project_layout_report.json` 并判定完整结果。资源引用门禁有界扫描 `app/`、运行时 `features/` 与 `shared/` 的 `.tscn/.tres`：每条 `ext_resource` 的 `res://` 路径必须存在；引用与目标都提供规范 UID 时还必须一致；`sub_resource`、内建值和没有可比 UID 真值的合法路径不会误报。作者评审与原始 source pack 不进入发布运行时，继续由素材审计门禁负责。该执行路径要求输入与求值完整，同时把 warning 与 error 都视为失败；全量 GUT 不再重复扫描同一份目录库存。当前 profile 为 schema 2 的 `c76.2048.feature_cohesive.v2`，基于 GF 内置 `gf.project_layout.feature_cohesive.v2` 收紧而来；GDScript 与 PowerShell 入口均要求 GF 12 的 schema 2 analysis report，不接受旧报告。文件、目录与引用计数仅作诊断信息，因为 `build/` 内的本地报告会随验证命令变化。
 
 ### GF API 与生命周期合规
 
@@ -259,7 +259,7 @@ powershell -ExecutionPolicy Bypass -File tools/check_platform_readiness.ps1 -God
 powershell -NoProfile -ExecutionPolicy Bypass `
   -File tools/invoke_godot_project_tool.ps1 `
   -ScriptPath res://tools/wechat_minigame_release_resource_closure.gd `
-  -ExpectedOutputPattern '"ok":true' `
+  -ExpectedOutputPattern 'WeChat release resource closure: PASS' `
   -TimeoutSeconds 300
 ```
 

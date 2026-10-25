@@ -53,11 +53,18 @@ signal current_state_changed(old_state: GFNodeState, new_state: GFNodeState)
 ## @param reason: 阻止原因，通常为 "exit_guard"、"enter_guard" 或 "stack_exit_guard"。
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
-signal transition_blocked(from_state: GFNodeState, to_state_name: StringName, args: Dictionary, reason: String)
+signal transition_blocked(
+	from_state: GFNodeState,
+	to_state_name: StringName,
+	args: Dictionary,
+	reason: String
+)
 
 ## 子状态请求跨组切换时发出。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param group_name: 目标状态组名。
 ## [br]
@@ -66,11 +73,17 @@ signal transition_blocked(from_state: GFNodeState, to_state_name: StringName, ar
 ## @param args: 状态切换参数。
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
-signal requested_transition(group_name: StringName, state_name: StringName, args: Dictionary)
+signal requested_transition(
+	group_name: StringName,
+	state_name: StringName,
+	args: Dictionary
+)
 
 ## 当前状态或暂停栈状态处理状态事件后发出。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param event_id: 状态事件标识。
 ## [br]
@@ -79,7 +92,11 @@ signal requested_transition(group_name: StringName, state_name: StringName, args
 ## @param payload: 状态事件载荷。
 ## [br]
 ## @schema payload: 状态事件载荷；具体结构由 event_id 和项目逻辑约定。
-signal state_event_handled(event_id: StringName, handler_state: GFNodeState, payload: Variant)
+signal state_event_handled(
+	event_id: StringName,
+	handler_state: GFNodeState,
+	payload: Variant
+)
 
 
 # --- 常量 ---
@@ -95,6 +112,7 @@ enum StackExitPolicy {
 	## 显式绕过暂停状态的 can_exit()，用于 teardown 等强制恢复场景。
 	FORCE,
 }
+
 
 # --- 导出变量 ---
 
@@ -154,23 +172,112 @@ enum StackExitPolicy {
 
 # --- 私有变量 ---
 
+## 以注册名为键保存当前状态节点。
+## [br]
+## @api private
+## [br]
 var _states: Dictionary = {}
+
+## 以状态实例 ID 为键保存其注册名的反向索引。
+## [br]
+## @api private
+## [br]
 var _state_keys_by_instance_id: Dictionary = {}
+
+## 当前正在活动的状态节点。
+## [br]
+## @api private
+## [br]
 var _current_state: GFNodeState = null
+
+## 被当前状态覆盖并等待恢复的状态栈。
+## [br]
+## @api private
+## [br]
 var _state_stack: Array[GFNodeState] = []
+
+## 按转场顺序保存的近期状态历史。
+## [br]
+## @api private
+## [br]
 var _history: Array[StringName] = []
+
+## 所属状态机的弱引用。
+## [br]
+## @api private
+## [br]
 var _machine_ref: WeakRef = null
+
+## 状态组运行时初始化是否已完成。
+## [br]
+## @api private
+## [br]
 var _is_ready: bool = false
+
+## 是否已排队从子节点重载状态的延迟调用。
+## [br]
+## @api private
+## [br]
 var _reload_queued: bool = false
+
+## 递增转场序号，用于检测条件或生命周期回调重入造成的过期转场。
+## [br]
+## @api private
+## [br]
 var _transition_serial: int = 0
+
+## 递增激活代数，用于标识当前状态组活动周期。
+## [br]
+## @api private
+## [br]
 var _activation_epoch: int = 0
+
+## 当前状态是否正在 exit 回调中。
+## [br]
+## @api private
+## [br]
 var _is_exiting_current_state: bool = false
+
+## 当前 exit 回调是否已请求延后提交另一转场。
+## [br]
+## @api private
+## [br]
 var _has_queued_exit_transition: bool = false
+
+## exit 回调排队的目标状态名。
+## [br]
+## @api private
+## [br]
 var _queued_exit_state_name: StringName = &""
+
+## exit 回调排队转场的参数副本。
+## [br]
+## @api private
+## [br]
 var _queued_exit_args: Dictionary = {}
+
+## exit 回调排队转场使用的栈退出策略。
+## [br]
+## @api private
+## [br]
 var _queued_exit_stack_policy: int = StackExitPolicy.REQUIRE_GUARDS
+
+## 当前是否正在应用经过验证的状态快照。
+## [br]
+## @api private
+## [br]
 var _is_restoring_snapshot: bool = false
+
+## 快照恢复保护期间被拒绝的操作标识去重列表。
+## [br]
+## @api private
+## [br]
 var _restore_blocked_operations: Array[StringName] = []
+
+## 外部 Machine 对本组建立的嵌套快照恢复保护深度。
+## [br]
+## @api private
+## [br]
 var _machine_restore_guard_depth: int = 0
 
 
@@ -257,7 +364,11 @@ func transition_to(
 
 	if _is_exiting_current_state:
 		_transition_serial += 1
-		_queue_exit_transition(next_state_name, args, stack_exit_policy)
+		_queue_exit_transition(
+			next_state_name,
+			args,
+			stack_exit_policy
+		)
 		return
 
 	_transition_serial += 1
@@ -266,9 +377,21 @@ func transition_to(
 	var previous_name: StringName = &""
 	if previous_state != null:
 		previous_name = _get_registered_state_key(previous_state)
-	if not _can_transition(previous_state, next_state, next_state_name, previous_name, args, current_serial):
+	if not _can_transition(
+		previous_state,
+		next_state,
+		next_state_name,
+		previous_name,
+		args,
+		current_serial
+	):
 		return
-	if not _can_exit_stacked_states(next_state_name, args, stack_exit_policy, current_serial):
+	if not _can_exit_stacked_states(
+		next_state_name,
+		args,
+		stack_exit_policy,
+		current_serial
+	):
 		return
 	_activation_epoch += 1
 	if previous_state != null:
@@ -279,7 +402,11 @@ func transition_to(
 		_current_state = null
 		var had_queued_transition: bool = _has_queued_exit_transition
 		if had_queued_transition:
-			var queued_transition: _QueuedExitTransition = _take_queued_exit_transition(next_state_name, args, stack_exit_policy)
+			var queued_transition: _QueuedExitTransition = _take_queued_exit_transition(
+				next_state_name,
+				args,
+				stack_exit_policy
+			)
 			next_state_name = queued_transition._state_name
 			args = queued_transition._args
 			stack_exit_policy = queued_transition._stack_exit_policy
@@ -290,14 +417,28 @@ func transition_to(
 				_warn_missing_state(next_state_name)
 				current_state_changed.emit(previous_state, _current_state)
 				return
-			var can_enter_queued_state: bool = _can_enter_state(next_state, previous_name, args)
+			var can_enter_queued_state: bool = _can_enter_state(
+				next_state,
+				previous_name,
+				args
+			)
 			if current_serial != _transition_serial:
 				return
 			if not can_enter_queued_state:
-				_emit_transition_blocked(previous_state, next_state_name, args, "enter_guard")
+				_emit_transition_blocked(
+					previous_state,
+					next_state_name,
+					args,
+					"enter_guard"
+				)
 				current_state_changed.emit(previous_state, _current_state)
 				return
-			if not _can_exit_stacked_states(next_state_name, args, stack_exit_policy, current_serial):
+			if not _can_exit_stacked_states(
+				next_state_name,
+				args,
+				stack_exit_policy,
+				current_serial
+			):
 				current_state_changed.emit(previous_state, _current_state)
 				return
 
@@ -307,7 +448,11 @@ func transition_to(
 		_is_exiting_current_state = false
 		var had_stack_queued_transition: bool = _has_queued_exit_transition
 		if had_stack_queued_transition:
-			var stack_queued_transition: _QueuedExitTransition = _take_queued_exit_transition(next_state_name, args, stack_exit_policy)
+			var stack_queued_transition: _QueuedExitTransition = _take_queued_exit_transition(
+				next_state_name,
+				args,
+				stack_exit_policy
+			)
 			next_state_name = stack_queued_transition._state_name
 			args = stack_queued_transition._args
 			stack_exit_policy = stack_queued_transition._stack_exit_policy
@@ -318,11 +463,20 @@ func transition_to(
 				_warn_missing_state(next_state_name)
 				current_state_changed.emit(previous_state, _current_state)
 				return
-			var can_enter_stack_redirect: bool = _can_enter_state(next_state, previous_name, args)
+			var can_enter_stack_redirect: bool = _can_enter_state(
+				next_state,
+				previous_name,
+				args
+			)
 			if current_serial != _transition_serial:
 				return
 			if not can_enter_stack_redirect:
-				_emit_transition_blocked(previous_state, next_state_name, args, "enter_guard")
+				_emit_transition_blocked(
+					previous_state,
+					next_state_name,
+					args,
+					"enter_guard"
+				)
 				current_state_changed.emit(previous_state, _current_state)
 				return
 
@@ -356,22 +510,32 @@ func push_state(next_state_name: StringName, args: Dictionary = {}) -> void:
 		return
 
 	if _is_exiting_current_state:
-		push_warning("[GFNodeStateGroup] push_state 失败：当前状态正在退出。")
+		push_warning("[GFNodeStateGroup][node_state_group.push_during_exit] Cannot push_state: the current state is exiting.")
 		return
 
 	if _state_stack.size() >= maxi(max_stack_depth, 1):
-		push_warning("[GFNodeStateGroup] push_state 失败：状态栈已达到上限。")
+		push_warning("[GFNodeStateGroup][node_state_group.stack_limit] Cannot push_state: the state stack limit was reached.")
 		return
 
 	if next_state == _current_state:
-		push_warning("[GFNodeStateGroup] push_state 失败：不能将当前状态再次压栈。")
+		push_warning("[GFNodeStateGroup][node_state_group.push_current_state] Cannot push_state: the current state cannot be pushed again.")
+		return
+	if _state_stack.has(next_state):
+		push_warning("[GFNodeStateGroup][node_state_group.state_already_suspended] Cannot push_state: the target state is already in the suspended stack.")
 		return
 
 	var previous_state: GFNodeState = _current_state
 	var previous_name: StringName = _get_registered_state_key(previous_state)
 	_transition_serial += 1
 	var push_serial: int = _transition_serial
-	if not _can_push_state(previous_state, next_state, next_state_name, previous_name, args, push_serial):
+	if not _can_push_state(
+		previous_state,
+		next_state,
+		next_state_name,
+		previous_name,
+		args,
+		push_serial
+	):
 		return
 	previous_state.pause(next_state_name, args)
 	if push_serial != _transition_serial or _current_state != previous_state:
@@ -416,7 +580,7 @@ func pop_state(args: Dictionary = {}) -> bool:
 		return true
 
 	if _is_exiting_current_state:
-		push_warning("[GFNodeStateGroup] pop_state 失败：当前状态正在退出。")
+		push_warning("[GFNodeStateGroup][node_state_group.pop_during_exit] Cannot pop_state: the current state is exiting.")
 		return false
 
 	var previous_state: GFNodeState = _current_state
@@ -428,7 +592,14 @@ func pop_state(args: Dictionary = {}) -> bool:
 	var restore_name: StringName = _get_registered_state_key(restore_state)
 	_transition_serial += 1
 	var pop_serial: int = _transition_serial
-	if not _can_transition(previous_state, restore_state, restore_name, previous_name, args, pop_serial):
+	if not _can_transition(
+		previous_state,
+		restore_state,
+		restore_name,
+		previous_name,
+		args,
+		pop_serial
+	):
 		return false
 	var popped_restore_state: GFNodeState = _pop_stack_state()
 	if popped_restore_state != restore_state:
@@ -443,16 +614,49 @@ func pop_state(args: Dictionary = {}) -> bool:
 		var queued_state_name: StringName = queued_transition._state_name
 		var queued_args: Dictionary = queued_transition._args
 		var queued_stack_exit_policy: int = queued_transition._stack_exit_policy
+		# 恢复候选在本次 pop 前仍是暂停状态，必须参与重定向的退出预检。
+		_current_state = null
+		_is_exiting_current_state = false
+		_state_stack.append(restore_state)
+		var redirect_serial: int = _transition_serial
+		var can_exit_stack: bool = _can_exit_stacked_states(
+			queued_state_name,
+			queued_args,
+			queued_stack_exit_policy,
+			redirect_serial
+		)
+		if redirect_serial != _transition_serial:
+			return true
+		var _restored_candidate: GFNodeState = _pop_stack_state()
+		if not can_exit_stack:
+			_clear_queued_exit_transition()
+			_is_exiting_current_state = false
+			_current_state = restore_state
+			var restore_serial: int = _transition_serial
+			restore_state.resume(previous_name, args)
+			if restore_serial == _transition_serial and _current_state == restore_state:
+				_push_history(restore_name)
+				current_state_changed.emit(previous_state, restore_state)
+			return true
+		_is_exiting_current_state = true
 		restore_state.exit(queued_state_name, queued_args)
 		restore_state.unregister_owner_events()
 
-		queued_transition = _take_queued_exit_transition(queued_state_name, queued_args, queued_stack_exit_policy)
+		queued_transition = _take_queued_exit_transition(
+			queued_state_name,
+			queued_args,
+			queued_stack_exit_policy
+		)
 		queued_state_name = queued_transition._state_name
 		queued_args = queued_transition._args
 		queued_stack_exit_policy = queued_transition._stack_exit_policy
 
 		_clear_stack(queued_state_name, queued_args)
-		queued_transition = _take_queued_exit_transition(queued_state_name, queued_args, queued_stack_exit_policy)
+		queued_transition = _take_queued_exit_transition(
+			queued_state_name,
+			queued_args,
+			queued_stack_exit_policy
+		)
 		queued_state_name = queued_transition._state_name
 		queued_args = queued_transition._args
 		queued_stack_exit_policy = queued_transition._stack_exit_policy
@@ -463,7 +667,11 @@ func pop_state(args: Dictionary = {}) -> bool:
 			_warn_missing_state(queued_state_name)
 			current_state_changed.emit(previous_state, _current_state)
 			return true
-		transition_to(queued_state_name, queued_args, queued_stack_exit_policy)
+		transition_to(
+			queued_state_name,
+			queued_args,
+			queued_stack_exit_policy
+		)
 		return true
 
 	_is_exiting_current_state = false
@@ -489,11 +697,14 @@ func add_state(state: GFNodeState) -> void:
 
 	var key: StringName = state.get_state_name()
 	if _states.has(key):
-		push_warning("[GFNodeStateGroup] 状态已存在，已忽略重复添加：%s" % key)
+		push_warning("[GFNodeStateGroup][node_state_group.state_duplicate] State already exists; duplicate addition ignored: %s." % key)
 		return
 
 	_transition_serial += 1
-	state.setup(_get_machine(), self)
+	state.setup(
+		_get_machine(),
+		self
+	)
 	if not state.requested_transition.is_connected(_on_state_requested_transition):
 		var _transition_connect_error: int = state.requested_transition.connect(_on_state_requested_transition)
 	_states[key] = state
@@ -516,7 +727,7 @@ func remove_state(state: GFNodeState) -> bool:
 		return false
 
 	var key: StringName = _get_registered_state_key(state)
-	if not _states.has(key):
+	if _get_registered_state(key) != state:
 		return false
 	_transition_serial += 1
 	if _current_state == state or _state_stack.has(state):
@@ -622,7 +833,11 @@ func dispatch_state_event(event_id: StringName, payload: Variant = null) -> bool
 		if dispatch_epoch != _activation_epoch:
 			return false
 		if handled:
-			state_event_handled.emit(event_id, state, payload)
+			state_event_handled.emit(
+				event_id,
+				state,
+				payload
+			)
 			return true
 	return false
 
@@ -659,7 +874,10 @@ func restart(args: Dictionary = {}) -> void:
 		start(args)
 		return
 
-	transition_to(get_current_state_name(), args)
+	transition_to(
+		get_current_state_name(),
+		args
+	)
 
 
 ## 进入初始状态。若已有当前状态则保持不变。
@@ -675,7 +893,10 @@ func start(args: Dictionary = {}) -> void:
 	if _current_state != null or initial_state == &"":
 		return
 
-	transition_to(initial_state, args if not args.is_empty() else initial_args)
+	transition_to(
+		initial_state,
+		args if not args.is_empty() else initial_args
+	)
 
 
 ## 停止当前激活状态，但保留已注册状态节点。
@@ -736,10 +957,7 @@ func get_state_snapshot() -> Dictionary:
 func get_json_compatible_state_snapshot(options: Dictionary = {}) -> Dictionary:
 	var codec_options: Dictionary = options.duplicate(true)
 	var snapshot: Dictionary = get_state_snapshot()
-	var raw_blackboard: Dictionary = GFVariantData.get_option_dictionary(
-		snapshot,
-		"blackboard"
-	)
+	var raw_blackboard: Dictionary = GFVariantData.get_option_dictionary(snapshot, "blackboard")
 	var normalized_blackboard: Dictionary = {}
 	for raw_key: Variant in raw_blackboard.keys():
 		if not (raw_key is String or raw_key is StringName):
@@ -832,7 +1050,11 @@ func validate_state_snapshot(snapshot: Dictionary) -> Dictionary:
 		"blackboard": {},
 		"history_truncated": false,
 	}
-	if GFVariantData.get_option_int(snapshot, "schema_version", -1) != 1:
+	if GFVariantData.get_option_int(
+		snapshot,
+		"schema_version",
+		-1
+	) != 1:
 		validation["error"] = "unsupported state snapshot schema_version."
 		return validation
 	if snapshot.has("blackboard") and not snapshot["blackboard"] is Dictionary:
@@ -968,11 +1190,18 @@ func begin_machine_restore_guard() -> void:
 ## [br]
 ## @since 8.0.0
 func end_machine_restore_guard() -> void:
-	_machine_restore_guard_depth = maxi(_machine_restore_guard_depth - 1, 0)
+	_machine_restore_guard_depth = maxi(
+		_machine_restore_guard_depth - 1,
+		0
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 快照恢复保护未激活时允许变更；保护期间记录操作并同步告知所属 Machine。
+## [br]
+## @api private
+## [br]
 func _reject_mutation_during_restore(operation: StringName) -> bool:
 	if not _is_restoring_snapshot and _machine_restore_guard_depth <= 0:
 		return false
@@ -980,15 +1209,27 @@ func _reject_mutation_during_restore(operation: StringName) -> bool:
 	if _machine_restore_guard_depth > 0:
 		var machine: Object = _get_machine()
 		if machine != null and machine.has_method("_record_group_restore_blocked_operation"):
-			machine.call("_record_group_restore_blocked_operation", self, operation)
+			machine.call(
+				"_record_group_restore_blocked_operation",
+				self,
+				operation
+			)
 	return true
 
 
+## 将被恢复保护拒绝的操作标识去重后加入报告列表。
+## [br]
+## @api private
+## [br]
 func _record_restore_blocked_operation(operation: StringName) -> void:
 	if not _restore_blocked_operations.has(operation):
 		_restore_blocked_operations.append(operation)
 
 
+## 使旧转场失效，退出活动状态并清空当前状态、栈、历史和排队转场。
+## [br]
+## @api private
+## [br]
 func _stop_internal() -> void:
 	_transition_serial += 1
 	if _current_state != null or not _state_stack.is_empty():
@@ -1001,6 +1242,10 @@ func _stop_internal() -> void:
 	_clear_queued_exit_transition()
 
 
+## 应用已验证快照中的黑板、活动栈和历史；先停止旧运行态并复制黑板数据。
+## [br]
+## @api private
+## [br]
 func _apply_validated_restore(validation: Dictionary, report: Dictionary) -> void:
 	var current_state_name: StringName = GFVariantData.get_option_string_name(validation, "current_state")
 	var stack_names: Array[StringName] = _get_snapshot_state_name_array(validation, "stack")
@@ -1011,6 +1256,10 @@ func _apply_validated_restore(validation: Dictionary, report: Dictionary) -> voi
 	_restore_history(history_names, report)
 
 
+## 根据实际运行状态填充当前态、栈、历史和黑板的恢复后置检查结果。
+## [br]
+## @api private
+## [br]
 func _update_restore_postconditions(validation: Dictionary, report: Dictionary) -> void:
 	var expected_current_state: StringName = GFVariantData.get_option_string_name(validation, "current_state")
 	var expected_stack: Array[StringName] = _get_snapshot_state_name_array(validation, "stack")
@@ -1025,6 +1274,10 @@ func _update_restore_postconditions(validation: Dictionary, report: Dictionary) 
 	report["blackboard_restored"] = blackboard == GFVariantData.get_option_dictionary(validation, "blackboard")
 
 
+## 检查当前态、活动栈、预期历史和黑板是否已与验证快照一致。
+## [br]
+## @api private
+## [br]
 func _restore_validation_matches_runtime(validation: Dictionary) -> bool:
 	return (
 		GFVariantData.get_option_string_name(validation, "current_state") == get_current_state_name()
@@ -1034,12 +1287,20 @@ func _restore_validation_matches_runtime(validation: Dictionary) -> bool:
 	)
 
 
+## 从状态机弱引用取得所属 Machine；引用未设置或已释放时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_machine() -> Object:
 	if _machine_ref == null:
 		return null
 	return _machine_ref.get_ref()
 
 
+## 从父节点脱离有效节点并请求 queue_free，避免其继续参与场景树。
+## [br]
+## @api private
+## [br]
 func _queue_free_detached(node: Node) -> void:
 	if not is_instance_valid(node):
 		return
@@ -1050,17 +1311,29 @@ func _queue_free_detached(node: Node) -> void:
 		node.queue_free()
 
 
+## 返回当前状态及暂停栈中从栈顶到栈底的有效事件接收候选。
+## [br]
+## @api private
+## [br]
 func _get_event_dispatch_candidates() -> Array[GFNodeState]:
 	var result: Array[GFNodeState] = []
 	if _current_state != null:
 		result.append(_current_state)
-	for index: int in range(_state_stack.size() - 1, -1, -1):
+	for index: int in range(
+		_state_stack.size() - 1,
+		-1,
+		-1
+	):
 		var state: GFNodeState = _get_stack_state_at(index)
 		if state != null and is_instance_valid(state):
 			result.append(state)
 	return result
 
 
+## 将暂停栈节点转换为当前注册名并按栈底到栈顶顺序返回。
+## [br]
+## @api private
+## [br]
 func _get_stack_state_names() -> Array[StringName]:
 	var result: Array[StringName] = []
 	for state: GFNodeState in _state_stack:
@@ -1069,6 +1342,10 @@ func _get_stack_state_names() -> Array[StringName]:
 	return result
 
 
+## 从快照字典读取状态名数组，过滤空 StringName 项。
+## [br]
+## @api private
+## [br]
 func _get_snapshot_state_name_array(snapshot: Dictionary, key: String) -> Array[StringName]:
 	var result: Array[StringName] = []
 	for value: Variant in GFVariantData.get_option_array(snapshot, key):
@@ -1078,10 +1355,11 @@ func _get_snapshot_state_name_array(snapshot: Dictionary, key: String) -> Array[
 	return result
 
 
-func _get_missing_restore_states(
-	current_state_name: StringName,
-	stack_names: Array[StringName]
-) -> Array[StringName]:
+## 收集快照当前态和栈中尚未注册的唯一状态名。
+## [br]
+## @api private
+## [br]
+func _get_missing_restore_states(current_state_name: StringName, stack_names: Array[StringName]) -> Array[StringName]:
 	var result: Array[StringName] = []
 	if current_state_name != &"" and _get_registered_state(current_state_name) == null:
 		result.append(current_state_name)
@@ -1091,6 +1369,10 @@ func _get_missing_restore_states(
 	return result
 
 
+## 不经转场守卫地按快照重建暂停栈与当前状态，并递增代数使旧回调失效。
+## [br]
+## @api private
+## [br]
 func _restore_active_state_stack(stack_names: Array[StringName], current_state_name: StringName) -> void:
 	_transition_serial += 1
 	_activation_epoch += 1
@@ -1129,6 +1411,10 @@ func _restore_active_state_stack(stack_names: Array[StringName], current_state_n
 	_current_state = restored_current
 
 
+## 恢复仍已注册的历史条目，收集缺失项并按 history_max_size 裁剪。
+## [br]
+## @api private
+## [br]
 func _restore_history(history_names: Array[StringName], report: Dictionary) -> void:
 	_history.clear()
 	var skipped_history_states: Array[StringName] = []
@@ -1142,6 +1428,10 @@ func _restore_history(history_names: Array[StringName], report: Dictionary) -> v
 	report["skipped_history_states"] = skipped_history_states
 
 
+## 创建包含恢复状态、缺失项、被阻操作和后置检查字段的失败默认报告。
+## [br]
+## @api private
+## [br]
 func _make_restore_report() -> Dictionary:
 	return {
 		"report_schema_version": 1,
@@ -1162,6 +1452,10 @@ func _make_restore_report() -> Dictionary:
 	}
 
 
+## 返回状态注册表中当前所有状态名。
+## [br]
+## @api private
+## [br]
 func _get_registered_state_names() -> Array[StringName]:
 	var result: Array[StringName] = []
 	for state_name: StringName in _states.keys():
@@ -1169,11 +1463,22 @@ func _get_registered_state_names() -> Array[StringName]:
 	return result
 
 
+## 为当前已注册的所有状态注入所属 Machine 和本状态组。
+## [br]
+## @api private
+## [br]
 func _setup_existing_states() -> void:
 	for state: GFNodeState in _states.values():
-		state.setup(_get_machine(), self)
+		state.setup(
+			_get_machine(),
+			self
+		)
 
 
+## 以退出标记包围当前态及栈内状态的清理退出，并注销各状态拥有的事件。
+## [br]
+## @api private
+## [br]
 func _exit_active_states_for_clear() -> void:
 	var current_state: GFNodeState = _current_state
 	var stacked_states: Array[GFNodeState] = _copy_state_stack()
@@ -1181,7 +1486,11 @@ func _exit_active_states_for_clear() -> void:
 	if current_state != null:
 		current_state.exit(&"", {})
 		current_state.unregister_owner_events()
-	for index: int in range(stacked_states.size() - 1, -1, -1):
+	for index: int in range(
+		stacked_states.size() - 1,
+		-1,
+		-1
+	):
 		var state: GFNodeState = stacked_states[index]
 		if state != null and state != current_state:
 			state.exit(&"", {})
@@ -1190,16 +1499,28 @@ func _exit_active_states_for_clear() -> void:
 	_clear_queued_exit_transition()
 
 
+## 判断节点是否能被窄化为 GFNodeState。
+## [br]
+## @api private
+## [br]
 func _is_node_state(node: Node) -> bool:
 	return _node_as_state(node) != null
 
 
+## 将 Node 窄化为 GFNodeState；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _node_as_state(node: Node) -> GFNodeState:
 	if node is GFNodeState:
 		return node
 	return null
 
 
+## 从注册表取出指定状态名对应的 GFNodeState。
+## [br]
+## @api private
+## [br]
 func _get_registered_state(state_name: StringName) -> GFNodeState:
 	var state_value: Variant = GFVariantData.get_option_value(_states, state_name)
 	if state_value is GFNodeState:
@@ -1207,6 +1528,10 @@ func _get_registered_state(state_name: StringName) -> GFNodeState:
 	return null
 
 
+## 通过实例 ID 反向索引取得状态注册名，缺失时回退到节点自身状态名。
+## [br]
+## @api private
+## [br]
 func _get_registered_state_key(state: GFNodeState) -> StringName:
 	if state == null:
 		return &""
@@ -1218,6 +1543,10 @@ func _get_registered_state_key(state: GFNodeState) -> StringName:
 	return GFVariantData.to_string_name(key_value)
 
 
+## 对栈索引做边界检查并返回对应 GFNodeState。
+## [br]
+## @api private
+## [br]
 func _get_stack_state_at(index: int) -> GFNodeState:
 	if index < 0 or index >= _state_stack.size():
 		return null
@@ -1227,6 +1556,10 @@ func _get_stack_state_at(index: int) -> GFNodeState:
 	return null
 
 
+## 从暂停栈顶移除并返回状态；栈空或类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _pop_stack_state() -> GFNodeState:
 	if _state_stack.is_empty():
 		return null
@@ -1236,6 +1569,10 @@ func _pop_stack_state() -> GFNodeState:
 	return null
 
 
+## 复制当前暂停栈节点列表。
+## [br]
+## @api private
+## [br]
 func _copy_state_stack() -> Array[GFNodeState]:
 	var result: Array[GFNodeState] = []
 	for state: GFNodeState in _state_stack:
@@ -1243,10 +1580,18 @@ func _copy_state_stack() -> Array[GFNodeState]:
 	return result
 
 
+## 发出包含缺失状态名的稳定转场警告。
+## [br]
+## @api private
+## [br]
 func _warn_missing_state(state_name: StringName) -> void:
-	push_warning("[GFNodeStateGroup] 切换失败，未找到状态：%s" % state_name)
+	push_warning("[GFNodeStateGroup][node_state_group.transition_state_missing] Cannot transition: state not found: %s." % state_name)
 
 
+## 先执行当前态退出守卫再执行目标态进入守卫，并用转场序号拒绝回调重入后的过期结果。
+## [br]
+## @api private
+## [br]
 func _can_transition(
 	previous_state: GFNodeState,
 	next_state: GFNodeState,
@@ -1255,21 +1600,43 @@ func _can_transition(
 	args: Dictionary,
 	expected_serial: int
 ) -> bool:
-	var can_exit: bool = _can_exit_state(previous_state, next_state_name, args)
+	var can_exit: bool = _can_exit_state(
+		previous_state,
+		next_state_name,
+		args
+	)
 	if expected_serial != _transition_serial:
 		return false
 	if not can_exit:
-		_emit_transition_blocked(previous_state, next_state_name, args, "exit_guard")
+		_emit_transition_blocked(
+			previous_state,
+			next_state_name,
+			args,
+			"exit_guard"
+		)
 		return false
-	var can_enter: bool = _can_enter_state(next_state, previous_state_name, args)
+	var can_enter: bool = _can_enter_state(
+		next_state,
+		previous_state_name,
+		args
+	)
 	if expected_serial != _transition_serial:
 		return false
 	if not can_enter:
-		_emit_transition_blocked(previous_state, next_state_name, args, "enter_guard")
+		_emit_transition_blocked(
+			previous_state,
+			next_state_name,
+			args,
+			"enter_guard"
+		)
 		return false
 	return true
 
 
+## 执行被压入栈顶状态的进入守卫，并确认评估期间转场序号未变化。
+## [br]
+## @api private
+## [br]
 func _can_push_state(
 	previous_state: GFNodeState,
 	next_state: GFNodeState,
@@ -1278,27 +1645,56 @@ func _can_push_state(
 	args: Dictionary,
 	expected_serial: int
 ) -> bool:
-	var can_enter: bool = _can_enter_state(next_state, previous_state_name, args)
+	var can_enter: bool = _can_enter_state(
+		next_state,
+		previous_state_name,
+		args
+	)
 	if expected_serial != _transition_serial:
 		return false
 	if not can_enter:
-		_emit_transition_blocked(previous_state, next_state_name, args, "enter_guard")
+		_emit_transition_blocked(
+			previous_state,
+			next_state_name,
+			args,
+			"enter_guard"
+		)
 		return false
 	return true
 
 
-func _can_exit_state(state: GFNodeState, next_state_name: StringName, args: Dictionary) -> bool:
+## 状态为空时允许退出，否则委托状态节点评估 can_exit。
+## [br]
+## @api private
+## [br]
+func _can_exit_state(
+	state: GFNodeState,
+	next_state_name: StringName,
+	args: Dictionary
+) -> bool:
 	if state == null:
 		return true
 	return state.can_exit(next_state_name, args)
 
 
-func _can_enter_state(state: GFNodeState, previous_state_name: StringName, args: Dictionary) -> bool:
+## 状态为空时允许进入，否则委托状态节点评估 can_enter。
+## [br]
+## @api private
+## [br]
+func _can_enter_state(
+	state: GFNodeState,
+	previous_state_name: StringName,
+	args: Dictionary
+) -> bool:
 	if state == null:
 		return true
 	return state.can_enter(previous_state_name, args)
 
 
+## FORCE 策略跳过栈守卫；否则从栈顶向下检查所有状态并验证回调期间转场序号。
+## [br]
+## @api private
+## [br]
 func _can_exit_stacked_states(
 	next_state_name: StringName,
 	args: Dictionary,
@@ -1307,7 +1703,11 @@ func _can_exit_stacked_states(
 ) -> bool:
 	if stack_exit_policy == StackExitPolicy.FORCE:
 		return true
-	for index: int in range(_state_stack.size() - 1, -1, -1):
+	for index: int in range(
+		_state_stack.size() - 1,
+		-1,
+		-1
+	):
 		var state: GFNodeState = _get_stack_state_at(index)
 		if state == null:
 			continue
@@ -1315,32 +1715,67 @@ func _can_exit_stacked_states(
 		if expected_serial != _transition_serial:
 			return false
 		if not can_exit:
-			_emit_transition_blocked(state, next_state_name, args, "stack_exit_guard")
+			_emit_transition_blocked(
+				state,
+				next_state_name,
+				args,
+				"stack_exit_guard"
+			)
 			return false
 	return true
 
 
+## 仅保留 FORCE，其余输入统一规范为 REQUIRE_GUARDS。
+## [br]
+## @api private
+## [br]
 func _normalize_stack_exit_policy(stack_exit_policy: int) -> int:
 	if stack_exit_policy == StackExitPolicy.FORCE:
 		return StackExitPolicy.FORCE
 	return StackExitPolicy.REQUIRE_GUARDS
 
 
-func _emit_transition_blocked(from_state: GFNodeState, to_state_name: StringName, args: Dictionary, reason: String) -> void:
-	transition_blocked.emit(from_state, to_state_name, args.duplicate(true), reason)
+## 发出转场阻止信号，并传递参数字典的深复制。
+## [br]
+## @api private
+## [br]
+func _emit_transition_blocked(
+	from_state: GFNodeState,
+	to_state_name: StringName,
+	args: Dictionary,
+	reason: String
+) -> void:
+	transition_blocked.emit(
+		from_state,
+		to_state_name,
+		args.duplicate(true),
+		reason
+	)
 
 
+## 将状态名追加到历史并按配置容量裁剪。
+## [br]
+## @api private
+## [br]
 func _push_history(state_name: StringName) -> void:
 	_history.append(state_name)
 	_trim_history()
 
 
+## 将历史容量下限设为 1，并从最旧端移除超出的条目。
+## [br]
+## @api private
+## [br]
 func _trim_history() -> void:
 	var max_size: int = maxi(history_max_size, 1)
 	while _history.size() > max_size:
 		_history.pop_front()
 
 
+## 从栈顶向下退出全部暂停状态并注销其拥有的事件。
+## [br]
+## @api private
+## [br]
 func _clear_stack(next_state_name: StringName, args: Dictionary) -> void:
 	while not _state_stack.is_empty():
 		var state: GFNodeState = _pop_stack_state()
@@ -1349,13 +1784,25 @@ func _clear_stack(next_state_name: StringName, args: Dictionary) -> void:
 			state.unregister_owner_events()
 
 
-func _queue_exit_transition(state_name: StringName, args: Dictionary, stack_exit_policy: int) -> void:
+## 保存 exit 回调期间请求的后续目标、参数和规范化栈退出策略。
+## [br]
+## @api private
+## [br]
+func _queue_exit_transition(
+	state_name: StringName,
+	args: Dictionary,
+	stack_exit_policy: int
+) -> void:
 	_has_queued_exit_transition = true
 	_queued_exit_state_name = state_name
 	_queued_exit_args = args
 	_queued_exit_stack_policy = _normalize_stack_exit_policy(stack_exit_policy)
 
 
+## 清空排队目标与参数，并恢复默认栈退出策略。
+## [br]
+## @api private
+## [br]
 func _clear_queued_exit_transition() -> void:
 	_has_queued_exit_transition = false
 	_queued_exit_state_name = &""
@@ -1363,13 +1810,21 @@ func _clear_queued_exit_transition() -> void:
 	_queued_exit_stack_policy = StackExitPolicy.REQUIRE_GUARDS
 
 
+## 取出并清空排队转场；不存在时构造调用方提供的默认转场。
+## [br]
+## @api private
+## [br]
 func _take_queued_exit_transition(
 	default_state_name: StringName,
 	default_args: Dictionary,
 	default_stack_exit_policy: int = StackExitPolicy.REQUIRE_GUARDS
 ) -> _QueuedExitTransition:
 	if not _has_queued_exit_transition:
-		return _QueuedExitTransition.new(default_state_name, default_args, default_stack_exit_policy)
+		return _QueuedExitTransition.new(
+			default_state_name,
+			default_args,
+			default_stack_exit_policy
+		)
 
 	var result: _QueuedExitTransition = _QueuedExitTransition.new(
 		_queued_exit_state_name,
@@ -1380,6 +1835,10 @@ func _take_queued_exit_transition(
 	return result
 
 
+## 退出并移除当前状态，消费 exit 回调排队转场或恢复有效栈态，同时保护嵌套转场免于覆盖。
+## [br]
+## @api private
+## [br]
 func _remove_current_state(state: GFNodeState, state_name: StringName) -> void:
 	var previous_state: GFNodeState = _current_state
 	var restore_state: GFNodeState = _peek_stack_restore_state(state)
@@ -1406,7 +1865,11 @@ func _remove_current_state(state: GFNodeState, state_name: StringName) -> void:
 			return
 		_clear_stack(queued_state_name, queued_args)
 
-		queued_transition = _take_queued_exit_transition(queued_state_name, queued_args, queued_stack_exit_policy)
+		queued_transition = _take_queued_exit_transition(
+			queued_state_name,
+			queued_args,
+			queued_stack_exit_policy
+		)
 		queued_state_name = queued_transition._state_name
 		queued_args = queued_transition._args
 		queued_stack_exit_policy = queued_transition._stack_exit_policy
@@ -1416,7 +1879,11 @@ func _remove_current_state(state: GFNodeState, state_name: StringName) -> void:
 			_warn_missing_state(queued_state_name)
 			current_state_changed.emit(previous_state, _current_state)
 			return
-		transition_to(queued_state_name, queued_args, queued_stack_exit_policy)
+		transition_to(
+			queued_state_name,
+			queued_args,
+			queued_stack_exit_policy
+		)
 		return
 
 	_is_exiting_current_state = false
@@ -1424,20 +1891,36 @@ func _remove_current_state(state: GFNodeState, state_name: StringName) -> void:
 	if _current_state != null:
 		var restored_name: StringName = _get_registered_state_key(_current_state)
 		_current_state.resume(state_name, {})
-		if remove_serial != _transition_serial or _current_state == null or _get_registered_state_key(_current_state) != restored_name:
+		if (
+			remove_serial != _transition_serial
+			or _current_state == null
+			or _get_registered_state_key(_current_state) != restored_name
+		):
 			return
 		_push_history(restored_name)
 	current_state_changed.emit(previous_state, _current_state)
 
 
+## 从栈顶向下查找第一个有效且不是指定节点的可恢复状态，但不移除它。
+## [br]
+## @api private
+## [br]
 func _peek_stack_restore_state(excluded_state: GFNodeState) -> GFNodeState:
-	for index: int in range(_state_stack.size() - 1, -1, -1):
+	for index: int in range(
+		_state_stack.size() - 1,
+		-1,
+		-1
+	):
 		var state: GFNodeState = _get_stack_state_at(index)
 		if _is_valid_stack_restore_state(state, excluded_state):
 			return state
 	return null
 
 
+## 从栈顶弹出节点直到找到有效且不是指定节点的可恢复状态。
+## [br]
+## @api private
+## [br]
 func _pop_stack_restore_state(excluded_state: GFNodeState) -> GFNodeState:
 	while not _state_stack.is_empty():
 		var state: GFNodeState = _pop_stack_state()
@@ -1446,13 +1929,25 @@ func _pop_stack_restore_state(excluded_state: GFNodeState) -> GFNodeState:
 	return null
 
 
+## 验证候选节点存活、未被排除且仍以其当前注册名映射回同一实例。
+## [br]
+## @api private
+## [br]
 func _is_valid_stack_restore_state(state: GFNodeState, excluded_state: GFNodeState) -> bool:
-	if state == null or state == excluded_state or not is_instance_valid(state):
+	if (
+		state == null
+		or state == excluded_state
+		or not is_instance_valid(state)
+	):
 		return false
 	var state_name: StringName = _get_registered_state_key(state)
 	return _get_registered_state(state_name) == state
 
 
+## 从暂停栈中移除指定节点的所有重复项，并对每项执行退出与事件注销。
+## [br]
+## @api private
+## [br]
 func _remove_from_stack(state: GFNodeState) -> void:
 	var index: int = _state_stack.find(state)
 	while index != -1:
@@ -1462,31 +1957,36 @@ func _remove_from_stack(state: GFNodeState) -> void:
 		index = _state_stack.find(state)
 
 
-func _on_state_requested_transition(
-	target_group_name: StringName,
-	target_state_name: StringName,
-	args: Dictionary
-) -> void:
-	if target_group_name == &"" or target_group_name == get_group_name():
-		transition_to(target_state_name, args)
-	else:
-		requested_transition.emit(target_group_name, target_state_name, args)
-
-
+## 满足运行态、自动重载配置且尚未排队时，延迟安排一次子节点状态重载。
+## [br]
+## @api private
+## [br]
 func _queue_reload_from_children() -> void:
-	if not _is_ready or not reload_states_on_ready or _reload_queued:
+	if (
+		not _is_ready
+		or not reload_states_on_ready
+		or _reload_queued
+	):
 		return
 
 	_reload_queued = true
 	call_deferred("_reload_from_children_deferred")
 
 
+## 仅在编辑器中延迟刷新此状态组的配置警告。
+## [br]
+## @api private
+## [br]
 func _queue_configuration_warning_update() -> void:
 	if not Engine.is_editor_hint():
 		return
 	call_deferred("update_configuration_warnings")
 
 
+## 清除排队标记；编辑器只刷新警告，运行态按配置重载状态并可自动启动。
+## [br]
+## @api private
+## [br]
 func _reload_from_children_deferred() -> void:
 	_reload_queued = false
 	if Engine.is_editor_hint():
@@ -1498,6 +1998,29 @@ func _reload_from_children_deferred() -> void:
 			start()
 
 
+# --- 信号处理函数 ---
+
+## 空目标组或当前组在本组执行切换；指向其他组的请求交给上层路由。
+## [br]
+## @api private
+func _on_state_requested_transition(
+	target_group_name: StringName,
+	target_state_name: StringName,
+	args: Dictionary
+) -> void:
+	if target_group_name == &"" or target_group_name == get_group_name():
+		transition_to(target_state_name, args)
+	else:
+		requested_transition.emit(
+			target_group_name,
+			target_state_name,
+			args
+		)
+
+
+## 状态子节点入树时，编辑器排程警告刷新，运行态合并排程状态重载。
+## [br]
+## @api private
 func _on_child_entered_tree(child: Node) -> void:
 	if Engine.is_editor_hint():
 		if _is_node_state(child):
@@ -1508,6 +2031,9 @@ func _on_child_entered_tree(child: Node) -> void:
 		_queue_reload_from_children()
 
 
+## 状态子节点离树时，编辑器排程警告刷新，运行态合并排程状态重载。
+## [br]
+## @api private
 func _on_child_exiting_tree(child: Node) -> void:
 	if Engine.is_editor_hint():
 		if _is_node_state(child):
@@ -1520,10 +2046,31 @@ func _on_child_exiting_tree(child: Node) -> void:
 
 # --- 内部类 ---
 
+## 退出回调重定向的暂存值，携带目标、原参数引用与已经规范化的栈退出策略。
+## [br]
+## @api private
 class _QueuedExitTransition:
+
+
+	# --- 私有变量 ---
+
+	## 退出完成后应尝试进入的目标状态名。
+	## [br]
+	## @api private
 	var _state_name: StringName = &""
+
+	## 原重定向请求的参数字典引用，此记录不做快照复制。
+	## [br]
+	## @api private
 	var _args: Dictionary = {}
+
+	## 后续切换清理暂停状态栈时采用的守卫策略。
+	## [br]
+	## @api private
 	var _stack_exit_policy: int = StackExitPolicy.REQUIRE_GUARDS
+
+
+	# --- Godot 生命周期方法 ---
 
 	func _init(
 		p_state_name: StringName = &"",

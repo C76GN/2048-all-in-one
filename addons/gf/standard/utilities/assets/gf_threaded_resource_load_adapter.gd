@@ -103,28 +103,66 @@ static func take_resource(path: String) -> Resource:
 static func poll(path: String, previous_progress: float = 0.0) -> Dictionary:
 	var progress_values: Array = []
 	var thread_status: ResourceLoader.ThreadLoadStatus = get_status_with_progress(path, progress_values)
-	var progress: float = _get_progress(progress_values, previous_progress, thread_status)
+	var progress: float = _get_progress(
+		progress_values,
+		previous_progress,
+		thread_status
+	)
 	var resource: Resource = null
 
 	match thread_status:
 		ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			return _make_poll_result(STATUS_IN_PROGRESS, thread_status, progress, null, "")
+			return _make_poll_result(
+				STATUS_IN_PROGRESS,
+				thread_status,
+				progress,
+				null,
+				""
+			)
 
 		ResourceLoader.THREAD_LOAD_LOADED:
 			resource = take_resource(path)
-			return _make_poll_result(STATUS_LOADED, thread_status, 1.0, resource, "")
+			return _make_poll_result(
+				STATUS_LOADED,
+				thread_status,
+				1.0,
+				resource,
+				""
+			)
 
 		ResourceLoader.THREAD_LOAD_FAILED:
-			return _make_poll_result(STATUS_FAILED, thread_status, progress, null, "thread_load_failed")
+			return _make_poll_result(
+				STATUS_FAILED,
+				thread_status,
+				progress,
+				null,
+				"thread_load_failed"
+			)
 
 		ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			return _make_poll_result(STATUS_INVALID, thread_status, progress, null, "invalid_resource")
+			return _make_poll_result(
+				STATUS_INVALID,
+				thread_status,
+				progress,
+				null,
+				"invalid_resource"
+			)
 
-	return _make_poll_result(STATUS_INVALID, thread_status, progress, null, "unknown_thread_status")
+	return _make_poll_result(
+		STATUS_INVALID,
+		thread_status,
+		progress,
+		null,
+		"unknown_thread_status"
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 组合线程加载轮询状态、夹限进度、资源存在标记与错误文本。
+## [br]
+## @api private
+## [br]
 static func _make_poll_result(
 	status: StringName,
 	thread_status: ResourceLoader.ThreadLoadStatus,
@@ -135,13 +173,21 @@ static func _make_poll_result(
 	return {
 		"status": status,
 		"thread_status": thread_status,
-		"progress": clampf(progress, 0.0, 1.0),
+		"progress": clampf(
+			progress,
+			0.0,
+			1.0
+		),
 		"resource": resource,
 		"has_resource": resource != null,
 		"error": error,
 	}
 
 
+## 从线程加载器进度数组取值；已加载时固定返回 1，否则沿用上次进度。
+## [br]
+## @api private
+## [br]
 static func _get_progress(
 	progress_values: Array,
 	previous_progress: float,
@@ -150,10 +196,17 @@ static func _get_progress(
 	if thread_status == ResourceLoader.THREAD_LOAD_LOADED:
 		return 1.0
 	if not progress_values.is_empty():
-		return GFVariantData.to_float(progress_values[0], previous_progress)
+		return GFVariantData.to_float(
+			progress_values[0],
+			previous_progress
+		)
 	return previous_progress
 
 
+## 将 Variant 收窄为 Resource，不匹配时返回 null。
+## [br]
+## @api private
+## [br]
 static func _variant_to_resource(value: Variant) -> Resource:
 	if value is Resource:
 		var resource: Resource = value
@@ -161,6 +214,10 @@ static func _variant_to_resource(value: Variant) -> Resource:
 	return null
 
 
+## 将整数状态映射到已知线程加载枚举，其余值归为无效资源状态。
+## [br]
+## @api private
+## [br]
 static func _to_thread_load_status(value: Variant) -> ResourceLoader.ThreadLoadStatus:
 	var status_value: int = GFVariantData.to_int(value, ResourceLoader.THREAD_LOAD_INVALID_RESOURCE)
 	match status_value:

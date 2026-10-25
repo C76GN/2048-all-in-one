@@ -13,10 +13,12 @@ extends RefCounted
 ##
 ## @param profile_id: 已由 Composition Root 注册的逻辑 Profile ID。
 ## @param request: 交给 GFSaveProfileUtility 的一次性 public 请求。
+## @param _lease: 由生产 Adapter 绑定到精确 Provider 的项目载荷，不进入 GF context。
 ## @return GF public Profile operation；无法接纳时返回 null。
 func save_profile(
 	profile_id: StringName,
-	request: GFSaveProfileRequest
+	request: GFSaveProfileRequest,
+	_lease: ChunkProfileSaveLease
 ) -> GFSaveProfileOperation:
 	if profile_id == &"" or request == null:
 		return null

@@ -22,6 +22,8 @@ godot --path .
 
 目录与依赖的可执行真相是 `gf_project_profile.json` 和 `.gf/project_contract.json`。项目功能不得直接修改 `addons/gf/`；通用框架问题按 `docs/ai_maintenance.md` 的 issue-first 流程处理。
 
+项目统一在 `main` 维护。GF 可采用正式发布或官方 `main` 已通过完整上游门禁的精确开发提交；当前采用渠道、版本与来源只以 `.gf/vendor.lock.json` 为准，升级必须同时完成项目适配与验证。
+
 ## 验证
 
 常用门禁：

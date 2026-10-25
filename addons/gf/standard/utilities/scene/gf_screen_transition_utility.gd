@@ -47,12 +47,46 @@ signal transition_cancelled(effect: GFScreenTransitionEffect)
 
 # --- 私有变量 ---
 
+## 由工具管理的 CanvasLayer 覆盖层。
+## [br]
+## @api private
+## [br]
 var _overlay_layer: CanvasLayer
+
+## 覆盖层内显示转场颜色与 ShaderMaterial 的 ColorRect。
+## [br]
+## @api private
+## [br]
 var _overlay_rect: ColorRect
+
+## 当前转场使用的效果配置副本。
+## [br]
+## @api private
+## [br]
 var _active_effect: GFScreenTransitionEffect
+
+## 当前转场正常完成时调用的可选回调。
+## [br]
+## @api private
+## [br]
 var _finished_callback: Callable
+
+## 当前转场已经推进的秒数。
+## [br]
+## @api private
+## [br]
 var _elapsed_seconds: float = 0.0
+
+## 标记当前是否有转场处于活动状态。
+## [br]
+## @api private
+## [br]
 var _transition_active: bool = false
+
+## 用于使过期的 deferred 覆盖层挂载回调失效的代次。
+## [br]
+## @api private
+## [br]
 var _overlay_generation: int = 0
 
 
@@ -96,7 +130,10 @@ func tick(delta: float) -> void:
 	_elapsed_seconds += maxf(delta, 0.0)
 	var progress: float = _active_effect.sample_weight(_elapsed_seconds)
 	_apply_effect_visuals(progress)
-	transition_progressed.emit(progress, get_overlay_alpha())
+	transition_progressed.emit(
+		progress,
+		get_overlay_alpha()
+	)
 	if progress >= 1.0:
 		_finish_transition()
 
@@ -153,7 +190,12 @@ func fade_out(
 	on_finished: Callable = Callable()
 ) -> Error:
 	var effect: GFScreenTransitionEffect = GFScreenTransitionEffect.new()
-	var _configure_result_154: Variant = effect.configure(duration_seconds, 0.0, 1.0, color)
+	var _configure_result_154: Variant = effect.configure(
+		duration_seconds,
+		0.0,
+		1.0,
+		color
+	)
 	return play(effect, on_finished)
 
 
@@ -174,7 +216,12 @@ func fade_in(
 	on_finished: Callable = Callable()
 ) -> Error:
 	var effect: GFScreenTransitionEffect = GFScreenTransitionEffect.new()
-	var _configure_result_175: Variant = effect.configure(duration_seconds, 1.0, 0.0, color)
+	var _configure_result_175: Variant = effect.configure(
+		duration_seconds,
+		1.0,
+		0.0,
+		color
+	)
 	return play(effect, on_finished)
 
 
@@ -191,7 +238,11 @@ func set_overlay_alpha(alpha: float, color: Color = Color.BLACK) -> void:
 		return
 
 	var next_color: Color = color
-	next_color.a = clampf(alpha, 0.0, 1.0)
+	next_color.a = clampf(
+		alpha,
+		0.0,
+		1.0
+	)
 	_overlay_rect.material = null
 	_overlay_rect.color = next_color
 	_overlay_rect.mouse_filter = Control.MOUSE_FILTER_STOP as Control.MouseFilter
@@ -282,6 +333,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 创建完整窗口覆盖层，并在 SceneTree 可用时 deferred 挂载。
+## [br]
+## @api private
+## [br]
 func _ensure_overlay() -> void:
 	if is_instance_valid(_overlay_layer) and is_instance_valid(_overlay_rect):
 		return
@@ -297,14 +352,27 @@ func _ensure_overlay() -> void:
 	_overlay_rect.name = "Overlay"
 	_overlay_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay_rect.mouse_filter = Control.MOUSE_FILTER_STOP as Control.MouseFilter
-	_overlay_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	_overlay_rect.color = Color(
+		0.0,
+		0.0,
+		0.0,
+		0.0
+	)
 	_overlay_layer.add_child(_overlay_rect)
 
 	var tree: SceneTree = _get_scene_tree()
 	if tree != null:
-		call_deferred("_add_overlay_if_current", _overlay_layer, _overlay_generation)
+		call_deferred(
+			"_add_overlay_if_current",
+			_overlay_layer,
+			_overlay_generation
+		)
 
 
+## 仅在代次仍匹配且节点尚未挂载时，将覆盖层加入 SceneTree 根节点。
+## [br]
+## @api private
+## [br]
 func _add_overlay_if_current(layer: CanvasLayer, generation: int) -> void:
 	if generation != _overlay_generation or not is_instance_valid(layer):
 		return
@@ -315,6 +383,10 @@ func _add_overlay_if_current(layer: CanvasLayer, generation: int) -> void:
 		tree.root.add_child(layer)
 
 
+## 按效果配置应用颜色、透明度、层级、输入过滤和 Shader 进度参数。
+## [br]
+## @api private
+## [br]
 func _apply_effect_visuals(progress: float) -> void:
 	if _active_effect == null or not is_instance_valid(_overlay_rect):
 		return
@@ -323,21 +395,28 @@ func _apply_effect_visuals(progress: float) -> void:
 	var next_color: Color = _active_effect.color
 	next_color.a = alpha
 	_overlay_layer.layer = _active_effect.layer
-	_overlay_rect.mouse_filter = (
-		Control.MOUSE_FILTER_STOP as Control.MouseFilter
-		if _active_effect.block_input
-		else Control.MOUSE_FILTER_IGNORE as Control.MouseFilter
-	)
+	_overlay_rect.mouse_filter = ((Control.MOUSE_FILTER_STOP as Control.MouseFilter if _active_effect.block_input else Control.MOUSE_FILTER_IGNORE) as Control.MouseFilter)
 	_overlay_rect.color = next_color
 
 	if _active_effect.shader_material != null:
 		_overlay_rect.material = _active_effect.shader_material
 		if _active_effect.progress_parameter != &"":
-			_active_effect.shader_material.set_shader_parameter(_active_effect.progress_parameter, clampf(progress, 0.0, 1.0))
+			_active_effect.shader_material.set_shader_parameter(
+				_active_effect.progress_parameter,
+				clampf(
+					progress,
+					0.0,
+					1.0
+				)
+			)
 	else:
 		_overlay_rect.material = null
 
 
+## 冻结并清除活动转场状态，发送完成信号后调用可选回调。
+## [br]
+## @api private
+## [br]
 func _finish_transition() -> void:
 	var finished_effect: GFScreenTransitionEffect = _active_effect
 	var callback: Callable = _finished_callback
@@ -353,6 +432,10 @@ func _finish_transition() -> void:
 		callback.call()
 
 
+## 从 Godot 主循环读取 SceneTree；主循环不是场景树时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_scene_tree() -> SceneTree:
 	var main_loop: MainLoop = Engine.get_main_loop()
 	if not (main_loop is SceneTree):

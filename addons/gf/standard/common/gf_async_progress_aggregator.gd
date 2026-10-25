@@ -28,12 +28,23 @@ extends RefCounted
 ## @param metadata: 当前进度元数据。
 ## [br]
 ## @schema metadata: Dictionary，包含调用方元数据，并补充 total_progress、task_count、total_weight、task_index、task_key、task_progress、task_weight 和 task_metadata 等上下文。
-signal progressed(value: float, message: String, metadata: Dictionary)
+signal progressed(
+	value: float,
+	message: String,
+	metadata: Dictionary
+)
 
 
 # --- 常量 ---
 
+## 将任务 key 转为调试快照可展示值的辅助脚本。
+## [br]
+## @api private
 const _GF_REPORT_VALUE_CODEC_SCRIPT = preload("res://addons/gf/kernel/core/gf_report_value_codec.gd")
+
+## 将稳定任务 key 编码为索引 token 的辅助脚本。
+## [br]
+## @api private
 const _GF_VARIANT_KEY_CODEC_SCRIPT = preload("res://addons/gf/standard/foundation/variant/gf_variant_key_codec.gd")
 
 
@@ -82,8 +93,19 @@ var emit_on_message_change: bool:
 
 # --- 私有变量 ---
 
+## 负责聚合值节流、当前消息和进度信号的底层句柄。
+## [br]
+## @api private
 var _progress: GFAsyncProgress = GFAsyncProgress.new(1.0)
+
+## 按添加顺序保存子任务状态字典。
+## [br]
+## @api private
 var _tasks: Array[Dictionary] = []
+
+## 将带 key 的任务 token 映射到其任务索引。
+## [br]
+## @api private
 var _task_indexes_by_key: Dictionary = {}
 
 
@@ -92,7 +114,7 @@ var _task_indexes_by_key: Dictionary = {}
 func _init() -> void:
 	var connect_error: Error = _progress.progressed.connect(Callable(self, "_on_progressed")) as Error
 	if connect_error != OK:
-		push_warning("GFAsyncProgressAggregator failed to connect internal progress signal.")
+		push_warning("[GFAsyncProgressAggregator][async_progress_aggregator.progress_signal_connect_failed] Failed to connect the internal progress signal.")
 
 
 # --- 公共方法 ---
@@ -116,7 +138,11 @@ func _init() -> void:
 ## @schema task_key: Variant，null 表示无名任务；非 null 时必须是 GFVariantKeyCodec 接受的稳定 key。
 ## [br]
 ## @schema task_metadata: Dictionary，调用方定义的任务上下文。
-func add_task(task_key: Variant = null, weight: float = 1.0, task_metadata: Dictionary = {}) -> int:
+func add_task(
+	task_key: Variant = null,
+	weight: float = 1.0,
+	task_metadata: Dictionary = {}
+) -> int:
 	var has_key: bool = _has_task_key(task_key)
 	var key_token: String = ""
 	if has_key:
@@ -124,7 +150,10 @@ func add_task(task_key: Variant = null, weight: float = 1.0, task_metadata: Dict
 		if key_token.is_empty():
 			return -1
 		if _task_indexes_by_key.has(key_token):
-			return GFVariantData.to_int(_task_indexes_by_key[key_token], -1)
+			return GFVariantData.to_int(
+				_task_indexes_by_key[key_token],
+				-1
+			)
 
 	var task_index: int = _tasks.size()
 	var task: Dictionary = {
@@ -140,13 +169,16 @@ func add_task(task_key: Variant = null, weight: float = 1.0, task_metadata: Dict
 	if has_key:
 		_task_indexes_by_key[key_token] = task_index
 
-	var _emitted: bool = _publish_progress("", {
-		"event": &"task_added",
-		"task_index": task_index,
-		"task_key": _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(task_key),
-		"task_weight": maxf(weight, 0.0),
-		"task_metadata": task_metadata.duplicate(true),
-	})
+	var _emitted: bool = _publish_progress(
+		"",
+		{
+			"event": &"task_added",
+			"task_index": task_index,
+			"task_key": _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(task_key),
+			"task_weight": maxf(weight, 0.0),
+			"task_metadata": task_metadata.duplicate(true),
+		}
+	)
 	return task_index
 
 
@@ -185,7 +217,10 @@ func get_task_index(task_key: Variant) -> int:
 	if not has_task(task_key):
 		return -1
 	var key_token: String = _make_task_key_token(task_key)
-	return GFVariantData.to_int(_task_indexes_by_key[key_token], -1)
+	return GFVariantData.to_int(
+		_task_indexes_by_key[key_token],
+		-1
+	)
 
 
 ## 设置指定任务的 0 到 1 进度。
@@ -205,13 +240,22 @@ func get_task_index(task_key: Variant) -> int:
 ## @return 本次更新是否发出了 progressed。
 ## [br]
 ## @schema task_metadata: Dictionary，调用方定义的任务上下文。
-func set_task_progress(task_index: int, value: float, message: String = "", task_metadata: Dictionary = {}) -> bool:
+func set_task_progress(
+	task_index: int,
+	value: float,
+	message: String = "",
+	task_metadata: Dictionary = {}
+) -> bool:
 	if not _is_valid_task_index(task_index):
 		return false
 
 	var task: Dictionary = _tasks[task_index]
 	var previous_value: float = _get_task_progress(task)
-	var next_value: float = clampf(value, 0.0, 1.0)
+	var next_value: float = clampf(
+		value,
+		0.0,
+		1.0
+	)
 	if (
 		not allow_decrease
 		and next_value < previous_value
@@ -220,13 +264,22 @@ func set_task_progress(task_index: int, value: float, message: String = "", task
 		return false
 
 	var value_changed: bool = not is_equal_approx(next_value, previous_value)
-	if not value_changed and message == "" and task_metadata.is_empty():
+	if (
+		not value_changed
+		and message == ""
+		and task_metadata.is_empty()
+	):
 		return false
 
 	task["progress"] = next_value
 	if not task_metadata.is_empty():
 		var metadata: Dictionary = GFVariantData.get_option_dictionary(task, "metadata")
-		var _merge_result: Dictionary = GFVariantData.merge_dictionary(metadata, task_metadata, true, true)
+		var _merge_result: Dictionary = GFVariantData.merge_dictionary(
+			metadata,
+			task_metadata,
+			true,
+			true
+		)
 		task["metadata"] = metadata
 	_tasks[task_index] = task
 
@@ -252,8 +305,18 @@ func set_task_progress(task_index: int, value: float, message: String = "", task
 ## @schema task_key: Variant，调用方定义的任务 key。
 ## [br]
 ## @schema task_metadata: Dictionary，调用方定义的任务上下文。
-func set_task_progress_by_key(task_key: Variant, value: float, message: String = "", task_metadata: Dictionary = {}) -> bool:
-	return set_task_progress(get_task_index(task_key), value, message, task_metadata)
+func set_task_progress_by_key(
+	task_key: Variant,
+	value: float,
+	message: String = "",
+	task_metadata: Dictionary = {}
+) -> bool:
+	return set_task_progress(
+		get_task_index(task_key),
+		value,
+		message,
+		task_metadata
+	)
 
 
 ## 以完成数 / 总数设置指定任务进度。
@@ -285,7 +348,12 @@ func set_task_fraction(
 	task_metadata: Dictionary = {}
 ) -> bool:
 	var value: float = completed / total if total > 0.0 else 1.0
-	return set_task_progress(task_index, value, message, task_metadata)
+	return set_task_progress(
+		task_index,
+		value,
+		message,
+		task_metadata
+	)
 
 
 ## 通过任务 key 以完成数 / 总数设置进度。
@@ -316,7 +384,13 @@ func set_task_fraction_by_key(
 	message: String = "",
 	task_metadata: Dictionary = {}
 ) -> bool:
-	return set_task_fraction(get_task_index(task_key), completed, total, message, task_metadata)
+	return set_task_fraction(
+		get_task_index(task_key),
+		completed,
+		total,
+		message,
+		task_metadata
+	)
 
 
 ## 将指定任务标记为完成。
@@ -334,8 +408,17 @@ func set_task_fraction_by_key(
 ## @return 本次更新是否发出了 progressed。
 ## [br]
 ## @schema task_metadata: Dictionary，调用方定义的任务上下文。
-func complete_task(task_index: int, message: String = "", task_metadata: Dictionary = {}) -> bool:
-	return set_task_progress(task_index, 1.0, message, task_metadata)
+func complete_task(
+	task_index: int,
+	message: String = "",
+	task_metadata: Dictionary = {}
+) -> bool:
+	return set_task_progress(
+		task_index,
+		1.0,
+		message,
+		task_metadata
+	)
 
 
 ## 通过任务 key 标记任务完成。
@@ -355,8 +438,16 @@ func complete_task(task_index: int, message: String = "", task_metadata: Diction
 ## @schema task_key: Variant，调用方定义的任务 key。
 ## [br]
 ## @schema task_metadata: Dictionary，调用方定义的任务上下文。
-func complete_task_by_key(task_key: Variant, message: String = "", task_metadata: Dictionary = {}) -> bool:
-	return complete_task(get_task_index(task_key), message, task_metadata)
+func complete_task_by_key(
+	task_key: Variant,
+	message: String = "",
+	task_metadata: Dictionary = {}
+) -> bool:
+	return complete_task(
+		get_task_index(task_key),
+		message,
+		task_metadata
+	)
 
 
 ## 将所有任务标记为完成，并强制发布总进度 1.0。
@@ -397,7 +488,11 @@ func reset(clear_tasks: bool = false) -> void:
 			var task: Dictionary = _tasks[task_index]
 			task["progress"] = 0.0
 			_tasks[task_index] = task
-	_progress.reset(get_total_progress(), "", _make_progress_metadata({}))
+	_progress.reset(
+		get_total_progress(),
+		"",
+		_make_progress_metadata({})
+	)
 
 
 ## 获取当前加权总进度。
@@ -420,7 +515,11 @@ func get_total_progress() -> float:
 		if task_weight <= 0.0:
 			continue
 		weighted_progress += _get_task_progress(task) * task_weight
-	return clampf(weighted_progress / total_weight, 0.0, 1.0)
+	return clampf(
+		weighted_progress / total_weight,
+		0.0,
+		1.0
+	)
 
 
 ## 获取子任务数量。
@@ -442,7 +541,10 @@ func get_task_count() -> int:
 ## [br]
 ## @return 总进度为 1.0 时返回 true。
 func is_complete() -> bool:
-	return is_equal_approx(get_total_progress(), 1.0)
+	return is_equal_approx(
+		get_total_progress(),
+		1.0
+	)
 
 
 ## 获取指定任务快照。
@@ -461,7 +563,11 @@ func get_task_snapshot(task_index: int) -> Dictionary:
 		return {}
 	var task: Dictionary = _tasks[task_index]
 	return {
-		"index": GFVariantData.get_option_int(task, "index", task_index),
+		"index": GFVariantData.get_option_int(
+			task,
+			"index",
+			task_index
+		),
 		"has_key": GFVariantData.get_option_bool(task, "has_key"),
 		"key": _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(GFVariantData.get_option_value(task, "key")),
 		"weight": _get_task_weight(task),
@@ -496,23 +602,39 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 读取指定任务当前字段并发布 task_progressed 更新。
+## [br]
+## @api private
 func _publish_task_progress(task_index: int, message: String) -> bool:
 	var task: Dictionary = _tasks[task_index]
-	return _publish_progress(message, {
-		"event": &"task_progressed",
-		"task_index": task_index,
-		"task_key": _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(GFVariantData.get_option_value(task, "key")),
-		"task_progress": _get_task_progress(task),
-		"task_weight": _get_task_weight(task),
-		"task_metadata": GFVariantData.get_option_dictionary(task, "metadata"),
-	})
+	return _publish_progress(
+		message,
+		{
+			"event": &"task_progressed",
+			"task_index": task_index,
+			"task_key": _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(GFVariantData.get_option_value(task, "key")),
+			"task_progress": _get_task_progress(task),
+			"task_weight": _get_task_weight(task),
+			"task_metadata": GFVariantData.get_option_dictionary(task, "metadata"),
+		}
+	)
 
 
+## 合并聚合状态元数据后，将加权总进度传给底层进度句柄。
+## [br]
+## @api private
 func _publish_progress(message: String, metadata: Dictionary) -> bool:
 	var progress_metadata: Dictionary = _make_progress_metadata(metadata)
-	return _progress.update(get_total_progress(), message, progress_metadata)
+	return _progress.update(
+		get_total_progress(),
+		message,
+		progress_metadata
+	)
 
 
+## 复制输入元数据并写入 total_progress、task_count 和 total_weight。
+## [br]
+## @api private
 func _make_progress_metadata(metadata: Dictionary) -> Dictionary:
 	var result: Dictionary = metadata.duplicate(true)
 	result["total_progress"] = get_total_progress()
@@ -521,6 +643,9 @@ func _make_progress_metadata(metadata: Dictionary) -> Dictionary:
 	return result
 
 
+## 累加所有子任务的非负权重。
+## [br]
+## @api private
 func _get_total_weight() -> float:
 	var total_weight: float = 0.0
 	for task: Dictionary in _tasks:
@@ -528,25 +653,60 @@ func _get_total_weight() -> float:
 	return total_weight
 
 
+## 返回任务字典中的非负 weight 值。
+## [br]
+## @api private
 func _get_task_weight(task: Dictionary) -> float:
-	return maxf(GFVariantData.get_option_float(task, "weight"), 0.0)
+	return maxf(
+		GFVariantData.get_option_float(task, "weight"),
+		0.0
+	)
 
 
+## 返回任务字典中夹在 0 到 1 范围内的 progress 值。
+## [br]
+## @api private
 func _get_task_progress(task: Dictionary) -> float:
-	return clampf(GFVariantData.get_option_float(task, "progress"), 0.0, 1.0)
+	return clampf(
+		GFVariantData.get_option_float(task, "progress"),
+		0.0,
+		1.0
+	)
 
 
+## 判断任务索引是否位于当前 _tasks 数组范围内。
+## [br]
+## @api private
 func _is_valid_task_index(task_index: int) -> bool:
 	return task_index >= 0 and task_index < _tasks.size()
 
 
+## 判断任务 key 是否为非 null Variant。
+## [br]
+## @api private
 func _has_task_key(task_key: Variant) -> bool:
 	return typeof(task_key) != TYPE_NIL
 
 
+## 通过 key codec 将任务 key 编码为索引 token。
+## [br]
+## @api private
 func _make_task_key_token(task_key: Variant) -> String:
 	return _GF_VARIANT_KEY_CODEC_SCRIPT.make_key_token(task_key)
 
 
-func _on_progressed(value: float, message: String, metadata: Dictionary) -> void:
-	progressed.emit(value, message, metadata.duplicate(true))
+# --- 信号处理函数 ---
+
+## 转发聚合器内部 progress 源的通知；复制 metadata 容器，避免监听器直接改写源报告。
+## [br]
+## @api private
+func _on_progressed(
+	value: float,
+	message: String,
+	metadata: Dictionary
+) -> void:
+	progressed.emit(
+		value,
+		message,
+		metadata.duplicate(true)
+	)

@@ -35,21 +35,50 @@ const WINDOW_TITLE: String = "GF Workspace"
 ## [br]
 ## @layer kernel/editor
 const GFEditorWorkspaceDockBase = preload("res://addons/gf/kernel/editor/gf_editor_workspace_dock.gd")
+
+## 将代理工作区方法返回的 Variant 转为整数的类型化访问工具。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
+
+## 工作区个人偏好存取。
+## [br]
+## @api private
+const _PREFERENCES_SCRIPT = preload("res://addons/gf/kernel/editor/state/gf_editor_preferences.gd")
 
 
 # --- 私有变量 ---
 
+## 独立窗口内承载页面和操作的工作区 Dock。
+## [br]
+## @api private
 var _workspace: Control = null
+
+## 已深复制并传给工作区 Dock 的页面贡献记录。
+## [br]
+## @api private
 var _dock_records: Array[Dictionary] = []
+
+## 仅在窗口实际显示后保存几何信息。
+## [br]
+## @api private
+var _has_been_shown: bool = false
 
 
 # --- Godot 生命周期方法 ---
 
+## 建立默认隐藏、非独占的独立工作区窗口，绑定关闭请求并构建内容。
+## [br]
+## @api private
 func _init() -> void:
 	title = WINDOW_TITLE
 	size = DEFAULT_WINDOW_SIZE
 	min_size = MIN_WINDOW_SIZE
+	var saved_size: Variant = _PREFERENCES_SCRIPT.get_value("window_size", DEFAULT_WINDOW_SIZE)
+	if saved_size is Vector2i:
+		var preferred_size: Vector2i = saved_size
+		size = preferred_size.max(MIN_WINDOW_SIZE)
+	always_on_top = _PREFERENCES_SCRIPT.get_value("always_on_top", false) == true
 	transient = false
 	exclusive = false
 	wrap_controls = true
@@ -58,7 +87,14 @@ func _init() -> void:
 	_build_ui()
 
 
-# --- 公共方法 ---
+## 插件卸载或编辑器退出时保存个人窗口布局。
+## [br]
+## @api private
+func _exit_tree() -> void:
+	_save_geometry()
+
+
+# --- 框架内部方法 ---
 
 ## 设置工作区页面记录。
 ## [br]
@@ -68,11 +104,29 @@ func _init() -> void:
 ## [br]
 ## @param dock_records: 页面记录数组。每条记录至少包含 path，可选 label。
 ## [br]
+## @param editor_context: 可选编辑器上下文；页面可通过 set_editor_context 接收。
+## [br]
 ## @schema dock_records: Array of Dictionary dock page records.
-func setup(dock_records: Array[Dictionary]) -> void:
+func setup(dock_records: Array[Dictionary], editor_context: GFEditorToolContext = null) -> void:
 	_dock_records = _copy_records(dock_records)
 	if _workspace != null and _workspace.has_method("setup"):
-		_workspace.call("setup", _dock_records)
+		_workspace.call(
+			"setup",
+			_dock_records,
+			editor_context
+		)
+
+
+## 更新已创建页面的编辑器上下文；传入 null 撤销页面的编辑环境。
+## [br]
+## @api framework_internal
+## [br]
+## @layer kernel/editor
+## [br]
+## @param editor_context: 当前上下文或 null。
+func set_editor_context(editor_context: GFEditorToolContext) -> void:
+	if _workspace != null and _workspace.has_method("set_editor_context"):
+		_workspace.call("set_editor_context", editor_context)
 
 
 ## 显示工作区窗口。
@@ -81,6 +135,11 @@ func setup(dock_records: Array[Dictionary]) -> void:
 ## [br]
 ## @layer kernel/editor
 func popup_workspace() -> void:
+	if visible:
+		if mode == Window.MODE_MINIMIZED:
+			mode = Window.MODE_WINDOWED
+		grab_focus()
+		return
 	if size.x <= 0 or size.y <= 0:
 		size = DEFAULT_WINDOW_SIZE
 	var restore_always_on_top: bool = always_on_top
@@ -88,6 +147,8 @@ func popup_workspace() -> void:
 		always_on_top = false
 		_prepare_always_on_top_window()
 	popup_centered(size)
+	_has_been_shown = true
+	_restore_position()
 	if restore_always_on_top:
 		_prepare_always_on_top_window()
 		always_on_top = true
@@ -100,6 +161,7 @@ func popup_workspace() -> void:
 ## [br]
 ## @layer kernel/editor
 func hide_workspace() -> void:
+	_save_geometry()
 	hide()
 
 
@@ -154,6 +216,7 @@ func set_always_on_top_enabled(enabled: bool) -> void:
 	if enabled:
 		_prepare_always_on_top_window()
 	always_on_top = enabled
+	_PREFERENCES_SCRIPT.set_value("always_on_top", enabled)
 	_sync_workspace_window_controls()
 
 
@@ -170,6 +233,38 @@ func is_always_on_top_enabled() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 保存普通窗口的位置和尺寸；最大化尺寸不覆盖用户布局。
+## [br]
+## @api private
+func _save_geometry() -> void:
+	if _has_been_shown and mode == Window.MODE_WINDOWED:
+		_PREFERENCES_SCRIPT.set_value("window_size", size)
+		_PREFERENCES_SCRIPT.set_value("window_position", position)
+
+
+## 将保存位置约束到当前屏幕可用区域，防止显示器变更后窗口不可达。
+## [br]
+## @api private
+func _restore_position() -> void:
+	if not Engine.is_editor_hint() or DisplayServer.get_name() == "headless":
+		return
+	var usable: Rect2i = DisplayServer.screen_get_usable_rect(current_screen)
+	if usable.size.x <= 0 or usable.size.y <= 0:
+		return
+	min_size = MIN_WINDOW_SIZE.min(usable.size)
+	size = size.min(usable.size).max(min_size)
+	var saved: Variant = _PREFERENCES_SCRIPT.get_value("window_position", position)
+	if saved is Vector2i:
+		var preferred: Vector2i = saved
+		position = preferred.clamp(
+			usable.position,
+			usable.end - size
+		)
+
+
+## 懒创建统一工作区 Dock 并让其填充整个 Window。
+## [br]
+## @api private
 func _build_ui() -> void:
 	if _workspace != null:
 		return
@@ -184,6 +279,9 @@ func _build_ui() -> void:
 	_sync_workspace_window_controls()
 
 
+## 深复制每条 Dock 记录，隔离窗口保存的记录与调用方输入。
+## [br]
+## @api private
 func _copy_records(source: Array[Dictionary]) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	for record: Dictionary in source:
@@ -191,11 +289,17 @@ func _copy_records(source: Array[Dictionary]) -> Array[Dictionary]:
 	return records
 
 
+## 工作区实现该内部刷新方法时，请求其同步窗口置顶控件。
+## [br]
+## @api private
 func _sync_workspace_window_controls() -> void:
 	if _workspace != null and _workspace.has_method("_sync_window_controls"):
 		_workspace.call("_sync_window_controls")
 
 
+## 关闭 Window 的 transient 与 exclusive 标志，为独立置顶行为准备窗口状态。
+## [br]
+## @api private
 func _prepare_always_on_top_window() -> void:
 	transient = false
 	exclusive = false
@@ -203,5 +307,8 @@ func _prepare_always_on_top_window() -> void:
 
 # --- 信号处理函数 ---
 
+## 处理 Window 关闭请求时隐藏窗口，保留工作区实例以供后续重新显示。
+## [br]
+## @api private
 func _on_close_requested() -> void:
 	hide_workspace()

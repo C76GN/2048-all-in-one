@@ -6,15 +6,37 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 从标准记录中读取类型化字段的工具脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
 
 
 # --- 私有变量 ---
 
+## 最近一次安装中未能创建的贡献原因。
+## [br]
+## @api private
+var _setup_issues: Array[String] = []
+
+## 当前已安装到 EditorPlugin、需要在 cleanup 时移除的 Debugger 插件实例。
+## [br]
+## @api private
 var _debugger_plugins: Array[EditorDebuggerPlugin] = []
 
 
 # --- 公共方法 ---
+
+## 返回本次安装失败原因，不把跳过贡献报告为完整应用。
+## [br]
+## @api framework_internal
+## [br]
+## @layer kernel/editor
+## [br]
+## @return: 安装失败原因副本。
+func get_setup_issues() -> Array[String]:
+	return _setup_issues.duplicate()
+
 
 ## 安装 GF Debugger 插件。
 ## [br]
@@ -34,7 +56,9 @@ func setup(
 	standard_records: Dictionary = {},
 	extension_paths: Array[String] = []
 ) -> void:
+	_setup_issues.clear()
 	if plugin == null:
+		_setup_issues.append("debugger:plugin_unavailable")
 		return
 	cleanup(plugin)
 	for record: Dictionary in _collect_debugger_records(standard_records, extension_paths):
@@ -64,10 +88,11 @@ func cleanup(plugin: EditorPlugin) -> void:
 
 # --- 私有/辅助方法 ---
 
-func _collect_debugger_records(
-	standard_records: Dictionary,
-	extension_paths: Array[String]
-) -> Array[Dictionary]:
+## 合并标准记录和扩展路径，去除空路径及重复路径，保留首次出现的顺序。
+## 标准记录缺少 label 时以路径作为标签，扩展路径始终以自身作为标签。
+## [br]
+## @api private
+func _collect_debugger_records(standard_records: Dictionary, extension_paths: Array[String]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var used_paths: Dictionary = {}
 	var standard_debugger_records: Array[Dictionary] = _to_record_array(
@@ -78,54 +103,51 @@ func _collect_debugger_records(
 		)
 	)
 	for record: Dictionary in standard_debugger_records:
-		var script_path: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-			record,
-			"path"
-		).strip_edges()
+		var script_path: String = (_GF_VARIANT_ACCESS_SCRIPT.get_option_string(record, "path").strip_edges())
 		if script_path.is_empty() or used_paths.has(script_path):
 			continue
-		var label: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
-			record,
-			"label"
-		).strip_edges()
+		var label: String = (_GF_VARIANT_ACCESS_SCRIPT.get_option_string(record, "label").strip_edges())
 		if label.is_empty():
 			label = script_path
 		used_paths[script_path] = true
-		result.append({
-			"path": script_path,
-			"label": label,
-		})
+		result.append({ "path": script_path, "label": label, })
 
 	for raw_path: String in extension_paths:
 		var extension_script_path: String = raw_path.strip_edges()
 		if extension_script_path.is_empty() or used_paths.has(extension_script_path):
 			continue
 		used_paths[extension_script_path] = true
-		result.append({
-			"path": extension_script_path,
-			"label": extension_script_path,
-		})
+		result.append({ "path": extension_script_path, "label": extension_script_path, })
 	return result
 
 
-func _add_debugger_plugin(plugin: EditorPlugin, script_path: String, label: String) -> void:
+## 加载有效 Debugger 插件脚本，安装到 EditorPlugin 后保存实例供清理。
+## [br]
+## @api private
+func _add_debugger_plugin(
+	plugin: EditorPlugin,
+	script_path: String,
+	label: String
+) -> void:
 	var debugger_plugin: EditorDebuggerPlugin = _load_debugger_plugin(script_path, label)
 	if debugger_plugin == null:
+		_setup_issues.append("debugger:load_failed:%s" % script_path)
 		return
 	plugin.add_debugger_plugin(debugger_plugin)
 	_debugger_plugins.append(debugger_plugin)
 
 
+## 加载可实例化脚本，验证其继承 EditorDebuggerPlugin 并创建对应实例。
+## 加载、类型或实例检查失败时记录错误并返回 null。
+## [br]
+## @api private
 func _load_debugger_plugin(script_path: String, label: String) -> EditorDebuggerPlugin:
 	var debugger_script: Script = _load_script(script_path)
 	if debugger_script == null or not debugger_script.can_instantiate():
-		push_error("[GF Framework] %s Debugger 插件脚本加载失败。" % label)
+		push_error("[GFPluginDebuggerTools][plugin_debugger_tools.debugger_load_failed] Could not load the %s Debugger plugin script." % label)
 		return null
 	if not _is_editor_debugger_plugin_script(debugger_script):
-		push_error(
-			"[GF Framework] %s Debugger 插件脚本必须继承 EditorDebuggerPlugin。"
-			% label
-		)
+		push_error("[GFPluginDebuggerTools][plugin_debugger_tools.debugger_type_invalid] The %s Debugger plugin script must extend EditorDebuggerPlugin." % label)
 		return null
 
 	var instance: Variant = debugger_script.call("new")
@@ -133,23 +155,23 @@ func _load_debugger_plugin(script_path: String, label: String) -> EditorDebugger
 		var debugger_plugin: EditorDebuggerPlugin = instance
 		return debugger_plugin
 
-	push_error("[GF Framework] %s Debugger 插件实例化失败。" % label)
+	push_error("[GFPluginDebuggerTools][plugin_debugger_tools.debugger_instantiation_failed] Could not instantiate the %s Debugger plugin." % label)
 	return null
 
 
+## 依据脚本 instance base type 判断其是否为 EditorDebuggerPlugin 或其子类。
+## [br]
+## @api private
 func _is_editor_debugger_plugin_script(debugger_script: Script) -> bool:
 	if debugger_script == null:
 		return false
 	var instance_base_type: StringName = debugger_script.get_instance_base_type()
-	return (
-		instance_base_type == &"EditorDebuggerPlugin"
-		or ClassDB.is_parent_class(
-			instance_base_type,
-			&"EditorDebuggerPlugin"
-		)
-	)
+	return (instance_base_type == &"EditorDebuggerPlugin" or (ClassDB.is_parent_class(instance_base_type, &"EditorDebuggerPlugin")))
 
 
+## 拒绝空路径，加载资源并仅在资源为 Script 时返回。
+## [br]
+## @api private
 func _load_script(script_path: String) -> Script:
 	if script_path.is_empty():
 		return null
@@ -160,6 +182,9 @@ func _load_script(script_path: String) -> Script:
 	return null
 
 
+## 仅接受 Array 中的 Dictionary 项，并深复制每项；其他输入类型返回空数组。
+## [br]
+## @api private
 func _to_record_array(value: Variant) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if not value is Array:

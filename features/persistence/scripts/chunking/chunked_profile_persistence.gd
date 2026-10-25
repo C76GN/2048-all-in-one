@@ -176,7 +176,7 @@ func _start_chunk_save(state: StageState) -> void:
 		)
 		return
 	var context: Dictionary = {
-		_CHUNK_LEASE_KEY: lease,
+		_CHUNK_LEASE_KEY: lease.get_context_token(),
 		&"section_id": state.manifest.get_section_id(),
 		&"target_bank": state.manifest.get_bank(),
 		&"chunk_index": chunk_index,
@@ -186,12 +186,13 @@ func _start_chunk_save(state: StageState) -> void:
 		&"chunk_index": chunk_index,
 	}
 	var profile_request: GFSaveProfileRequest = (
-		GFSaveProfileRequest.take_ownership({}, context, result_metadata)
+		GFSaveProfileRequest.create({}, context, result_metadata)
 	)
 	var profile_id: StringName = state.request.get_chunk_profile_id(chunk_index)
 	var profile_operation: GFSaveProfileOperation = _executor.save_profile(
 		profile_id,
-		profile_request
+		profile_request,
+		lease
 	)
 	if profile_operation == null:
 		_finish(

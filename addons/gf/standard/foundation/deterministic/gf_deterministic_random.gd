@@ -15,17 +15,47 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 状态字典使用的算法标识。
+## [br]
+## @api private
 const _ALGORITHM: String = "xorshift32"
+
+## xorshift32 零状态时使用的非零默认种子。
+## [br]
+## @api private
 const _DEFAULT_SEED: int = 0x6d2b79f5
+
+## u32 位运算使用的掩码。
+## [br]
+## @api private
 const _MASK_U32: int = 0xffffffff
+
+## 将整数归约到 u32 范围时使用的模数。
+## [br]
+## @api private
 const _MOD_U32: int = 0x100000000
+
+## 派生子随机源时混入的固定盐值。
+## [br]
+## @api private
 const _STREAM_SALT: int = 0x9e3779b9
+
+## 状态字典的格式版本号。
+## [br]
+## @api private
 const _STATE_VERSION: int = 1
 
 
 # --- 私有变量 ---
 
+## 最近设置或恢复的非零 u32 种子。
+## [br]
+## @api private
 var _initial_seed: int = _DEFAULT_SEED
+
+## 下一次输出前使用的当前 xorshift32 状态。
+## [br]
+## @api private
 var _state: int = _DEFAULT_SEED
 
 
@@ -113,7 +143,7 @@ func get_state() -> int:
 func set_state(state_value: int) -> bool:
 	var normalized_state: int = _to_u32(state_value)
 	if normalized_state == 0:
-		push_error("[GFDeterministicRandom] xorshift32 状态不能为 0。")
+		push_error("[GFDeterministicRandom][deterministic_random.zero_state] The xorshift32 state must not be zero.")
 		return false
 
 	_state = normalized_state
@@ -153,7 +183,7 @@ func next_int_range(min_value: int, max_value: int) -> int:
 
 	var span: int = upper - lower + 1
 	if span <= 0 or span > _MOD_U32:
-		push_error("[GFDeterministicRandom] next_int_range 只支持跨度不超过 u32 的闭区间。")
+		push_error("[GFDeterministicRandom][deterministic_random.integer_range_too_wide] next_int_range requires a closed interval whose span does not exceed u32.")
 		return lower
 
 	var rejection_limit: int = _MOD_U32 - (_MOD_U32 % span)
@@ -187,8 +217,13 @@ func next_float_unit() -> float:
 ## [br]
 ## @return 基于固定 u32 输出缩放得到的范围内浮点数。
 func next_float_range(min_value: float, max_value: float) -> float:
-	if is_nan(min_value) or is_nan(max_value) or is_inf(min_value) or is_inf(max_value):
-		push_error("[GFDeterministicRandom] next_float_range 只支持有限浮点边界。")
+	if (
+		is_nan(min_value)
+		or is_nan(max_value)
+		or is_inf(min_value)
+		or is_inf(max_value)
+	):
+		push_error("[GFDeterministicRandom][deterministic_random.float_bounds_non_finite] next_float_range requires finite floating-point bounds.")
 		return 0.0
 
 	var lower: float = min_value
@@ -200,12 +235,12 @@ func next_float_range(min_value: float, max_value: float) -> float:
 
 	var span: float = upper - lower
 	if is_nan(span) or is_inf(span):
-		push_error("[GFDeterministicRandom] next_float_range 只支持有限浮点范围。")
+		push_error("[GFDeterministicRandom][deterministic_random.float_range_non_finite] next_float_range requires a finite floating-point range.")
 		return 0.0
 
 	var result: float = lower + next_float_unit() * span
 	if is_nan(result) or is_inf(result):
-		push_error("[GFDeterministicRandom] next_float_range 结果超出有限浮点范围。")
+		push_error("[GFDeterministicRandom][deterministic_random.float_result_non_finite] next_float_range produced a result outside the finite floating-point range.")
 		return 0.0
 	return result
 
@@ -283,12 +318,20 @@ func apply_dict(data: Dictionary) -> bool:
 		and _has_state_field(data, "seed")
 		and _has_state_field(data, "state")
 	):
-		push_error("[GFDeterministicRandom] 不支持的状态字典格式。")
+		push_error("[GFDeterministicRandom][deterministic_random.state_format_unsupported] Unsupported state dictionary format.")
 		set_seed(_DEFAULT_SEED)
 		return false
 
-	var algorithm: String = GFVariantData.get_option_string(data, "algorithm", _ALGORITHM)
-	var version: int = GFVariantData.get_option_int(data, "version", _STATE_VERSION)
+	var algorithm: String = GFVariantData.get_option_string(
+		data,
+		"algorithm",
+		_ALGORITHM
+	)
+	var version: int = GFVariantData.get_option_int(
+		data,
+		"version",
+		_STATE_VERSION
+	)
 	var seed_data: Variant = GFVariantData.get_option_value(data, "seed")
 	var state_data: Variant = GFVariantData.get_option_value(data, "state")
 	if (
@@ -297,14 +340,14 @@ func apply_dict(data: Dictionary) -> bool:
 		or not _state_value_is_u32(seed_data)
 		or not _state_value_is_u32(state_data)
 	):
-		push_error("[GFDeterministicRandom] 不支持的状态字典格式。")
+		push_error("[GFDeterministicRandom][deterministic_random.state_format_unsupported] Unsupported state dictionary format.")
 		set_seed(_DEFAULT_SEED)
 		return false
 
 	_initial_seed = _normalize_state(_state_value_to_int(seed_data))
 	var state_value: int = _to_u32(_state_value_to_int(state_data))
 	if state_value == 0:
-		push_error("[GFDeterministicRandom] xorshift32 状态不能为 0。")
+		push_error("[GFDeterministicRandom][deterministic_random.zero_state] The xorshift32 state must not be zero.")
 		set_seed(_DEFAULT_SEED)
 		return false
 
@@ -314,15 +357,24 @@ func apply_dict(data: Dictionary) -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 将整数约束到 u32 并把零状态映射为默认种子。
+## [br]
+## @api private
 static func _normalize_state(value: int) -> int:
 	var result: int = _to_u32(value)
 	return _DEFAULT_SEED if result == 0 else result
 
 
+## 检查状态字典是否含 String 或 StringName 形式的字段键。
+## [br]
+## @api private
 static func _has_state_field(data: Dictionary, field_name: String) -> bool:
 	return data.has(field_name) or data.has(StringName(field_name))
 
 
+## 用模运算将任意有符号整数映射到 0..0xffffffff。
+## [br]
+## @api private
 static func _to_u32(value: int) -> int:
 	var result: int = value % _MOD_U32
 	if result < 0:
@@ -330,6 +382,9 @@ static func _to_u32(value: int) -> int:
 	return result
 
 
+## 执行一次 xorshift32 位移异或转换并归一化结果。
+## [br]
+## @api private
 static func _step(state_value: int) -> int:
 	var next_state: int = _to_u32(state_value)
 	next_state = _to_u32(next_state ^ ((next_state << 13) & _MASK_U32))
@@ -338,6 +393,9 @@ static func _step(state_value: int) -> int:
 	return _normalize_state(next_state)
 
 
+## 判断状态值是否为 u32 整数或有效十进制文本。
+## [br]
+## @api private
 static func _state_value_is_u32(value: Variant) -> bool:
 	if value is int:
 		var int_value: int = value
@@ -347,6 +405,9 @@ static func _state_value_is_u32(value: Variant) -> bool:
 	return false
 
 
+## 将已通过验证的整数或十进制状态文本转成 int。
+## [br]
+## @api private
 static func _state_value_to_int(value: Variant) -> int:
 	if value is int:
 		var int_value: int = value
@@ -354,9 +415,17 @@ static func _state_value_to_int(value: Variant) -> int:
 	return str(value).strip_edges().to_int()
 
 
+## 验证不带正负号的十进制文本是否表示有效 u32。
+## 去除首尾空格，允许前导零，并检查上界。
+## [br]
+## @api private
 static func _u32_text_is_valid(text: String) -> bool:
 	var trimmed: String = text.strip_edges()
-	if trimmed.is_empty() or trimmed.begins_with("-") or trimmed.begins_with("+"):
+	if (
+		trimmed.is_empty()
+		or trimmed.begins_with("-")
+		or trimmed.begins_with("+")
+	):
 		return false
 
 	for i: int in range(trimmed.length()):

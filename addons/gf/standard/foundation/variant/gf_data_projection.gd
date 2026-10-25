@@ -36,28 +36,70 @@ static func project_dictionary(values: Dictionary, options: Dictionary = {}) -> 
 	var source_values: Dictionary = values.duplicate(false)
 	var schema: GFDictionarySchema = _read_schema(options)
 	if schema != null:
-		source_values = _normalize_dictionary_with_schema(source_values, schema, options)
+		source_values = _normalize_dictionary_with_schema(
+			source_values,
+			schema,
+			options
+		)
 
 	var state: Dictionary = _make_state(options)
 	var allowed_lookup: Dictionary = _make_allowed_lookup(options, schema)
 	var rename_fields: Dictionary = GFVariantData.get_option_dictionary(options, "rename_fields")
 	var result: Dictionary = {}
 	for key_variant: Variant in source_values.keys():
+		if not _is_plain_key(key_variant):
+			_record_projection_issue(
+				"unsupported_key",
+				key_variant,
+				state
+			)
+			continue
 		var field_name: String = GFVariantData.to_text(key_variant)
 		var child_state: Dictionary = _make_child_state(state, key_variant)
 		if not allowed_lookup.is_empty() and not allowed_lookup.has(field_name):
-			_record_projection_issue("field_not_allowed", source_values[key_variant], child_state)
+			_record_projection_issue(
+				"field_not_allowed",
+				source_values[key_variant],
+				child_state
+			)
 			continue
-		var projected: Dictionary = _project_value(source_values[key_variant], 0, child_state)
-		if not GFVariantData.get_option_bool(projected, "ok", false):
+		var projected: Dictionary = _project_value(
+			source_values[key_variant],
+			0,
+			child_state
+		)
+		if not GFVariantData.get_option_bool(
+			projected,
+			"ok",
+			false
+		):
 			continue
 
-		var output_key: Variant = _rename_key(key_variant, field_name, rename_fields)
+		var output_key: Variant = _rename_key(
+			key_variant,
+			field_name,
+			rename_fields
+		)
+		if not _is_plain_key(output_key):
+			_record_projection_issue(
+				"unsupported_key",
+				output_key,
+				child_state
+			)
+			continue
 		result[output_key] = GFVariantData.duplicate_variant(GFVariantData.get_option_value(projected, "value"))
 
 	var defaults: Dictionary = GFVariantData.get_option_dictionary(options, "defaults")
 	if not defaults.is_empty():
-		var _merged_defaults: Dictionary = GFVariantData.deep_merge_defaults(result, defaults)
+		var projected_defaults: Dictionary = _project_dictionary_value(
+			defaults,
+			-1,
+			state
+		)
+		var _merged_defaults: Dictionary = GFVariantData.deep_merge_defaults(
+			result,
+			GFVariantData.get_option_dictionary(projected_defaults, "value")
+		)
 	return _dictionary_to_requested_output(result, options)
 
 
@@ -85,14 +127,17 @@ static func project_object(
 	fields: PackedStringArray = PackedStringArray(),
 	options: Dictionary = {}
 ) -> Dictionary:
-	var defaults: Dictionary = GFVariantData.get_option_dictionary(options, "defaults")
 	if object_ref == null:
-		return defaults
+		return project_dictionary({}, options)
 	if not is_instance_valid(object_ref):
-		_record_projection_issue("invalid_object", null, _make_state(options))
-		return defaults
+		_record_projection_issue(
+			"invalid_object",
+			null,
+			_make_state(options)
+		)
+		return project_dictionary({}, options)
 	if fields.is_empty():
-		return defaults
+		return project_dictionary({}, options)
 
 	var source_values: Dictionary = {}
 	for field_name: String in fields:
@@ -123,10 +168,22 @@ static func project_object(
 ## [br]
 ## @schema return: Variant，投影后的纯数据。
 static func project_value(value: Variant, options: Dictionary = {}) -> Variant:
-	var projected: Dictionary = _project_value(value, 0, _make_state(options))
-	if GFVariantData.get_option_bool(projected, "ok", false):
+	var projected: Dictionary = _project_value(
+		value,
+		0,
+		_make_state(options)
+	)
+	if GFVariantData.get_option_bool(
+		projected,
+		"ok",
+		false
+	):
 		var projected_value: Variant = GFVariantData.get_option_value(projected, "value")
-		if GFVariantData.get_option_bool(options, "json_safe", false):
+		if GFVariantData.get_option_bool(
+			options,
+			"json_safe",
+			false
+		):
 			return GFVariantJsonCodec.variant_to_json_compatible(projected_value)
 		return projected_value
 	return null
@@ -151,7 +208,11 @@ static func project_value(value: Variant, options: Dictionary = {}) -> Variant:
 ## @schema return: Dictionary，包含投影结果和校验报告。
 static func project_with_report(source: Variant, options: Dictionary = {}) -> Dictionary:
 	var report: GFValidationReport = GFValidationReport.new(
-		GFVariantData.get_option_string(options, "subject", "Data projection")
+		GFVariantData.get_option_string(
+			options,
+			"subject",
+			"Data projection"
+		)
 	)
 	var data: Dictionary = {}
 	var report_options: Dictionary = options.duplicate(true)
@@ -161,126 +222,249 @@ static func project_with_report(source: Variant, options: Dictionary = {}) -> Di
 		data = project_dictionary(source_dictionary, report_options)
 	elif typeof(source) == TYPE_OBJECT:
 		if not is_instance_valid(source):
-			var _invalid_object_issue: RefCounted = report.add_warning(
-				&"invalid_object",
-				"Projection source object is no longer valid."
-			)
+			var _invalid_object_issue: RefCounted = report.add_warning(&"invalid_object", "Projection source object is no longer valid.")
 		else:
 			var object_ref: Object = source
-			data = project_object(object_ref, _to_packed_string_array(GFVariantData.get_option_value(options, "fields")), report_options)
+			data = project_object(
+				object_ref,
+				_to_packed_string_array(GFVariantData.get_option_value(options, "fields")),
+				report_options
+			)
 	else:
-		var _unsupported_issue: RefCounted = report.add_error(
-			&"unsupported_source",
-			"Projection source must be a Dictionary or Object."
-		)
+		var _unsupported_issue: RefCounted = report.add_error(&"unsupported_source", "Projection source must be a Dictionary or Object.")
 
-	return GFResultDictionary.make(report.is_ok(), {
-		GFResultDictionary.KEY_DATA: data,
-		"report": report,
-	})
+	return GFResultDictionary.make(
+		report.is_ok(),
+		{ GFResultDictionary.KEY_DATA: data, "report": report, }
+	)
 
 
 # --- 私有/辅助方法 ---
 
-static func _project_value(value: Variant, depth: int, state: Dictionary) -> Dictionary:
-	var max_depth: int = GFVariantData.get_option_int(state, "max_depth", 8)
+## 按选项递归投影单个值，并统一返回成功状态、投影值或不支持原因。
+## [br]
+## @api private
+## [br]
+static func _project_value(
+	value: Variant,
+	depth: int,
+	state: Dictionary
+) -> Dictionary:
+	var max_depth: int = GFVariantData.get_option_int(
+		state,
+		"max_depth",
+		8
+	)
 	if max_depth > 0 and depth > max_depth:
-		return _handle_unsupported("max_depth_exceeded", value, state)
+		return _handle_unsupported(
+			"max_depth_exceeded",
+			value,
+			state
+		)
 	if value == null:
-		if GFVariantData.get_option_bool(state, "include_null", true):
+		if GFVariantData.get_option_bool(
+			state,
+			"include_null",
+			true
+		):
 			return { "ok": true, "value": null }
 		return { "ok": false }
 	if value is Dictionary:
 		var dictionary_value: Dictionary = value
-		return _project_dictionary_value(dictionary_value, depth, state)
+		return _project_dictionary_value(
+			dictionary_value,
+			depth,
+			state
+		)
 	if value is Array:
 		var array_value: Array = value
-		return _project_array_value(array_value, depth, state)
+		return _project_array_value(
+			array_value,
+			depth,
+			state
+		)
 	if _is_plain_value(value):
-		return {
-			"ok": true,
-			"value": GFVariantData.duplicate_variant(value),
-		}
-	return _handle_unsupported("unsupported_value", value, state)
+		return { "ok": true, "value": GFVariantData.duplicate_variant(value), }
+	return _handle_unsupported(
+		"unsupported_value",
+		value,
+		state
+	)
 
 
-static func _project_dictionary_value(value: Dictionary, depth: int, state: Dictionary) -> Dictionary:
+## 遍历字典键值，检测循环容器、过滤不允许的字段，并递归投影保留项。
+## [br]
+## @api private
+## [br]
+static func _project_dictionary_value(
+	value: Dictionary,
+	depth: int,
+	state: Dictionary
+) -> Dictionary:
 	if _is_container_active(value, state):
-		return _handle_unsupported("circular_reference", value, state)
+		return _handle_unsupported(
+			"circular_reference",
+			value,
+			state
+		)
 
 	_push_active_container(value, state)
 	var result: Dictionary = {}
 	for key_variant: Variant in value.keys():
 		if not _is_plain_key(key_variant):
-			_record_projection_issue("unsupported_key", key_variant, state)
+			_record_projection_issue(
+				"unsupported_key",
+				key_variant,
+				state
+			)
 			continue
 		var child_state: Dictionary = _make_child_state(state, key_variant)
-		var projected: Dictionary = _project_value(value[key_variant], depth + 1, child_state)
-		if GFVariantData.get_option_bool(projected, "ok", false):
+		var projected: Dictionary = _project_value(
+			value[key_variant],
+			depth + 1,
+			child_state
+		)
+		if GFVariantData.get_option_bool(
+			projected,
+			"ok",
+			false
+		):
 			result[key_variant] = GFVariantData.duplicate_variant(GFVariantData.get_option_value(projected, "value"))
 	_pop_active_container(state)
-	return {
-		"ok": true,
-		"value": result,
-	}
+	return { "ok": true, "value": result, }
 
 
-static func _project_array_value(value: Array, depth: int, state: Dictionary) -> Dictionary:
+## 递归投影数组元素；子项失败时按配置保留 null 以维持数组位置。
+## [br]
+## @api private
+## [br]
+static func _project_array_value(
+	value: Array,
+	depth: int,
+	state: Dictionary
+) -> Dictionary:
 	if _is_container_active(value, state):
-		return _handle_unsupported("circular_reference", value, state)
+		return _handle_unsupported(
+			"circular_reference",
+			value,
+			state
+		)
 
 	_push_active_container(value, state)
 	var result: Array = []
 	for index: int in range(value.size()):
 		var item: Variant = value[index]
 		var child_state: Dictionary = _make_child_state(state, index)
-		var projected: Dictionary = _project_value(item, depth + 1, child_state)
-		if GFVariantData.get_option_bool(projected, "ok", false):
+		var projected: Dictionary = _project_value(
+			item,
+			depth + 1,
+			child_state
+		)
+		if GFVariantData.get_option_bool(
+			projected,
+			"ok",
+			false
+		):
 			result.append(GFVariantData.duplicate_variant(GFVariantData.get_option_value(projected, "value")))
-		elif GFVariantData.get_option_bool(state, "preserve_array_shape", true):
+		elif GFVariantData.get_option_bool(
+			state,
+			"preserve_array_shape",
+			true
+		):
 			result.append(null)
 	_pop_active_container(state)
-	return {
-		"ok": true,
-		"value": result,
-	}
+	return { "ok": true, "value": result, }
 
 
-static func _handle_unsupported(reason: String, value: Variant, state: Dictionary) -> Dictionary:
-	_record_projection_issue(reason, value, state)
-	var mode: String = GFVariantData.get_option_string(state, "unsupported", "drop").to_lower()
+## 记录不支持值的问题，并依配置返回 null、文本、元数据或丢弃结果。
+## [br]
+## @api private
+## [br]
+static func _handle_unsupported(
+	reason: String,
+	value: Variant,
+	state: Dictionary
+) -> Dictionary:
+	_record_projection_issue(
+		reason,
+		value,
+		state
+	)
+	var mode: String = GFVariantData.get_option_string(
+		state,
+		"unsupported",
+		"drop"
+	).to_lower()
 	match mode:
 		"null":
 			return { "ok": true, "value": null }
 		"string":
-			return { "ok": true, "value": GFVariantData.to_text(value, type_string(typeof(value))) }
+			return {
+				"ok": true,
+				"value": GFVariantData.to_text(
+					value,
+					type_string(typeof(value))
+				),
+			}
 		"metadata":
 			return {
 				"ok": true,
-				"value": {
-					"unsupported": reason,
-					"type": type_string(typeof(value)),
-				},
+				"value": { "unsupported": reason, "type": type_string(typeof(value)), },
 			}
 		_:
 			return { "ok": false }
 
 
+## 根据选项建立投影状态，包含深度和不支持策略、schema、报告、路径及活动容器。
+## [br]
+## @api private
+## [br]
 static func _make_state(options: Dictionary) -> Dictionary:
 	return {
-		"max_depth": maxi(GFVariantData.get_option_int(options, "max_depth", 8), 0),
-		"unsupported": GFVariantData.get_option_string(options, "unsupported", "drop"),
-		"include_null": GFVariantData.get_option_bool(options, "include_null", true),
-		"preserve_array_shape": GFVariantData.get_option_bool(options, "preserve_array_shape", true),
+		"max_depth": maxi(
+			GFVariantData.get_option_int(
+				options,
+				"max_depth",
+				8
+			),
+			0
+		),
+		"unsupported": GFVariantData.get_option_string(
+			options,
+			"unsupported",
+			"drop"
+		),
+		"include_null": GFVariantData.get_option_bool(
+			options,
+			"include_null",
+			true
+		),
+		"preserve_array_shape": GFVariantData.get_option_bool(
+			options,
+			"preserve_array_shape",
+			true
+		),
 		"report": _variant_to_validation_report(GFVariantData.get_option_value(options, "_projection_report")),
 		"path_segments": [],
 		"active_containers": [],
 	}
 
 
+## 把允许字段或 schema 字段整理为键查找表，供字典投影过滤使用。
+## [br]
+## @api private
+## [br]
 static func _make_allowed_lookup(options: Dictionary, schema: GFDictionarySchema) -> Dictionary:
 	var allowed_fields: PackedStringArray = _to_packed_string_array(GFVariantData.get_option_value(options, "allowed_fields"))
-	if allowed_fields.is_empty() and schema != null and GFVariantData.get_option_bool(options, "schema_fields_only", false):
+	if (
+		allowed_fields.is_empty()
+		and schema != null
+		and GFVariantData.get_option_bool(
+			options,
+			"schema_fields_only",
+			false
+		)
+	):
 		allowed_fields = schema.get_field_names()
 
 	var result: Dictionary = {}
@@ -290,7 +474,15 @@ static func _make_allowed_lookup(options: Dictionary, schema: GFDictionarySchema
 	return result
 
 
-static func _rename_key(source_key: Variant, field_name: String, rename_fields: Dictionary) -> Variant:
+## 优先按字段名查找重命名配置，依次尝试 String 与 StringName 键，缺省时返回原键。
+## [br]
+## @api private
+## [br]
+static func _rename_key(
+	source_key: Variant,
+	field_name: String,
+	rename_fields: Dictionary
+) -> Variant:
 	if rename_fields.has(field_name):
 		return GFVariantData.get_option_value(rename_fields, field_name)
 	var field_key: StringName = StringName(field_name)
@@ -299,6 +491,10 @@ static func _rename_key(source_key: Variant, field_name: String, rename_fields: 
 	return source_key
 
 
+## 从选项读取 GFDictionarySchema；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 static func _read_schema(options: Dictionary) -> GFDictionarySchema:
 	var schema_value: Variant = GFVariantData.get_option_value(options, "schema")
 	if schema_value is GFDictionarySchema:
@@ -307,21 +503,36 @@ static func _read_schema(options: Dictionary) -> GFDictionarySchema:
 	return null
 
 
+## 按 schema 规范化字典，并把校验报告合并到投影报告后返回规范化字典。
+## [br]
+## @api private
+## [br]
 static func _normalize_dictionary_with_schema(
 	values: Dictionary,
 	schema: GFDictionarySchema,
 	options: Dictionary
 ) -> Dictionary:
 	var schema_options: Dictionary = {
-		"include_optional": GFVariantData.get_option_bool(options, "include_defaults", true),
+		"include_optional": GFVariantData.get_option_bool(
+			options,
+			"include_defaults",
+			true
+		),
 		"coerce": true,
 		"strip_extra_fields": false,
 		"validate_rows": true,
 		"keep_invalid_rows": true,
 		"path": GFVariantData.get_option_string(options, "path"),
-		"subject": GFVariantData.get_option_string(options, "subject", "Data projection"),
+		"subject": GFVariantData.get_option_string(
+			options,
+			"subject",
+			"Data projection"
+		),
 	}
-	var normalized: Dictionary = schema.normalize_dictionary_array([values], schema_options)
+	var normalized: Dictionary = schema.normalize_dictionary_array(
+		[values],
+		schema_options
+	)
 	var projection_report: GFValidationReport = _variant_to_validation_report(GFVariantData.get_option_value(options, "_projection_report"))
 	var schema_report: GFValidationReport = _variant_to_validation_report(GFVariantData.get_option_value(normalized, "report"))
 	if projection_report != null and schema_report != null:
@@ -334,10 +545,22 @@ static func _normalize_dictionary_with_schema(
 	return values.duplicate(true)
 
 
+## 判断键是否属于支持的纯键类型：String、StringName 或 int。
+## [br]
+## @api private
+## [br]
 static func _is_plain_key(value: Variant) -> bool:
-	return value is String or value is StringName or value is int
+	return (
+		value is String
+		or value is StringName
+		or value is int
+	)
 
 
+## 判断值是否属于此投影器明确支持的标量、几何值或 Packed 数组类型。
+## [br]
+## @api private
+## [br]
 static func _is_plain_value(value: Variant) -> bool:
 	var value_type: int = typeof(value)
 	return (
@@ -367,8 +590,16 @@ static func _is_plain_value(value: Variant) -> bool:
 	)
 
 
+## 按输出选项保留字典，或在 json_safe 模式下将其编码为 JSON 文本。
+## [br]
+## @api private
+## [br]
 static func _dictionary_to_requested_output(value: Dictionary, options: Dictionary) -> Dictionary:
-	if not GFVariantData.get_option_bool(options, "json_safe", false):
+	if not GFVariantData.get_option_bool(
+		options,
+		"json_safe",
+		false
+	):
 		return value
 	var encoded: Variant = GFVariantJsonCodec.variant_to_json_compatible(value)
 	if encoded is Dictionary:
@@ -377,6 +608,10 @@ static func _dictionary_to_requested_output(value: Dictionary, options: Dictiona
 	return {}
 
 
+## 将 PackedStringArray、普通数组或单个文本值转换为 PackedStringArray。
+## [br]
+## @api private
+## [br]
 static func _to_packed_string_array(value: Variant) -> PackedStringArray:
 	if value is PackedStringArray:
 		var packed_value: PackedStringArray = value
@@ -395,6 +630,10 @@ static func _to_packed_string_array(value: Variant) -> PackedStringArray:
 	return result
 
 
+## 检查同一容器是否已位于当前递归路径中，以识别循环引用。
+## [br]
+## @api private
+## [br]
 static func _is_container_active(value: Variant, state: Dictionary) -> bool:
 	var active_containers: Array = _get_active_containers(state)
 	for item: Variant in active_containers:
@@ -403,12 +642,20 @@ static func _is_container_active(value: Variant, state: Dictionary) -> bool:
 	return false
 
 
+## 将当前容器压入递归活动栈。
+## [br]
+## @api private
+## [br]
 static func _push_active_container(value: Variant, state: Dictionary) -> void:
 	var active_containers: Array = _get_active_containers(state)
 	active_containers.append(value)
 	state["active_containers"] = active_containers
 
 
+## 移除递归活动栈顶的容器，配对结束一次容器遍历。
+## [br]
+## @api private
+## [br]
 static func _pop_active_container(state: Dictionary) -> void:
 	var active_containers: Array = _get_active_containers(state)
 	if active_containers.is_empty():
@@ -417,8 +664,16 @@ static func _pop_active_container(state: Dictionary) -> void:
 	state["active_containers"] = active_containers
 
 
+## 从状态读取活动容器栈，不存在或类型不符时返回空数组。
+## [br]
+## @api private
+## [br]
 static func _get_active_containers(state: Dictionary) -> Array:
-	var active_value: Variant = GFVariantData.get_option_value(state, "active_containers", [])
+	var active_value: Variant = GFVariantData.get_option_value(
+		state,
+		"active_containers",
+		[]
+	)
 	if active_value is Array:
 		var active_array: Array = active_value
 		return active_array
@@ -427,6 +682,10 @@ static func _get_active_containers(state: Dictionary) -> Array:
 	return active_containers
 
 
+## 复制投影状态并在路径段列表末尾追加子项路径。
+## [br]
+## @api private
+## [br]
 static func _make_child_state(state: Dictionary, path_segment: Variant) -> Dictionary:
 	var child_state: Dictionary = state.duplicate(false)
 	var path_segments: Array = GFVariantData.get_option_array(state, "path_segments")
@@ -435,7 +694,15 @@ static func _make_child_state(state: Dictionary, path_segment: Variant) -> Dicti
 	return child_state
 
 
-static func _record_projection_issue(reason: String, value: Variant, state: Dictionary) -> void:
+## 在有效报告中记录投影警告，包含原因、路径、末端键及值类型信息。
+## [br]
+## @api private
+## [br]
+static func _record_projection_issue(
+	reason: String,
+	value: Variant,
+	state: Dictionary
+) -> void:
 	var report: GFValidationReport = _variant_to_validation_report(GFVariantData.get_option_value(state, "report"))
 	if report == null:
 		return
@@ -447,13 +714,14 @@ static func _record_projection_issue(reason: String, value: Variant, state: Dict
 		"Projection dropped a value.",
 		issue_key,
 		issue_path,
-		{
-			"reason": reason,
-			"value_type": type_string(typeof(value)),
-		}
+		{ "reason": reason, "value_type": type_string(typeof(value)), }
 	)
 
 
+## 把路径段格式化为可读路径，整数段使用方括号，其余段使用点号。
+## [br]
+## @api private
+## [br]
 static func _format_projection_path(path_segments: Array) -> String:
 	var path_text: String = ""
 	for segment: Variant in path_segments:
@@ -471,6 +739,10 @@ static func _format_projection_path(path_segments: Array) -> String:
 	return path_text
 
 
+## 仅当输入是 GFValidationReport 时返回该报告，否则返回 null。
+## [br]
+## @api private
+## [br]
 static func _variant_to_validation_report(value: Variant) -> GFValidationReport:
 	if value is GFValidationReport:
 		var report: GFValidationReport = value

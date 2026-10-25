@@ -14,14 +14,32 @@ extends RefCounted
 
 # --- 常量 ---
 
+## predicate_id 允许的最大 UTF-8 字节数。
+## [br]
+## @api private
 const _MAX_PREDICATE_ID_UTF8_BYTES: int = 128
 
 
 # --- 私有变量 ---
 
+## 注册项的稳定谓词 ID。
+## [br]
+## @api private
 var _predicate_id: StringName = &""
+
+## 参与投影判断的类型化谓词对象。
+## [br]
+## @api private
 var _predicate: GFTableRowPredicate = null
+
+## 注册项参与求值时使用的顺序值。
+## [br]
+## @api private
 var _order: int = 0
+
+## 是否将该谓词纳入投影求值。
+## [br]
+## @api private
 var _enabled: bool = true
 
 
@@ -65,9 +83,7 @@ static func create(
 ## @param registration: 待隔离的注册值。
 ## [br]
 ## @return 纯 GFTableRowPredicateRegistration；输入为空时返回 null。
-static func snapshot_for_framework(
-	registration: GFTableRowPredicateRegistration
-) -> GFTableRowPredicateRegistration:
+static func snapshot_for_framework(registration: GFTableRowPredicateRegistration) -> GFTableRowPredicateRegistration:
 	if registration == null or not is_instance_valid(registration):
 		return null
 	return create(
@@ -155,8 +171,12 @@ func validate_registration() -> Dictionary:
 			"Table row predicate registration requires a predicate instance.",
 			{ "path": "predicate" }
 		)
-	return GFValidationReportDictionary.finalize_report(report, "Table row predicate registration", {
-		"include_issue_count": true,
-		"fallback_action": "Review the first table row predicate registration issue.",
-		"no_action": "Table row predicate registration is valid.",
-	})
+	return GFValidationReportDictionary.finalize_report(
+		report,
+		"Table row predicate registration",
+		{
+			"include_issue_count": true,
+			"fallback_action": "Review the first table row predicate registration issue.",
+			"no_action": "Table row predicate registration is valid.",
+		}
+	)

@@ -84,12 +84,32 @@ func run_suite(suite: GFValidationSuiteBase, options: Dictionary = {}) -> GFVali
 
 	validation_started.emit(suite.suite_id)
 	var context: Dictionary = _make_base_context(suite, options)
-	var targets: Array = GFVariantData.as_array(GFVariantData.get_option_value(options, "targets", []))
-	_run_targets_into(report, suite, targets, context)
+	var targets: Array = GFVariantData.as_array(
+		GFVariantData.get_option_value(
+			options,
+			"targets",
+			[]
+		)
+	)
+	_run_targets_into(
+		report,
+		suite,
+		targets,
+		context
+	)
 
 	var paths: PackedStringArray = _resolve_paths(suite, options)
-	_run_paths_into(report, suite, paths, context)
-	if GFVariantData.get_option_bool(options, "treat_warnings_as_errors", suite.treat_warnings_as_errors):
+	_run_paths_into(
+		report,
+		suite,
+		paths,
+		context
+	)
+	if GFVariantData.get_option_bool(
+		options,
+		"treat_warnings_as_errors",
+		suite.treat_warnings_as_errors
+	):
 		var _promoted_report: RefCounted = report.promote_warnings_to_errors()
 
 	validation_finished.emit(report)
@@ -150,9 +170,17 @@ func run_paths(
 
 # --- 私有/辅助方法 ---
 
+## 按选项、套件 ID 和默认主题创建结果报告，并附带套件元数据。
+## [br]
+## @api private
+## [br]
 func _make_report(suite: GFValidationSuiteBase, options: Dictionary) -> GFValidationReport:
 	var subject: String = GFVariantData.get_option_string(options, "subject")
-	if subject.is_empty() and suite != null and suite.suite_id != &"":
+	if (
+		subject.is_empty()
+		and suite != null
+		and suite.suite_id != &""
+	):
 		subject = String(suite.suite_id)
 	if subject.is_empty():
 		subject = "GFValidationRunner"
@@ -165,9 +193,19 @@ func _make_report(suite: GFValidationSuiteBase, options: Dictionary) -> GFValida
 	return GFValidationReport.new(subject, metadata)
 
 
+## 复制调用方上下文并注入当前套件实例及 suite_id。
+## [br]
+## @api private
+## [br]
 func _make_base_context(suite: GFValidationSuiteBase, options: Dictionary) -> Dictionary:
 	var context: Dictionary = {}
-	var custom_context: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(options, "context", {}))
+	var custom_context: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			options,
+			"context",
+			{}
+		)
+	)
 	if not custom_context.is_empty():
 		context = custom_context.duplicate(true)
 	context["suite"] = suite
@@ -175,6 +213,10 @@ func _make_base_context(suite: GFValidationSuiteBase, options: Dictionary) -> Di
 	return context
 
 
+## 优先复制显式 PackedStringArray 或 Array 路径，否则从套件收集路径。
+## [br]
+## @api private
+## [br]
 func _resolve_paths(suite: GFValidationSuiteBase, options: Dictionary) -> PackedStringArray:
 	var explicit_paths: Variant = GFVariantData.get_option_value(options, "paths")
 	if explicit_paths is PackedStringArray:
@@ -184,11 +226,18 @@ func _resolve_paths(suite: GFValidationSuiteBase, options: Dictionary) -> Packed
 		var result: PackedStringArray = PackedStringArray()
 		var path_values: Array = explicit_paths
 		for path_variant: Variant in path_values:
-			_append_packed_string(result, GFVariantData.to_text(path_variant))
+			_append_packed_string(
+				result,
+				GFVariantData.to_text(path_variant)
+			)
 		return result
 	return suite.collect_paths()
 
 
+## 逐个验证目标、合并目标报告并发出 target_validated 信号。
+## [br]
+## @api private
+## [br]
 func _run_targets_into(
 	report: GFValidationReport,
 	suite: GFValidationSuiteBase,
@@ -199,12 +248,23 @@ func _run_targets_into(
 	for target: Variant in targets:
 		var context: Dictionary = base_context.duplicate(true)
 		context["target_index"] = index
-		var target_report: GFValidationReport = _validate_target(target, suite, context)
+		var target_report: GFValidationReport = _validate_target(
+			target,
+			suite,
+			context
+		)
 		_merge_report(report, target_report)
-		target_validated.emit(_make_target_id(target, context), target_report)
+		target_validated.emit(
+			_make_target_id(target, context),
+			target_report
+		)
 		index += 1
 
 
+## 仅对套件匹配的路径调用路径验证流程。
+## [br]
+## @api private
+## [br]
 func _run_paths_into(
 	report: GFValidationReport,
 	suite: GFValidationSuiteBase,
@@ -214,9 +274,18 @@ func _run_paths_into(
 	for path: String in paths:
 		if not suite.matches_path(path):
 			continue
-		_validate_path_into(report, suite, path, base_context)
+		_validate_path_into(
+			report,
+			suite,
+			path,
+			base_context
+		)
 
 
+## 检查资源路径、加载并验证资源；按配置再验证 PackedScene 实例。
+## [br]
+## @api private
+## [br]
 func _validate_path_into(
 	report: GFValidationReport,
 	suite: GFValidationSuiteBase,
@@ -224,26 +293,50 @@ func _validate_path_into(
 	base_context: Dictionary
 ) -> void:
 	if path.strip_edges().is_empty() or not ResourceLoader.exists(path):
-		var _missing_issue: RefCounted = report.add_error(&"resource_missing", "Resource path does not exist.", null, path)
+		var _missing_issue: RefCounted = report.add_error(
+			&"resource_missing",
+			"Resource path does not exist.",
+			null,
+			path
+		)
 		return
 
 	var resource: Resource = load(path)
 	if resource == null:
-		var _load_issue: RefCounted = report.add_error(&"resource_load_failed", "Resource could not be loaded.", null, path)
+		var _load_issue: RefCounted = report.add_error(
+			&"resource_load_failed",
+			"Resource could not be loaded.",
+			null,
+			path
+		)
 		return
 
 	var resource_context: Dictionary = base_context.duplicate(true)
 	resource_context["path"] = path
 	resource_context["subject"] = path
-	var resource_report: GFValidationReport = _validate_target(resource, suite, resource_context)
+	var resource_report: GFValidationReport = _validate_target(
+		resource,
+		suite,
+		resource_context
+	)
 	_merge_report(report, resource_report)
 	target_validated.emit(path, resource_report)
 
 	if validate_scene_instances and resource is PackedScene:
 		var packed_scene: PackedScene = resource
-		_validate_scene_instance_into(report, suite, packed_scene, path, base_context)
+		_validate_scene_instance_into(
+			report,
+			suite,
+			packed_scene,
+			path,
+			base_context
+		)
 
 
+## 实例化 PackedScene 的编辑器禁用状态根节点并验证，按选项释放实例。
+## [br]
+## @api private
+## [br]
 func _validate_scene_instance_into(
 	report: GFValidationReport,
 	suite: GFValidationSuiteBase,
@@ -253,35 +346,64 @@ func _validate_scene_instance_into(
 ) -> void:
 	var root: Node = packed_scene.instantiate(PackedScene.GEN_EDIT_STATE_DISABLED)
 	if root == null:
-		var _scene_issue: RefCounted = report.add_error(&"scene_instantiation_failed", "Scene could not be instantiated.", null, path)
+		var _scene_issue: RefCounted = report.add_error(
+			&"scene_instantiation_failed",
+			"Scene could not be instantiated.",
+			null,
+			path
+		)
 		return
 
 	var context: Dictionary = base_context.duplicate(true)
 	context["path"] = path
 	context["scene_path"] = path
 	context["subject"] = "%s#root" % path
-	var scene_report: GFValidationReport = _validate_target(root, suite, context)
+	var scene_report: GFValidationReport = _validate_target(
+		root,
+		suite,
+		context
+	)
 	_merge_report(report, scene_report)
-	target_validated.emit("%s#root" % path, scene_report)
+	target_validated.emit(
+		"%s#root" % path,
+		scene_report
+	)
 	if free_instantiated_scenes:
 		root.free()
 
 
+## 为目标创建报告并运行套件中每个启用的非空规则。
+## [br]
+## @api private
+## [br]
 func _validate_target(
 	target: Variant,
 	suite: GFValidationSuiteBase,
 	base_context: Dictionary
 ) -> GFValidationReport:
-	var target_report: GFValidationReport = GFValidationReport.new(GFVariantData.get_option_string(base_context, "subject", _make_target_id(target, base_context)))
+	var target_report: GFValidationReport = GFValidationReport.new(
+		GFVariantData.get_option_string(
+			base_context,
+			"subject",
+			_make_target_id(target, base_context)
+		)
+	)
 	for rule: GFValidationRuleBase in suite.get_enabled_rules():
 		if rule == null:
 			continue
 		var context: Dictionary = base_context.duplicate(true)
 		context["rule_id"] = rule.rule_id
-		_merge_report(target_report, rule.validate(target, context))
+		_merge_report(
+			target_report,
+			rule.validate(target, context)
+		)
 	return target_report
 
 
+## 优先使用上下文路径，再按 Node、Resource 或通用文本生成目标标识。
+## [br]
+## @api private
+## [br]
 func _make_target_id(target: Variant, context: Dictionary) -> String:
 	var path: String = GFVariantData.get_option_string(context, "path")
 	if not path.is_empty():
@@ -295,10 +417,18 @@ func _make_target_id(target: Variant, context: Dictionary) -> String:
 	return str(target)
 
 
+## 把来源报告合并到目标报告。
+## [br]
+## @api private
+## [br]
 func _merge_report(target_report: GFValidationReport, source_report: Variant) -> void:
 	var _merged_report: RefCounted = target_report.merge(source_report)
 
 
+## 向 PackedStringArray 追加一段文本。
+## [br]
+## @api private
+## [br]
 static func _append_packed_string(target: PackedStringArray, value: String) -> void:
 	var appended: bool = target.append(value)
 	if appended:

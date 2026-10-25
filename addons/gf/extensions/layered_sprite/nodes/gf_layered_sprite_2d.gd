@@ -120,24 +120,82 @@ const MAX_FRAME_ADVANCES_PER_TICK: int = 4096
 ## @since 11.0.0
 const MAX_SPEED_SCALE: float = 1024.0
 
+## 层、变体和动画标识允许的最大字符数。
+## [br]
+## @api private
 const _MAX_ID_LENGTH: int = 128
 
 
 # --- 私有变量 ---
 
+## 保存复制后的公共动画时间轴帧拓扑。
+## [br]
+## @api private
 var _timeline_frames: SpriteFrames = null
+
+## 按名称排序的动画 ID 列表。
+## [br]
+## @api private
 var _animation_names: Array[StringName] = []
+
+## 按绘制顺序保存图层及其变体帧和绘制属性。
+## [br]
+## @api private
 var _layer_states: Array[Dictionary] = []
+
+## 按图层 ID 索引图层状态。
+## [br]
+## @api private
 var _layers_by_id: Dictionary = {}
+
+## 当前播放动画 ID。
+## [br]
+## @api private
 var _current_animation: StringName = &""
+
+## 当前时间轴帧索引。
+## [br]
+## @api private
 var _current_frame: int = 0
+
+## 当前帧内的播放进度。
+## [br]
+## @api private
 var _frame_progress: float = 0.0
+
+## 播放速度倍率，负值表示倒序推进。
+## [br]
+## @api private
 var _speed_scale: float = 1.0
+
+## 标记节点是否正在推进播放。
+## [br]
+## @api private
 var _playing: bool = false
+
+## 标记配置替换后是否可恢复此前播放游标。
+## [br]
+## @api private
 var _resume_cursor_available: bool = false
+
+## 阻止配置替换期间的运行时修改重入。
+## [br]
+## @api private
 var _configuration_in_progress: bool = false
+
+## 标记当前帧身份变更的递增代数。
+## [br]
+## @api private
 var _frame_identity_generation: int = 0
+
+## 标记播放状态变更的递增代数。
+## [br]
+## @api private
 var _state_generation: int = 0
+
+## 保存最近一次被拒绝配置或操作的原因码。
+## [br]
+## @api private
 var _last_rejection_reason: StringName = &""
 
 
@@ -155,7 +213,11 @@ func _draw() -> void:
 	if _timeline_frames == null or _current_animation == &"":
 		return
 	for layer_state: Dictionary in _layer_states:
-		if not GFVariantData.get_option_bool(layer_state, "visible", true):
+		if not GFVariantData.get_option_bool(
+			layer_state,
+			"visible",
+			true
+		):
 			continue
 		var variants: Dictionary = GFVariantData.as_dictionary(layer_state.get("variants"))
 		var variant_id: StringName = GFVariantData.get_option_string_name(layer_state, "variant_id")
@@ -175,7 +237,11 @@ func _draw() -> void:
 		var tint_value: Variant = layer_state.get("modulate", Color.WHITE)
 		if tint_value is Color:
 			tint = tint_value
-		draw_texture(texture, offset - texture.get_size() * 0.5, tint)
+		draw_texture(
+			texture,
+			offset - texture.get_size() * 0.5,
+			tint
+		)
 
 
 # --- 公共方法 ---
@@ -321,20 +387,18 @@ func play(
 	var animation_changed_value: bool = previous_animation != animation
 	_current_animation = animation
 	_speed_scale = speed_scale
-	if animation_changed_value or from_end or not _resume_cursor_available:
-		_current_frame = (
-			_timeline_frames.get_frame_count(animation) - 1
-			if from_end or speed_scale < 0.0
-			else 0
-		)
+	if (
+		animation_changed_value
+		or from_end
+		or not _resume_cursor_available
+	):
+		_current_frame = (_timeline_frames.get_frame_count(animation) - 1 if from_end or speed_scale < 0.0 else 0)
 		_frame_progress = 1.0 if from_end or speed_scale < 0.0 else 0.0
 	_playing = true
 	_resume_cursor_available = true
 	_last_rejection_reason = &""
 	_bump_state_generation()
-	var frame_identity_changed: bool = (
-		previous_animation != _current_animation or previous_frame != _current_frame
-	)
+	var frame_identity_changed: bool = previous_animation != _current_animation or previous_frame != _current_frame
 	if frame_identity_changed:
 		_bump_frame_identity_generation()
 	var committed_identity_generation: int = _frame_identity_generation
@@ -383,7 +447,11 @@ func stop(reset_to_start: bool = true) -> void:
 	_resume_cursor_available = false
 	_last_rejection_reason = &""
 	set_process(false)
-	if reset_to_start and _timeline_frames != null and _current_animation != &"":
+	if (
+		reset_to_start
+		and _timeline_frames != null
+		and _current_animation != &""
+	):
 		_current_frame = 0
 		_frame_progress = 0.0
 		queue_redraw()
@@ -409,7 +477,11 @@ func seek(frame: int, frame_progress: float = 0.0) -> bool:
 		return _reject(&"not_configured")
 	if frame < 0 or frame >= _timeline_frames.get_frame_count(_current_animation):
 		return _reject(&"frame_out_of_range")
-	if not _is_finite_float(frame_progress) or frame_progress < 0.0 or frame_progress > 1.0:
+	if (
+		not _is_finite_float(frame_progress)
+		or frame_progress < 0.0
+		or frame_progress > 1.0
+	):
 		return _reject(&"invalid_frame_progress")
 	var changed: bool = _current_frame != frame
 	_current_frame = frame
@@ -454,23 +526,19 @@ func advance(delta_seconds: float) -> bool:
 	while remaining_units > 0.0 and _playing:
 		if advances >= MAX_FRAME_ADVANCES_PER_TICK:
 			return _reject(&"frame_advance_limit")
-		var frame_duration: float = _timeline_frames.get_frame_duration(
-			_current_animation,
-			_current_frame
-		)
+		var frame_duration: float = _timeline_frames.get_frame_duration(_current_animation, _current_frame)
 		if not _is_finite_float(frame_duration) or frame_duration <= 0.0:
 			return _reject(&"invalid_frame_duration")
-		var distance: float = (
-			frame_duration * (1.0 - _frame_progress)
-			if _speed_scale > 0.0
-			else frame_duration * _frame_progress
-		)
+		var distance: float = (frame_duration * (1.0 - _frame_progress) if _speed_scale > 0.0 else frame_duration * _frame_progress)
 		if remaining_units < distance:
 			var progress_delta: float = remaining_units / frame_duration
 			_frame_progress += progress_delta if _speed_scale > 0.0 else -progress_delta
 			remaining_units = 0.0
 			break
-		remaining_units = maxf(remaining_units - distance, 0.0)
+		remaining_units = maxf(
+			remaining_units - distance,
+			0.0
+		)
 		var crossed_boundary: bool = _advance_frame_boundary(_speed_scale > 0.0)
 		advances += 1
 		if _state_generation != playback_generation:
@@ -661,6 +729,9 @@ func get_last_rejection_reason() -> StringName:
 
 # --- 私有/辅助方法 ---
 
+## 验证定义及资源数量、标识、拓扑、绘制数据后复制时间轴和图层状态；失败时记录拒绝原因。
+## [br]
+## @api private
 func _build_configuration_snapshot(definition: GFLayeredSpriteDefinition) -> Dictionary:
 	if definition == null or definition.timeline_frames == null:
 		_set_rejection_reason(&"missing_timeline")
@@ -686,13 +757,21 @@ func _build_configuration_snapshot(definition: GFLayeredSpriteDefinition) -> Dic
 		return {}
 
 	var texture_ids: Dictionary = {}
-	if not _track_unique_textures(timeline_source, animation_names, texture_ids):
+	if not _track_unique_textures(
+		timeline_source,
+		animation_names,
+		texture_ids
+	):
 		return {}
 	var layer_ids: Dictionary = {}
 	var layer_plans: Array[Dictionary] = []
 	for source_index: int in range(definition.layers.size()):
 		var layer: GFLayeredSpriteLayerDefinition = definition.layers[source_index]
-		if layer == null or not _is_valid_id(layer.layer_id) or layer_ids.has(layer.layer_id):
+		if (
+			layer == null
+			or not _is_valid_id(layer.layer_id)
+			or layer_ids.has(layer.layer_id)
+		):
 			_set_rejection_reason(&"invalid_layer_id")
 			return {}
 		if layer.variants.is_empty() or layer.variants.size() > MAX_VARIANTS_PER_LAYER:
@@ -728,27 +807,30 @@ func _build_configuration_snapshot(definition: GFLayeredSpriteDefinition) -> Dic
 				if total_frame_references > MAX_TOTAL_FRAME_REFERENCES:
 					_set_rejection_reason(&"total_frame_reference_limit")
 					return {}
-			if not _track_unique_textures(variant.sprite_frames, animation_names, texture_ids):
+			if not _track_unique_textures(
+				variant.sprite_frames,
+				animation_names,
+				texture_ids
+			):
 				return {}
 			variant_ids[variant.variant_id] = true
-			variant_plans.append({
-				"variant_id": variant.variant_id,
-				"source_frames": variant.sprite_frames,
-			})
+			variant_plans.append({ "variant_id": variant.variant_id, "source_frames": variant.sprite_frames, })
 		if not variant_ids.has(layer.default_variant_id):
 			_set_rejection_reason(&"missing_default_variant")
 			return {}
 		layer_ids[layer.layer_id] = true
-		layer_plans.append({
-			"layer_id": layer.layer_id,
-			"variant_id": layer.default_variant_id,
-			"variant_plans": variant_plans,
-			"offset": layer.offset,
-			"modulate": layer.modulate,
-			"visible": layer.visible,
-			"draw_order": layer.draw_order,
-			"source_index": source_index,
-		})
+		layer_plans.append(
+			{
+				"layer_id": layer.layer_id,
+				"variant_id": layer.default_variant_id,
+				"variant_plans": variant_plans,
+				"offset": layer.offset,
+				"modulate": layer.modulate,
+				"visible": layer.visible,
+				"draw_order": layer.draw_order,
+				"source_index": source_index,
+			}
+		)
 	var default_animation: StringName = definition.default_animation
 	if default_animation == &"":
 		default_animation = animation_names[0]
@@ -781,19 +863,23 @@ func _build_configuration_snapshot(definition: GFLayeredSpriteDefinition) -> Dic
 			if frames_copy == null:
 				_set_rejection_reason(&"variant_snapshot_failed")
 				return {}
-			variant_frames[
-				GFVariantData.get_option_string_name(variant_plan, "variant_id")
-			] = frames_copy
-		layer_states.append({
-			"layer_id": GFVariantData.get_option_string_name(layer_plan, "layer_id"),
-			"variant_id": GFVariantData.get_option_string_name(layer_plan, "variant_id"),
-			"variants": variant_frames,
-			"offset": GFVariantData.to_vector2(layer_plan.get("offset", Vector2.ZERO)),
-			"modulate": layer_plan.get("modulate", Color.WHITE),
-			"visible": GFVariantData.get_option_bool(layer_plan, "visible", true),
-			"draw_order": GFVariantData.get_option_int(layer_plan, "draw_order"),
-			"source_index": GFVariantData.get_option_int(layer_plan, "source_index"),
-		})
+			variant_frames[GFVariantData.get_option_string_name(variant_plan, "variant_id")] = frames_copy
+		layer_states.append(
+			{
+				"layer_id": GFVariantData.get_option_string_name(layer_plan, "layer_id"),
+				"variant_id": GFVariantData.get_option_string_name(layer_plan, "variant_id"),
+				"variants": variant_frames,
+				"offset": GFVariantData.to_vector2(layer_plan.get("offset", Vector2.ZERO)),
+				"modulate": layer_plan.get("modulate", Color.WHITE),
+				"visible": GFVariantData.get_option_bool(
+					layer_plan,
+					"visible",
+					true
+				),
+				"draw_order": GFVariantData.get_option_int(layer_plan, "draw_order"),
+				"source_index": GFVariantData.get_option_int(layer_plan, "source_index"),
+			}
+		)
 	layer_states.sort_custom(_sort_layer_state)
 	return {
 		"timeline_frames": timeline_copy,
@@ -803,6 +889,9 @@ func _build_configuration_snapshot(definition: GFLayeredSpriteDefinition) -> Dic
 	}
 
 
+## 统计指定动画帧引用的唯一纹理，超出上限时记录原因并返回 false。
+## [br]
+## @api private
 func _track_unique_textures(
 	frames: SpriteFrames,
 	animation_names: Array[StringName],
@@ -821,12 +910,19 @@ func _track_unique_textures(
 	return true
 
 
+## 在帧拓扑匹配且通过校验时复制动画名称、速度、循环配置和帧时长。
+## [br]
+## @api private
 func _copy_frame_topology(
 	texture_source: SpriteFrames,
 	timeline_source: SpriteFrames,
 	animation_names: Array[StringName]
 ) -> SpriteFrames:
-	if not _matches_frame_topology(texture_source, timeline_source, animation_names):
+	if not _matches_frame_topology(
+		texture_source,
+		timeline_source,
+		animation_names
+	):
 		return null
 	if not _validate_frame_topology(timeline_source, animation_names):
 		return null
@@ -853,6 +949,9 @@ func _copy_frame_topology(
 	return result
 
 
+## 检查动画 ID、帧数、动画速度和各帧时长是否有效。
+## [br]
+## @api private
 func _validate_frame_topology(frames: SpriteFrames, animation_names: Array[StringName]) -> bool:
 	for animation_name: StringName in animation_names:
 		if not _is_valid_id(animation_name):
@@ -874,6 +973,9 @@ func _validate_frame_topology(frames: SpriteFrames, animation_names: Array[Strin
 	return true
 
 
+## 检查候选 SpriteFrames 的动画集合和各动画帧数是否与时间轴一致。
+## [br]
+## @api private
 func _matches_frame_topology(
 	frames: SpriteFrames,
 	timeline_frames: SpriteFrames,
@@ -894,6 +996,9 @@ func _matches_frame_topology(
 	return true
 
 
+## 推进或倒退一个帧边界，处理循环、播放结束、信号和重绘状态。
+## [br]
+## @api private
 func _advance_frame_boundary(forward: bool) -> bool:
 	var frame_count: int = _timeline_frames.get_frame_count(_current_animation)
 	var previous_frame: int = _current_frame
@@ -923,26 +1028,39 @@ func _advance_frame_boundary(forward: bool) -> bool:
 	return false
 
 
+## 按 draw_order 排序图层，同序时保持源定义顺序。
+## [br]
+## @api private
 func _sort_layer_state(left: Dictionary, right: Dictionary) -> bool:
 	var left_order: int = GFVariantData.get_option_int(left, "draw_order")
 	var right_order: int = GFVariantData.get_option_int(right, "draw_order")
 	if left_order == right_order:
-		return GFVariantData.get_option_int(left, "source_index") < GFVariantData.get_option_int(
-			right,
-			"source_index"
-		)
+		return (GFVariantData.get_option_int(left, "source_index") < (GFVariantData.get_option_int(right, "source_index")))
 	return left_order < right_order
 
 
+## 检查标识非空、长度未超限且没有首尾空白。
+## [br]
+## @api private
 func _is_valid_id(value: StringName) -> bool:
 	var text: String = String(value)
-	return not text.is_empty() and text.length() <= _MAX_ID_LENGTH and text == text.strip_edges()
+	return (
+		not text.is_empty()
+		and text.length() <= _MAX_ID_LENGTH
+		and text == text.strip_edges()
+	)
 
 
+## 检查 Vector2 两个分量是否有限。
+## [br]
+## @api private
 func _is_finite_vector2(value: Vector2) -> bool:
 	return _is_finite_float(value.x) and _is_finite_float(value.y)
 
 
+## 检查 Color 四个分量是否有限。
+## [br]
+## @api private
 func _is_finite_color(value: Color) -> bool:
 	return (
 		_is_finite_float(value.r)
@@ -952,22 +1070,37 @@ func _is_finite_color(value: Color) -> bool:
 	)
 
 
+## 检查浮点数既不是 NaN 也不是无穷大。
+## [br]
+## @api private
 func _is_finite_float(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)
 
 
+## 递增播放状态代数。
+## [br]
+## @api private
 func _bump_state_generation() -> void:
 	_state_generation += 1
 
 
+## 递增当前帧身份代数。
+## [br]
+## @api private
 func _bump_frame_identity_generation() -> void:
 	_frame_identity_generation += 1
 
 
+## 记录拒绝原因并返回 false。
+## [br]
+## @api private
 func _reject(reason: StringName) -> bool:
 	_set_rejection_reason(reason)
 	return false
 
 
+## 保存最近一次操作的拒绝原因码。
+## [br]
+## @api private
 func _set_rejection_reason(reason: StringName) -> void:
 	_last_rejection_reason = reason

@@ -819,7 +819,9 @@ func _on_game_ready_data_received(data: GameReadyData) -> void:
 	_connect_signals()
 
 	if is_instance_valid(_loaded_bookmark_data):
-		game_board.restore_from_snapshot(_loaded_bookmark_data.board_snapshot)
+		await game_board.restore_from_snapshot(_loaded_bookmark_data.board_snapshot)
+		if _is_cleaned_up or not is_instance_valid(game_board):
+			return
 		if is_instance_valid(_game_flow_system):
 			_game_flow_system.enter_playing_state()
 			_game_flow_system.sync_bookmark_baseline_state()

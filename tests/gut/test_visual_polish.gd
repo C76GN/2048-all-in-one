@@ -2680,6 +2680,9 @@ func test_target_reached_menu_summary_uses_status_model() -> void:
 func test_target_reached_menu_buttons_emit_flow_events() -> void:
 	var architecture: GFArchitecture = GFArchitecture.new()
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var ui_router: GFUIRouterUtility = GFUIRouterUtility.new()
 	await architecture.register_utility(GFUIUtility, ui_utility)
 	await architecture.register_utility(GFUIRouterUtility, ui_router)
@@ -2702,14 +2705,11 @@ func test_target_reached_menu_buttons_emit_flow_events() -> void:
 		GFEventListener.from_callable(func(_payload: Variant) -> void: emitted_events[&"main_menu"] = GFVariantData.to_int(emitted_events.get(&"main_menu", 0), 0) + 1, 1)
 	)
 
-	var context: TestArchitectureContext = TestArchitectureContext.new()
-	context.test_architecture = architecture
-	add_child_autoqfree(context)
 	await get_tree().process_frame
 	var popup_root: CanvasLayer = ui_utility.get_layer_root(GFUIUtility.Layer.POPUP)
 	assert_true(is_instance_valid(popup_root), "GFUIUtility 应创建弹层根节点。")
 	if is_instance_valid(popup_root):
-		popup_root.reparent(context)
+		assert_true(_ui_context.is_ancestor_of(popup_root))
 
 	var target_route: GFUIRoute = GFUIRoute.new()
 	target_route.route_id = &"target_reached_menu"
@@ -2874,6 +2874,9 @@ func test_board_feedback_utility_orchestrates_gf_shake_and_background_feedback()
 func test_celebration_vfx_utility_spawns_bounded_confetti_emitter() -> void:
 	var architecture: GFArchitecture = GFArchitecture.new()
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var shader_parameters: GFShaderParameterUtility = GFShaderParameterUtility.new()
 	var timer_utility: GFTimerUtility = GFTimerUtility.new()
 	var clock_utility: GameClockUtility = GameClockUtility.new()

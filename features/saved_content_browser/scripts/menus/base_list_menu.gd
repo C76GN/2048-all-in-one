@@ -1005,7 +1005,7 @@ func _unbind_virtual_list_item(
 	item_control.remove_meta(GFRepeaterBinder.META_INDEX)
 	if item_control is BaseListMenuItem:
 		var list_item: BaseListMenuItem = item_control
-		list_item.on_gf_pool_release()
+		list_item.reset_for_reuse()
 
 
 func _get_virtual_list_item_identity(item_index: int) -> Variant:

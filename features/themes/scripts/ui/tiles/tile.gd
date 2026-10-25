@@ -73,6 +73,10 @@ func _ready() -> void:
 	_configure_pivots()
 
 
+func _exit_tree() -> void:
+	reset_animation_state()
+
+
 # --- 公共方法 ---
 
 ## 初始化或更新方块的状态和外观。
@@ -130,20 +134,22 @@ func reset_animation_state() -> void:
 	scale = Vector2.ONE
 	rotation_degrees = 0
 	modulate = Color.WHITE
-	background.modulate = Color.WHITE
-	pattern_overlay.modulate = Color.WHITE
-	value_label.modulate = Color.WHITE
-	value_label.scale = Vector2.ONE
+	# prepare 在首次入树前调用，@onready 子节点引用此时尚未建立。
+	if is_instance_valid(background):
+		background.modulate = Color.WHITE
+	if is_instance_valid(pattern_overlay):
+		pattern_overlay.modulate = Color.WHITE
+	if is_instance_valid(value_label):
+		value_label.modulate = Color.WHITE
+		value_label.scale = Vector2.ONE
 
 
-## GFObjectPoolUtility 取出节点时调用，确保复用节点没有残留 Tween。
-func on_gf_pool_acquire() -> void:
+## 每次借用入树前清理上轮状态；节点离树与项目归还路径负责停止动画。
+## @param _context: 当前借用不需要附加初始化数据。
+func on_gf_pool_prepare(_context: Dictionary) -> Error:
 	reset_animation_state()
-
-
-## GFObjectPoolUtility 归还节点时调用，确保节点进入池前已停止动画。
-func on_gf_pool_release() -> void:
-	reset_animation_state()
+	visible = true
+	return OK
 
 
 ## 播放方块生成时的动画（短促放大出现）。

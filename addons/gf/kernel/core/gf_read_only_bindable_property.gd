@@ -14,7 +14,14 @@ extends GFBindableProperty
 
 # --- 常量 ---
 
-const _READ_ONLY_ERROR: String = "[GFReadOnlyBindableProperty] 当前属性为只读视图，请通过宿主对象修改其值。"
+## 只读视图被调用写入接口时发出的错误文本。
+## [br]
+## @api private
+const _READ_ONLY_ERROR: String = ("[GFReadOnlyBindableProperty][read_only_bindable_property.read_only] This property is a read-only view; modify its value through the owning object.")
+
+## 深拷贝 Array 与 Dictionary 读取结果的 Variant 辅助脚本。
+## [br]
+## @api private
 const _READ_ONLY_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
 
 
@@ -24,12 +31,11 @@ const _READ_ONLY_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param default_value: 属性的初始值。
 ## [br]
-## @schema default_value {
-##   "type": "Variant",
-##   "description": "属性的初始值。"
-## }
+## @schema default_value: {"type": "Variant", "description": "属性的初始值。"}
 func _init(default_value: Variant = null) -> void:
 	super._init(default_value)
 
@@ -47,19 +53,21 @@ func _init(default_value: Variant = null) -> void:
 ## [br]
 ## @schema return: Variant current read-only value; Array and Dictionary values are returned as deep copies.
 func get_value() -> Variant:
-	return _READ_ONLY_VARIANT_ACCESS_SCRIPT.duplicate_collection(super.get_value(), true)
+	return _READ_ONLY_VARIANT_ACCESS_SCRIPT.duplicate_collection(
+		super.get_value(),
+		true
+	)
 
 
 ## 只读视图不允许外部直接写入值。
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _new_value: 调用方尝试写入的新值。
 ## [br]
-## @schema _new_value {
-##   "type": "Variant",
-##   "description": "调用方尝试写入的新值。"
-## }
+## @schema _new_value: {"type": "Variant", "description": "调用方尝试写入的新值。"}
 func set_value(_new_value: Variant) -> void:
 	push_error(_READ_ONLY_ERROR)
 
@@ -80,14 +88,13 @@ func mutate(_mutator: Callable) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _item: 调用方尝试追加的元素。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _item {
-##   "type": "Variant",
-##   "description": "调用方尝试追加的元素。"
-## }
+## @schema _item: {"type": "Variant", "description": "调用方尝试追加的元素。"}
 func append_to_array(_item: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -97,14 +104,13 @@ func append_to_array(_item: Variant) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _items: 调用方尝试追加的元素列表。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _items {
-##   "type": "Array",
-##   "description": "调用方尝试追加的元素列表。"
-## }
+## @schema _items: {"type": "Array", "description": "调用方尝试追加的元素列表。"}
 func append_array(_items: Array) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -114,14 +120,13 @@ func append_array(_items: Array) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _item: 调用方尝试删除的元素。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _item {
-##   "type": "Variant",
-##   "description": "调用方尝试删除的元素。"
-## }
+## @schema _item: {"type": "Variant", "description": "调用方尝试删除的元素。"}
 func erase_from_array(_item: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -131,21 +136,17 @@ func erase_from_array(_item: Variant) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _key: 调用方尝试设置的键。
 ## [br]
 ## @param _new_value: 调用方尝试设置的新值。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _key {
-##   "type": "Variant",
-##   "description": "调用方尝试设置的键。"
-## }
+## @schema _key: {"type": "Variant", "description": "调用方尝试设置的键。"}
 ## [br]
-## @schema _new_value {
-##   "type": "Variant",
-##   "description": "调用方尝试设置的新值。"
-## }
+## @schema _new_value: {"type": "Variant", "description": "调用方尝试设置的新值。"}
 func set_dictionary_value(_key: Variant, _new_value: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -155,14 +156,13 @@ func set_dictionary_value(_key: Variant, _new_value: Variant) -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param _key: 调用方尝试删除的键。
 ## [br]
 ## @return 始终返回 false。
 ## [br]
-## @schema _key {
-##   "type": "Variant",
-##   "description": "调用方尝试删除的键。"
-## }
+## @schema _key: {"type": "Variant", "description": "调用方尝试删除的键。"}
 func erase_dictionary_key(_key: Variant) -> bool:
 	push_error(_READ_ONLY_ERROR)
 	return false
@@ -178,7 +178,14 @@ func clear_collection() -> bool:
 	return false
 
 
-# --- 私有/辅助方法 ---
+# --- 框架内部方法 ---
 
+## 供持有该只读视图的框架对象更新底层值，沿用基类的变化通知；此入口不执行调用者身份校验。
+## [br]
+## @api framework_internal
+## [br]
+## @param new_value: 所有者计算出的新值。
+## [br]
+## @schema new_value: {"type":"Variant","description":"类型由创建该属性的框架对象约定，按基类 set_value 语义写入。"}
 func _set_value_from_owner(new_value: Variant) -> void:
 	super.set_value(new_value)

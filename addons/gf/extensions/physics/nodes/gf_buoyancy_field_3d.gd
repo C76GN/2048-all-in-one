@@ -22,6 +22,10 @@ extends Node3D
 ## @since 9.0.0
 const FIELD_GROUP: StringName = &"gf_buoyancy_field_3d"
 
+## 提供浸没与浮力计算的数学脚本。
+## [br]
+## @api private
+## [br]
 const _BUOYANCY_MATH_SCRIPT = preload("res://addons/gf/extensions/physics/core/gf_buoyancy_math_3d.gd")
 
 
@@ -57,7 +61,10 @@ const _BUOYANCY_MATH_SCRIPT = preload("res://addons/gf/extensions/physics/core/g
 ## @since 9.0.0
 @export var fluid_density: float = 1000.0:
 	set(value):
-		fluid_density = maxf(_finite_float_or(value, 0.0), 0.0)
+		fluid_density = maxf(
+			_finite_float_or(value, 0.0),
+			0.0
+		)
 
 ## 默认世界空间流体速度。
 ## [br]
@@ -75,7 +82,10 @@ const _BUOYANCY_MATH_SCRIPT = preload("res://addons/gf/extensions/physics/core/g
 ## @since 9.0.0
 @export var linear_drag_coefficient: float = 0.0:
 	set(value):
-		linear_drag_coefficient = maxf(_finite_float_or(value, 0.0), 0.0)
+		linear_drag_coefficient = maxf(
+			_finite_float_or(value, 0.0),
+			0.0
+		)
 
 ## 点采样二次阻力有效系数。
 ## [br]
@@ -84,7 +94,10 @@ const _BUOYANCY_MATH_SCRIPT = preload("res://addons/gf/extensions/physics/core/g
 ## @since 9.0.0
 @export var quadratic_drag_coefficient: float = 0.0:
 	set(value):
-		quadratic_drag_coefficient = maxf(_finite_float_or(value, 0.0), 0.0)
+		quadratic_drag_coefficient = maxf(
+			_finite_float_or(value, 0.0),
+			0.0
+		)
 
 
 # --- Godot 生命周期方法 ---
@@ -107,7 +120,13 @@ func _exit_tree() -> void:
 ## [br]
 ## @return 默认流体表面原点。
 func get_surface_origin() -> Vector3:
-	return to_global(Vector3(0.0, surface_offset, 0.0))
+	return to_global(
+		Vector3(
+			0.0,
+			surface_offset,
+			0.0
+		)
+	)
 
 
 ## 获取世界坐标相对流体表面的有符号深度。
@@ -218,10 +237,7 @@ func sample_point(
 		return _make_inactive_sample(&"invalid_surface")
 	var surface_normal: Vector3 = get_surface_normal_at(world_position)
 	var sampled_fluid_velocity: Vector3 = get_fluid_velocity_at(world_position)
-	var submersion_ratio: float = _BUOYANCY_MATH_SCRIPT.calculate_submersion_ratio(
-		signed_depth,
-		immersion_radius
-	)
+	var submersion_ratio: float = _BUOYANCY_MATH_SCRIPT.calculate_submersion_ratio(signed_depth, immersion_radius)
 	var buoyancy_force: Vector3 = _BUOYANCY_MATH_SCRIPT.calculate_buoyancy_force(
 		gravity_acceleration,
 		fluid_density,
@@ -283,8 +299,12 @@ func _get_signed_depth_at(world_position: Vector3) -> float:
 func _get_surface_normal_at(world_position: Vector3) -> Vector3:
 	if not _is_finite_vector3(world_position):
 		return Vector3.UP
-	var basis_y: Vector3 = global_basis.y
-	return basis_y.normalized() if not basis_y.is_zero_approx() else Vector3.UP
+	var surface_basis: Basis = global_basis
+	var determinant: float = surface_basis.determinant()
+	if not is_finite(determinant) or determinant == 0.0:
+		return Vector3.ZERO
+	var normal: Vector3 = surface_basis.inverse().transposed() * Vector3.UP
+	return normal.normalized() if _is_finite_vector3(normal) else Vector3.ZERO
 
 
 ## 计算采样点处的世界空间流体速度。
@@ -304,6 +324,10 @@ func _get_fluid_velocity_at(world_position: Vector3) -> Vector3:
 
 # --- 私有/辅助方法 ---
 
+## 构造不可用采样的默认结果，并附上失败原因。
+## [br]
+## @api private
+## [br]
 func _make_inactive_sample(reason: StringName) -> Dictionary:
 	return {
 		"available": false,
@@ -319,13 +343,29 @@ func _make_inactive_sample(reason: StringName) -> Dictionary:
 	}
 
 
+## 返回有限输入值，否则返回给定回退值。
+## [br]
+## @api private
+## [br]
 func _finite_float_or(value: float, fallback: float) -> float:
 	return fallback if not _is_finite_float(value) else value
 
 
+## 判断浮点值不是 NaN 或无穷大。
+## [br]
+## @api private
+## [br]
 func _is_finite_float(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)
 
 
+## 检查 Vector3 的三个分量均为有限浮点值。
+## [br]
+## @api private
+## [br]
 func _is_finite_vector3(value: Vector3) -> bool:
-	return _is_finite_float(value.x) and _is_finite_float(value.y) and _is_finite_float(value.z)
+	return (
+		_is_finite_float(value.x)
+		and _is_finite_float(value.y)
+		and _is_finite_float(value.z)
+	)

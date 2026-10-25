@@ -35,7 +35,16 @@ const STRATEGY_LINEAR: StringName = &"linear"
 ## @since 7.0.0
 const STRATEGY_SPATIAL_HASH: StringName = &"spatial_hash"
 
+## 为调试快照提供 JSON 兼容值转换的内部编解码器。
+## [br]
+## @api private
+## [br]
 const _GF_REPORT_VALUE_CODEC_SCRIPT = preload("res://addons/gf/kernel/core/gf_report_value_codec.gd")
+
+## 提供 AABB 规范化和有限性检查的空间数学工具。
+## [br]
+## @api private
+## [br]
 const _SPATIAL_BOUNDS_MATH = preload("res://addons/gf/standard/foundation/math/gf_spatial_bounds_math.gd")
 
 
@@ -59,7 +68,7 @@ var strategy: StringName = STRATEGY_AUTO:
 var cell_size: float = 4.0:
 	set(value):
 		if not _SPATIAL_BOUNDS_MATH.is_finite_float(value):
-			push_error("[GFSpatialQueryIndex3D] cell_size 必须是有限浮点值。")
+			push_error("[GFSpatialQueryIndex3D][spatial_query_index3d.cell_size_non_finite] cell_size must be finite.")
 			return
 		cell_size = maxf(value, 0.0001)
 		_mark_index_dirty()
@@ -77,9 +86,28 @@ var auto_spatial_hash_threshold: int = 64:
 
 # --- 私有变量 ---
 
+## 按空间身份键保存实体、包围盒和元数据的记录。
+## [br]
+## @api private
+## [br]
 var _records: Dictionary = {}
+
+## 延迟构建的空间哈希查询后端。
+## [br]
+## @api private
+## [br]
 var _spatial_hash: GFSpatialHash3D
+
+## 记录空间哈希是否需要重建。
+## [br]
+## @api private
+## [br]
 var _index_dirty: bool = true
+
+## 最近一次空间哈希构建是否失败；索引变脏时会重置。
+## [br]
+## @api private
+## [br]
 var _backend_build_failed: bool = false
 
 
@@ -100,8 +128,16 @@ var _backend_build_failed: bool = false
 ## @return 当前索引。
 func configure(p_strategy: StringName = STRATEGY_AUTO, options: Dictionary = {}) -> GFSpatialQueryIndex3D:
 	strategy = p_strategy
-	cell_size = GFVariantData.get_option_float(options, "cell_size", cell_size)
-	auto_spatial_hash_threshold = GFVariantData.get_option_int(options, "auto_spatial_hash_threshold", auto_spatial_hash_threshold)
+	cell_size = GFVariantData.get_option_float(
+		options,
+		"cell_size",
+		cell_size
+	)
+	auto_spatial_hash_threshold = GFVariantData.get_option_int(
+		options,
+		"auto_spatial_hash_threshold",
+		auto_spatial_hash_threshold
+	)
 	_mark_index_dirty()
 	return self
 
@@ -123,14 +159,22 @@ func configure(p_strategy: StringName = STRATEGY_AUTO, options: Dictionary = {})
 ## @schema p_metadata: Dictionary copied into entity record metadata.
 ## [br]
 ## @return 成功时返回 true。
-func upsert(entity: Variant, entity_bounds: AABB, p_metadata: Dictionary = {}) -> bool:
+func upsert(
+	entity: Variant,
+	entity_bounds: AABB,
+	p_metadata: Dictionary = {}
+) -> bool:
 	if not _SPATIAL_BOUNDS_MATH.is_finite_aabb(entity_bounds):
 		return false
 	var entity_key: String = _make_entity_key(entity)
 	if entity_key.is_empty():
 		return false
 
-	_records[entity_key] = _make_record(entity, _normalize_aabb(entity_bounds), p_metadata)
+	_records[entity_key] = _make_record(
+		entity,
+		_normalize_aabb(entity_bounds),
+		p_metadata
+	)
 	_mark_index_dirty()
 	return true
 
@@ -267,7 +311,11 @@ func query_aabb(area: AABB) -> Array[Variant]:
 ## @schema return: Array[Variant]，同一个 out_entities 数组；实体值来自调用方传入的 entity。
 ## [br]
 ## @schema out_entities: Array[Variant]，实体值来自调用方传入的 entity。
-func query_aabb_into(area: AABB, out_entities: Array, clear_output: bool = true) -> Array:
+func query_aabb_into(
+	area: AABB,
+	out_entities: Array,
+	clear_output: bool = true
+) -> Array:
 	if clear_output:
 		out_entities.clear()
 	var records: Array[Dictionary] = []
@@ -292,7 +340,11 @@ func query_aabb_into(area: AABB, out_entities: Array, clear_output: bool = true)
 ## @schema return: Array[Variant]，实体值来自调用方传入的 entity。
 func query_radius(center: Vector3, radius: float) -> Array[Variant]:
 	var result: Array[Variant] = []
-	return query_radius_into(center, radius, result)
+	return query_radius_into(
+		center,
+		radius,
+		result
+	)
 
 
 ## 查询与球体相交的实体，并写入调用方提供的数组。
@@ -314,11 +366,20 @@ func query_radius(center: Vector3, radius: float) -> Array[Variant]:
 ## @schema return: Array[Variant]，同一个 out_entities 数组；实体值来自调用方传入的 entity。
 ## [br]
 ## @schema out_entities: Array[Variant]，实体值来自调用方传入的 entity。
-func query_radius_into(center: Vector3, radius: float, out_entities: Array, clear_output: bool = true) -> Array:
+func query_radius_into(
+	center: Vector3,
+	radius: float,
+	out_entities: Array,
+	clear_output: bool = true
+) -> Array:
 	if clear_output:
 		out_entities.clear()
 	var records: Array[Dictionary] = []
-	var _query_records_radius_result: Array[Dictionary] = query_records_radius_into(center, radius, records)
+	var _query_records_radius_result: Array[Dictionary] = query_records_radius_into(
+		center,
+		radius,
+		records
+	)
 	for entity_record: Dictionary in records:
 		out_entities.append(GFVariantData.get_option_value(entity_record, "entity"))
 	return out_entities
@@ -369,14 +430,18 @@ func query_records_aabb_into(
 		return out_records
 	var normalized_area: AABB = _normalize_aabb(area)
 	var candidate_keys: Array[String] = []
-	if _get_active_strategy() == STRATEGY_SPATIAL_HASH:
+	if _get_active_strategy() == STRATEGY_SPATIAL_HASH and _spatial_hash.can_query_aabb(normalized_area):
 		for entity: Variant in _spatial_hash.query_aabb(normalized_area):
 			var entity_key: String = _make_entity_key(entity)
 			if not entity_key.is_empty():
 				candidate_keys.append(entity_key)
 	else:
 		candidate_keys = _query_aabb_linear(normalized_area)
-	_append_records_for_keys(candidate_keys, normalized_area, out_records)
+	_append_records_for_keys(
+		candidate_keys,
+		normalized_area,
+		out_records
+	)
 	return out_records
 
 
@@ -395,7 +460,11 @@ func query_records_aabb_into(
 ## @schema return: Array[Dictionary]，每个元素包含 entity、bounds 和 metadata。
 func query_records_radius(center: Vector3, radius: float) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	return query_records_radius_into(center, radius, result)
+	return query_records_radius_into(
+		center,
+		radius,
+		result
+	)
 
 
 ## 查询与球体相交的实体记录，并写入调用方提供的数组。
@@ -436,16 +505,31 @@ func query_records_radius_into(
 		_append_point_records(center, out_records)
 		return out_records
 
-	var area: AABB = AABB(center - Vector3.ONE * safe_radius, Vector3.ONE * safe_radius * 2.0)
+	var area: AABB = AABB(
+		center - Vector3.ONE * safe_radius,
+		Vector3.ONE * safe_radius * 2.0
+	)
 	var candidates: Array[Dictionary] = []
 	var _query_records_aabb_result: Array[Dictionary] = query_records_aabb_into(area, candidates)
 	var radius_sq: float = safe_radius * safe_radius
 	for entity_record: Dictionary in candidates:
 		var entity_bounds: AABB = _get_record_bounds(entity_record)
 		var closest: Vector3 = Vector3(
-			clampf(center.x, entity_bounds.position.x, entity_bounds.position.x + entity_bounds.size.x),
-			clampf(center.y, entity_bounds.position.y, entity_bounds.position.y + entity_bounds.size.y),
-			clampf(center.z, entity_bounds.position.z, entity_bounds.position.z + entity_bounds.size.z)
+			clampf(
+				center.x,
+				entity_bounds.position.x,
+				entity_bounds.position.x + entity_bounds.size.x
+			),
+			clampf(
+				center.y,
+				entity_bounds.position.y,
+				entity_bounds.position.y + entity_bounds.size.y
+			),
+			clampf(
+				center.z,
+				entity_bounds.position.z,
+				entity_bounds.position.z + entity_bounds.size.z
+			)
 		)
 		if center.distance_squared_to(closest) <= radius_sq:
 			out_records.append(entity_record)
@@ -488,11 +572,20 @@ func get_debug_snapshot() -> Dictionary:
 ## [br]
 ## @schema return: Dictionary safe for JSON.stringify().
 func get_json_compatible_debug_snapshot(options: Dictionary = {}) -> Dictionary:
-	return GFVariantData.as_dictionary(_GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(get_debug_snapshot(), options))
+	return GFVariantData.as_dictionary(
+		_GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(
+			get_debug_snapshot(),
+			options
+		)
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 扫描全部记录，返回包围盒与查询 AABB 相交的身份键。
+## [br]
+## @api private
+## [br]
 func _query_aabb_linear(area: AABB) -> Array[String]:
 	var result: Array[String] = []
 	for entity_key: String in _records.keys():
@@ -502,6 +595,10 @@ func _query_aabb_linear(area: AABB) -> Array[String]:
 	return result
 
 
+## 对身份键排序、去重并按过滤 AABB 检查后追加记录快照。
+## [br]
+## @api private
+## [br]
 func _append_records_for_keys(
 	entity_keys: Array[String],
 	filter_area: AABB,
@@ -519,22 +616,34 @@ func _append_records_for_keys(
 			out_records.append(_record_to_snapshot(entity_record))
 
 
+## 清理失效实体并取得点查询候选键，再追加精确包含该点的记录。
+## [br]
+## @api private
+## [br]
 func _append_point_records(point: Vector3, out_records: Array[Dictionary]) -> void:
 	prune_invalid_entities()
 	if not _SPATIAL_BOUNDS_MATH.is_finite_vector3(point):
 		return
 	var candidate_keys: Array[String] = []
 	if _get_active_strategy() == STRATEGY_SPATIAL_HASH:
-		for entity: Variant in _spatial_hash.query_cell(_spatial_hash.get_cell_for_position(point)):
+		for entity: Variant in _spatial_hash.query_radius(point, 0.0):
 			var entity_key: String = _make_entity_key(entity)
 			if not entity_key.is_empty():
 				candidate_keys.append(entity_key)
 	else:
 		for entity_key: String in _records.keys():
 			candidate_keys.append(entity_key)
-	_append_point_records_for_keys(candidate_keys, point, out_records)
+	_append_point_records_for_keys(
+		candidate_keys,
+		point,
+		out_records
+	)
 
 
+## 对候选键排序去重，并仅追加 AABB 包含指定点的记录快照。
+## [br]
+## @api private
+## [br]
 func _append_point_records_for_keys(
 	entity_keys: Array[String],
 	point: Vector3,
@@ -548,10 +657,17 @@ func _append_point_records_for_keys(
 			continue
 		seen[entity_key] = true
 		var entity_record: Dictionary = GFVariantData.as_dictionary(_records[entity_key])
-		if _aabb_contains_point(_get_record_bounds(entity_record), point):
+		if _aabb_contains_point(
+			_get_record_bounds(entity_record),
+			point
+		):
 			out_records.append(_record_to_snapshot(entity_record))
 
 
+## 使用包含边界的比较判断 AABB 是否覆盖指定点。
+## [br]
+## @api private
+## [br]
 func _aabb_contains_point(bounds: AABB, point: Vector3) -> bool:
 	return (
 		point.x >= bounds.position.x
@@ -563,10 +679,18 @@ func _aabb_contains_point(bounds: AABB, point: Vector3) -> bool:
 	)
 
 
+## 委托空间身份工具比较两个实体键的排序顺序。
+## [br]
+## @api private
+## [br]
 func _sort_entity_keys(left_key: String, right_key: String) -> bool:
 	return GFSpatialQueryIdentity.sort_keys(left_key, right_key)
 
 
+## 延迟重建空间哈希；对象弱引用失效时跳过记录，插入失败时记录失败并允许线性回退。
+## [br]
+## @api private
+## [br]
 func _ensure_spatial_hash() -> bool:
 	if not _index_dirty:
 		return _spatial_hash != null and not _backend_build_failed
@@ -577,7 +701,10 @@ func _ensure_spatial_hash() -> bool:
 		var entity: Variant = _record_to_entity(entity_record)
 		if entity == null:
 			continue
-		if not candidate_hash.insert(entity, _get_record_bounds(entity_record)):
+		if not candidate_hash.insert(
+			entity,
+			_get_record_bounds(entity_record)
+		):
 			_spatial_hash = null
 			_index_dirty = false
 			_backend_build_failed = true
@@ -588,6 +715,10 @@ func _ensure_spatial_hash() -> bool:
 	return true
 
 
+## 尝试使用首选策略；空间哈希不可用时返回线性策略。
+## [br]
+## @api private
+## [br]
 func _get_active_strategy() -> StringName:
 	var preferred_strategy: StringName = _get_preferred_strategy()
 	if preferred_strategy == STRATEGY_SPATIAL_HASH and _ensure_spatial_hash():
@@ -595,6 +726,10 @@ func _get_active_strategy() -> StringName:
 	return STRATEGY_LINEAR
 
 
+## 按显式策略或实体数量阈值选择首选查询策略。
+## [br]
+## @api private
+## [br]
 func _get_preferred_strategy() -> StringName:
 	if strategy == STRATEGY_LINEAR:
 		return STRATEGY_LINEAR
@@ -605,7 +740,15 @@ func _get_preferred_strategy() -> StringName:
 	return STRATEGY_LINEAR
 
 
-func _make_record(entity: Variant, entity_bounds: AABB, p_metadata: Dictionary) -> Dictionary:
+## 从实体身份和包围盒构造记录；对象以弱引用保存，值身份按身份定义保存。
+## [br]
+## @api private
+## [br]
+func _make_record(
+	entity: Variant,
+	entity_bounds: AABB,
+	p_metadata: Dictionary
+) -> Dictionary:
 	var identity: GFSpatialQueryIdentity = GFSpatialQueryIdentity.from_value(entity)
 	if identity.key.is_empty():
 		return {}
@@ -630,6 +773,10 @@ func _make_record(entity: Variant, entity_bounds: AABB, p_metadata: Dictionary) 
 	}
 
 
+## 生成记录快照，并复制身份与元数据字典。
+## [br]
+## @api private
+## [br]
 func _record_to_snapshot(entity_record: Dictionary) -> Dictionary:
 	return {
 		"identity": GFVariantData.get_option_dictionary(entity_record, "identity").duplicate(true),
@@ -639,6 +786,10 @@ func _record_to_snapshot(entity_record: Dictionary) -> Dictionary:
 	}
 
 
+## 从对象弱引用解析实体，或返回记录中保存的值身份。
+## [br]
+## @api private
+## [br]
 func _record_to_entity(entity_record: Dictionary) -> Variant:
 	var entity_ref_variant: Variant = GFVariantData.get_option_value(entity_record, "entity_ref")
 	if entity_ref_variant is WeakRef:
@@ -647,6 +798,10 @@ func _record_to_entity(entity_record: Dictionary) -> Variant:
 	return GFVariantData.get_option_value(entity_record, "entity")
 
 
+## 拒绝空记录及其对象弱引用已失效的记录；值身份记录有效。
+## [br]
+## @api private
+## [br]
 func _record_is_valid(entity_record: Dictionary) -> bool:
 	if entity_record.is_empty():
 		return false
@@ -657,23 +812,43 @@ func _record_is_valid(entity_record: Dictionary) -> bool:
 	return true
 
 
+## 从记录读取 AABB bounds 字段；缺失或类型不符时返回空包围盒。
+## [br]
+## @api private
+## [br]
 func _get_record_bounds(entity_record: Dictionary) -> AABB:
-	var value: Variant = GFVariantData.get_option_value(entity_record, "bounds", AABB())
+	var value: Variant = GFVariantData.get_option_value(
+		entity_record,
+		"bounds",
+		AABB()
+	)
 	if value is AABB:
 		var entity_bounds: AABB = value
 		return entity_bounds
 	return AABB()
 
 
+## 委托空间身份工具生成实体键。
+## [br]
+## @api private
+## [br]
 func _make_entity_key(entity: Variant) -> String:
 	return GFSpatialQueryIdentity.make_key(entity)
 
 
+## 标记空间哈希待重建，并清除上次后端构建失败标记。
+## [br]
+## @api private
+## [br]
 func _mark_index_dirty() -> void:
 	_index_dirty = true
 	_backend_build_failed = false
 
 
+## 仅接受 linear 和 spatial_hash；其他值规范化为 auto。
+## [br]
+## @api private
+## [br]
 func _normalize_strategy(value: StringName) -> StringName:
 	match value:
 		STRATEGY_LINEAR, STRATEGY_SPATIAL_HASH:
@@ -682,10 +857,18 @@ func _normalize_strategy(value: StringName) -> StringName:
 			return STRATEGY_AUTO
 
 
+## 委托空间边界工具规范化 AABB。
+## [br]
+## @api private
+## [br]
 func _normalize_aabb(entity_bounds: AABB) -> AABB:
 	return _SPATIAL_BOUNDS_MATH.normalize_aabb(entity_bounds)
 
 
+## 将 Variant 收窄为 WeakRef；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_weak_ref(value: Variant) -> WeakRef:
 	if value is WeakRef:
 		var entity_ref: WeakRef = value

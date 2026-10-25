@@ -640,7 +640,7 @@ func test_materialization_lease_rejects_other_manifest_without_consuming() -> vo
 	assert_not_null(lease)
 	if lease == null:
 		return
-	var context: Dictionary = _make_load_context(lease)
+	var context: Dictionary = _make_load_context(provider, lease)
 	var section_b: GFSaveSection = provider.make_section(manifest_b.to_dict())
 	assert_true(provider.apply_section(section_b, context) == ERR_INVALID_DATA)
 	assert_true(lease.is_available(), "Manifest 错配不得 claim A payload。")
@@ -671,7 +671,7 @@ func test_wrapper_requires_lease_claims_manifest_and_reuses_clean_state() -> voi
 		return
 	var operation: GFSaveSectionSnapshotOperation = provider.begin_save_snapshot({
 		ManifestBackedSaveSectionProvider.SAVE_LEASES_CONTEXT_KEY: {
-			&"replays": lease,
+			&"replays": provider.retain_save_context(lease),
 		},
 	})
 	assert_not_null(operation)
@@ -786,7 +786,7 @@ func test_wrapper_8192_root_rollback_is_small_and_restores_object_identity() -> 
 	assert_true(chunks.is_empty())
 	var load_context: Dictionary = {
 		ManifestBackedSaveSectionProvider.LOAD_LEASES_CONTEXT_KEY: {
-			&"replays": materialization,
+			&"replays": provider.retain_load_context(materialization),
 		},
 		ManifestBackedSaveSectionProvider.LOAD_MAIN_PROFILE_ID_CONTEXT_KEY: (
 			_MAIN_PROFILE_ID
@@ -795,6 +795,7 @@ func test_wrapper_8192_root_rollback_is_small_and_restores_object_identity() -> 
 			_PROFILE_FILE_NAME
 		),
 	}
+	assert_not_null(GFSaveProfileRequest.create({}, load_context, {}), "物化上下文必须只包含有界纯数据。")
 	var previous: GFSaveSection = provider.capture_section(load_context)
 	assert_not_null(previous)
 	if previous == null:
@@ -1140,10 +1141,10 @@ func _make_save_lease(producer_revision: int) -> ChunkSaveLease:
 	)
 
 
-func _make_load_context(lease: ChunkMaterializationLease) -> Dictionary:
+func _make_load_context(provider: ReplayManifestSaveSectionProvider, lease: ChunkMaterializationLease) -> Dictionary:
 	return {
 		ManifestBackedSaveSectionProvider.LOAD_LEASES_CONTEXT_KEY: {
-			&"replays": lease,
+			&"replays": provider.retain_load_context(lease),
 		},
 		ManifestBackedSaveSectionProvider.LOAD_MAIN_PROFILE_ID_CONTEXT_KEY: (
 			_MAIN_PROFILE_ID

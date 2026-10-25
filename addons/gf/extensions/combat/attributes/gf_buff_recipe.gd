@@ -14,6 +14,9 @@ extends Resource
 
 # --- 常量 ---
 
+## 提供配方时长和周期 Tick 间隔共用的有限浮点数判断。
+## [br]
+## @api private
 const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/gf_combat_finite_math.gd")
 
 
@@ -147,10 +150,18 @@ const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/g
 func create_buff(owner: Object = null, context: Dictionary = {}) -> GFBuff:
 	var buff: GFBuff = _instantiate_buff()
 	var safe_duration: float = duration if _is_duration_valid() else 0.0
-	var safe_tick_interval: float = tick_interval_seconds if _GF_COMBAT_FINITE_MATH.is_finite_float(tick_interval_seconds) else 0.0
-	buff.setup(id, safe_duration, owner)
+	var safe_tick_interval: float = (tick_interval_seconds if _GF_COMBAT_FINITE_MATH.is_finite_float(tick_interval_seconds) else 0.0)
+	buff.setup(
+		id,
+		safe_duration,
+		owner
+	)
 	buff.max_stacks = maxi(max_stacks, 1)
-	buff.stacks = clampi(stacks, 1, buff.max_stacks)
+	buff.stacks = clampi(
+		stacks,
+		1,
+		buff.max_stacks
+	)
 	buff.stack_mode = stack_mode
 	buff.duration_refresh_policy = duration_refresh_policy
 	buff.tick_interval_seconds = safe_tick_interval
@@ -162,7 +173,12 @@ func create_buff(owner: Object = null, context: Dictionary = {}) -> GFBuff:
 	buff.effects = _duplicate_effects()
 	buff.metadata = metadata.duplicate(true)
 	var context_metadata: Dictionary = GFVariantData.get_option_dictionary(context, "metadata")
-	var _metadata_merged: Dictionary = GFVariantData.merge_dictionary(buff.metadata, context_metadata, true, true)
+	var _metadata_merged: Dictionary = GFVariantData.merge_dictionary(
+		buff.metadata,
+		context_metadata,
+		true,
+		true
+	)
 	return buff
 
 
@@ -213,13 +229,23 @@ func get_validation_report() -> Dictionary:
 			"tick_interval_seconds must be finite",
 			{ "field": &"tick_interval_seconds", "actual_value": tick_interval_seconds }
 		)
-	if stacks < 1 or (max_stacks >= 1 and stacks > max_stacks):
+	if (
+		stacks < 1
+		or (
+			max_stacks >= 1
+			and stacks > max_stacks
+		)
+	):
 		var _initial_stacks_issue: Dictionary = GFValidationReportDictionary.append_issue(
 			report,
 			"error",
 			&"invalid_initial_stacks",
 			"stacks must be between 1 and max_stacks",
-			{ "field": &"stacks", "actual_value": stacks, "max_stacks": max_stacks }
+			{
+				"field": &"stacks",
+				"actual_value": stacks,
+				"max_stacks": max_stacks,
+			}
 		)
 	if buff_script != null and _instantiate_script_buff(buff_script) == null:
 		var _script_issue: Dictionary = GFValidationReportDictionary.append_issue(
@@ -229,10 +255,11 @@ func get_validation_report() -> Dictionary:
 			"buff_script must create a GFBuff instance",
 			{ "field": &"buff_script" }
 		)
-	return GFValidationReportDictionary.finalize_report(report, "Buff recipe", {
-		"fallback_action": "Review the first buff recipe issue.",
-		"no_action": "Buff recipe is valid.",
-	})
+	return GFValidationReportDictionary.finalize_report(
+		report,
+		"Buff recipe",
+		{ "fallback_action": "Review the first buff recipe issue.", "no_action": "Buff recipe is valid.", }
+	)
 
 
 ## 转换为可序列化字典。
@@ -263,12 +290,22 @@ func to_dictionary() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 仅接受有限的永久标记 -1 或非负持续时间。
+## [br]
+## @api private
 func _is_duration_valid() -> bool:
 	return (
 		_GF_COMBAT_FINITE_MATH.is_finite_float(duration)
-		and (duration == -1.0 or duration >= 0.0)
+		and (
+			duration == -1.0
+			or duration >= 0.0
+		)
 	)
 
+
+## 优先创建配方脚本定义的 Buff，实例不合型时退回基础 GFBuff。
+## [br]
+## @api private
 func _instantiate_buff() -> GFBuff:
 	var scripted: GFBuff = _instantiate_script_buff(buff_script)
 	if scripted != null:
@@ -276,6 +313,9 @@ func _instantiate_buff() -> GFBuff:
 	return GFBuff.new()
 
 
+## 调用脚本的 new 并收窄结果为 GFBuff；脚本为空或结果类型不符时返回 null。
+## [br]
+## @api private
 func _instantiate_script_buff(script: Script) -> GFBuff:
 	if script == null:
 		return null
@@ -286,6 +326,9 @@ func _instantiate_script_buff(script: Script) -> GFBuff:
 	return null
 
 
+## 按 modifier_entries 顺序构建 GFModifier，跳过无法恢复的条目。
+## [br]
+## @api private
 func _make_modifiers() -> Array[GFModifier]:
 	var result: Array[GFModifier] = []
 	for entry: Dictionary in modifier_entries:
@@ -295,6 +338,9 @@ func _make_modifiers() -> Array[GFModifier]:
 	return result
 
 
+## 深复制非空检查资源；复制结果类型不符时保留原资源引用。
+## [br]
+## @api private
 func _duplicate_checks() -> Array[GFBuffCheck]:
 	var result: Array[GFBuffCheck] = []
 	for check: GFBuffCheck in checks:
@@ -309,6 +355,9 @@ func _duplicate_checks() -> Array[GFBuffCheck]:
 	return result
 
 
+## 深复制非空效果资源；复制结果类型不符时保留原资源引用。
+## [br]
+## @api private
 func _duplicate_effects() -> Array[GFBuffEffect]:
 	var result: Array[GFBuffEffect] = []
 	for effect: GFBuffEffect in effects:
@@ -323,6 +372,9 @@ func _duplicate_effects() -> Array[GFBuffEffect]:
 	return result
 
 
+## 按原顺序深复制 modifier_entries 中的字典，供序列化结果使用。
+## [br]
+## @api private
 func _copy_modifier_entries() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry: Dictionary in modifier_entries:

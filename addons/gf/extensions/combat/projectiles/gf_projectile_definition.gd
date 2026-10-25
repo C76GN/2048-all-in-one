@@ -49,8 +49,19 @@ extends Resource
 @export var lifetime_policy: GFProjectileLifetimePolicy = null
 
 
-# --- 私有/辅助方法 ---
+# --- 框架内部方法 ---
 
+## 供框架二维、三维定义共用的绑定实现；捕获资源身份与路径，在 adapter 回调后复核配置和节点资格，再验证唯一 runtime 与命中来源拓扑。
+## [br]
+## @api framework_internal
+## [br]
+## @param root: 待绑定且应在树中的场景根节点。
+## [br]
+## @param dimension: 本次绑定要求的二维或三维空间。
+## [br]
+## @param body_adapter: 定义所选的运动体适配资源。
+## [br]
+## @return: 对应维度的绑定结果；失败时包含确定的 FailureReason，不提交成功拓扑。
 func _bind_instance(
 	root: Node,
 	dimension: GFProjectileSession.Dimension,
@@ -65,7 +76,11 @@ func _bind_instance(
 	var motion_snapshot: GFProjectileMotion = motion
 	var lifetime_snapshot: GFProjectileLifetimePolicy = lifetime_policy
 	var adapter_snapshot: Resource = body_adapter
-	if root == null or not is_instance_valid(root) or root.is_queued_for_deletion():
+	if (
+		root == null
+		or not is_instance_valid(root)
+		or root.is_queued_for_deletion()
+	):
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.INVALID_ROOT)
 	if not _root_matches_dimension(root, dimension):
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.ROOT_DIMENSION_MISMATCH)
@@ -81,7 +96,11 @@ func _bind_instance(
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.MISSING_BODY_ADAPTER)
 	if lifetime_snapshot != null and not is_instance_valid(lifetime_snapshot):
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.INVALID_DEFINITION)
-	var adapter_validation: Error = _validate_adapter(root, dimension, adapter_snapshot)
+	var adapter_validation: Error = _validate_adapter(
+		root,
+		dimension,
+		adapter_snapshot
+	)
 	if not is_instance_valid(root) or root.is_queued_for_deletion():
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.INVALID_ROOT)
 	if not root.is_inside_tree():
@@ -105,7 +124,11 @@ func _bind_instance(
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.UNSUPPORTED_MOTION_BODY)
 
 	var resolved_runtime: Node = root.get_node_or_null(runtime_path_snapshot)
-	if resolved_runtime != null and resolved_runtime != root and not root.is_ancestor_of(resolved_runtime):
+	if (
+		resolved_runtime != null
+		and resolved_runtime != root
+		and not root.is_ancestor_of(resolved_runtime)
+	):
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.RUNTIME_OUTSIDE_ROOT)
 	if resolved_runtime != null and _runtime_has_opposite_dimension(resolved_runtime, dimension):
 		return binding.initialize_for_framework(GFProjectileBinding.FailureReason.RUNTIME_DIMENSION_MISMATCH)
@@ -179,6 +202,11 @@ func _bind_instance(
 	)
 
 
+# --- 私有/辅助方法 ---
+
+## 在拓扑解析步骤之间比对 root 与 definition 的当前声明是否仍等于入口快照。
+## [br]
+## @api private
 func _bind_fence_is_current(
 	root: Node,
 	dimension: GFProjectileSession.Dimension,
@@ -204,7 +232,10 @@ func _bind_fence_is_current(
 		or motion_snapshot == null
 		or not is_instance_valid(motion_snapshot)
 		or lifetime_policy != lifetime_snapshot
-		or (lifetime_snapshot != null and not is_instance_valid(lifetime_snapshot))
+		or (
+			lifetime_snapshot != null
+			and not is_instance_valid(lifetime_snapshot)
+		)
 		or adapter_snapshot == null
 		or not is_instance_valid(adapter_snapshot)
 	):
@@ -218,27 +249,42 @@ func _bind_fence_is_current(
 	return false
 
 
+## 判断 root 的 2D/3D 节点类型是否与请求维度匹配。
+## [br]
+## @api private
 func _root_matches_dimension(root: Node, dimension: GFProjectileSession.Dimension) -> bool:
 	return (
-		(root is Node2D and dimension == GFProjectileSession.Dimension.TWO_D)
-		or (root is Node3D and dimension == GFProjectileSession.Dimension.THREE_D)
+		(
+			root is Node2D
+			and dimension == GFProjectileSession.Dimension.TWO_D
+		)
+		or (
+			root is Node3D
+			and dimension == GFProjectileSession.Dimension.THREE_D
+		)
 	)
 
 
-func _runtime_has_opposite_dimension(
-	runtime: Node,
-	dimension: GFProjectileSession.Dimension
-) -> bool:
+## 检查候选 runtime 是否属于与请求相反的 projectile 维度。
+## [br]
+## @api private
+func _runtime_has_opposite_dimension(runtime: Node, dimension: GFProjectileSession.Dimension) -> bool:
 	return (
-		(runtime is GFProjectile3D and dimension == GFProjectileSession.Dimension.TWO_D)
-		or (runtime is GFProjectile2D and dimension == GFProjectileSession.Dimension.THREE_D)
+		(
+			runtime is GFProjectile3D
+			and dimension == GFProjectileSession.Dimension.TWO_D
+		)
+		or (
+			runtime is GFProjectile2D
+			and dimension == GFProjectileSession.Dimension.THREE_D
+		)
 	)
 
 
-func _collect_runtimes(
-	node: Node,
-	result: Array[Node]
-) -> void:
+## 深度遍历实例子树并收集未排队删除的 2D/3D projectile runtime。
+## [br]
+## @api private
+func _collect_runtimes(node: Node, result: Array[Node]) -> void:
 	for child: Node in node.get_children():
 		if not is_instance_valid(child) or child.is_queued_for_deletion():
 			continue
@@ -247,38 +293,53 @@ func _collect_runtimes(
 		_collect_runtimes(child, result)
 
 
-func _impact_matches_dimension(
-	source: Node,
-	dimension: GFProjectileSession.Dimension
-) -> bool:
+## 检查 impact source 是否是请求维度支持的 hit box 或 hit scan。
+## [br]
+## @api private
+func _impact_matches_dimension(source: Node, dimension: GFProjectileSession.Dimension) -> bool:
 	return (
 		(
-			(source is GFHitBox2D or source is GFHitScan2D)
+			(
+				source is GFHitBox2D
+				or source is GFHitScan2D
+			)
 			and dimension == GFProjectileSession.Dimension.TWO_D
 		)
 		or (
-			(source is GFHitBox3D or source is GFHitScan3D)
+			(
+				source is GFHitBox3D
+				or source is GFHitScan3D
+			)
 			and dimension == GFProjectileSession.Dimension.THREE_D
 		)
 	)
 
 
-func _impact_has_opposite_dimension(
-	source: Node,
-	dimension: GFProjectileSession.Dimension
-) -> bool:
+## 检查 impact source 是否明确属于另一维度。
+## [br]
+## @api private
+func _impact_has_opposite_dimension(source: Node, dimension: GFProjectileSession.Dimension) -> bool:
 	return (
 		(
-			(source is GFHitBox3D or source is GFHitScan3D)
+			(
+				source is GFHitBox3D
+				or source is GFHitScan3D
+			)
 			and dimension == GFProjectileSession.Dimension.TWO_D
 		)
 		or (
-			(source is GFHitBox2D or source is GFHitScan2D)
+			(
+				source is GFHitBox2D
+				or source is GFHitScan2D
+			)
 			and dimension == GFProjectileSession.Dimension.THREE_D
 		)
 	)
 
 
+## 将 root 校验委派给对应维度的 body adapter。
+## [br]
+## @api private
 func _validate_adapter(
 	root: Node,
 	dimension: GFProjectileSession.Dimension,
@@ -293,6 +354,9 @@ func _validate_adapter(
 	return ERR_INVALID_PARAMETER
 
 
+## 判断 runtime 是否 active、已释放或持有发射 reservation。
+## [br]
+## @api private
 func _runtime_is_claimed(runtime: Node) -> bool:
 	if runtime is GFProjectile2D:
 		var runtime_2d: GFProjectile2D = runtime

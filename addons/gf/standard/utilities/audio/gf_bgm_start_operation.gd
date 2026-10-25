@@ -31,10 +31,34 @@ signal completed(result: GFBgmStartResult)
 
 # --- 私有变量 ---
 
+## Utility 分配并在配置后固定的 start request ID。
+## [br]
+## @api private
+## [br]
 var _request_id: int = 0
+
+## 完成时保存的闭合结果副本。
+## [br]
+## @api private
+## [br]
 var _result: GFBgmStartResult = null
+
+## 尚未取消时可调用的弱方法取消委托。
+## [br]
+## @api private
+## [br]
 var _cancel_delegate: GFWeakMethodInvocation = null
+
+## 记录取消是否已经请求。
+## [br]
+## @api private
+## [br]
 var _cancel_requested: bool = false
+
+## 防止 completed 信号重复发出的标记。
+## [br]
+## @api private
+## [br]
 var _completed_signal_emitted: bool = false
 
 
@@ -84,6 +108,21 @@ func get_result() -> GFBgmStartResult:
 	return _result.duplicate_result() if _result != null else null
 
 
+## 等待本次 BGM 启动请求的终态；已完成时立即返回。
+##
+## 该等待只观察启动结果，不延长播放会话或改变取消状态。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 当前启动请求的隔离结果。
+func wait_result_async() -> GFBgmStartResult:
+	if not is_completed():
+		await completed
+	return get_result()
+
+
 ## 取消等待中的 start request。
 ##
 ## 返回 true 表示 Audio Utility 首次接受取消 intent；backend dispatch 正在进行时，终态可在
@@ -126,7 +165,11 @@ func cancel() -> bool:
 ## [br]
 ## @return 首次完整配置成功返回 true。
 func configure_for_framework(request_id: int, cancel_delegate: Callable) -> bool:
-	if not Thread.is_main_thread() or _request_id != 0 or request_id <= 0:
+	if (
+		not Thread.is_main_thread()
+		or _request_id != 0
+		or request_id <= 0
+	):
 		return false
 	var invocation: GFWeakMethodInvocation = _make_weak_invocation(cancel_delegate)
 	if invocation == null:
@@ -151,10 +194,7 @@ func configure_for_framework(request_id: int, cancel_delegate: Callable) -> bool
 ## @param should_emit_signal: false 时只冻结终态，由 `emit_completed_for_framework()` 延后通知。
 ## [br]
 ## @return 首次完成成功返回 true。
-func complete_for_framework(
-	result: GFBgmStartResult,
-	should_emit_signal: bool = true
-) -> bool:
+func complete_for_framework(result: GFBgmStartResult, should_emit_signal: bool = true) -> bool:
 	if (
 		not Thread.is_main_thread()
 		or not is_pending()
@@ -199,11 +239,12 @@ func emit_completed_for_framework() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 将有效的零绑定参数对象方法 Callable 转成弱方法调用描述。
+## [br]
+## @api private
+## [br]
 static func _make_weak_invocation(method_delegate: Callable) -> GFWeakMethodInvocation:
-	if (
-		not method_delegate.is_valid()
-		or method_delegate.get_bound_arguments_count() != 0
-	):
+	if (not method_delegate.is_valid() or method_delegate.get_bound_arguments_count() != 0):
 		return null
 	var delegate_owner: Object = method_delegate.get_object()
 	var delegate_method: StringName = method_delegate.get_method()
@@ -216,6 +257,10 @@ static func _make_weak_invocation(method_delegate: Callable) -> GFWeakMethodInvo
 	return GFWeakMethodInvocation.new(delegate_owner, delegate_method)
 
 
+## 仅当调用结果明确标记 invoked 与 bool 返回值都为 true 时返回 true。
+## [br]
+## @api private
+## [br]
 static func _invocation_returned_true(invocation_result: Dictionary) -> bool:
 	var invoked_value: Variant = invocation_result.get("invoked", false)
 	var return_value: Variant = invocation_result.get("value", false)

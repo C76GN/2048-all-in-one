@@ -116,21 +116,33 @@ const METADATA_RESOURCE_EXTENSIONS_KEY: StringName = &"resource_extensions"
 ## [br]
 ## @return: 列描述列表。
 ## [br]
-## @schema return: Array[Dictionary]，每项包含 field_name、label、value_type、required、allow_null、default_value、editable、choices、reference_ids、hint 和 metadata。
-static func build_column_descriptors(
-	schema: GFConfigTableSchema,
-	options: Dictionary = {}
-) -> Array[Dictionary]:
+## @schema return: Array[Dictionary]，每项包含 field_name、label、value_type、required、allow_null、default_value、element_validation_rules、editable、choices、reference_ids、hint 和 metadata；element_validation_rules 为元素规则描述，不限制整个数组的编辑值。
+static func build_column_descriptors(schema: GFConfigTableSchema, options: Dictionary = {}) -> Array[Dictionary]:
 	var descriptors: Array[Dictionary] = []
 	if schema == null:
 		return descriptors
 
-	var editable_by_default: bool = GFVariantData.get_option_bool(options, "editable_by_default", true)
-	var include_references: bool = GFVariantData.get_option_bool(options, "include_references", true)
+	var editable_by_default: bool = GFVariantData.get_option_bool(
+		options,
+		"editable_by_default",
+		true
+	)
+	var include_references: bool = GFVariantData.get_option_bool(
+		options,
+		"include_references",
+		true
+	)
 	for column: GFConfigTableColumn in schema.columns:
 		if column == null:
 			continue
-		descriptors.append(_build_column_descriptor(schema, column, editable_by_default, include_references))
+		descriptors.append(
+			_build_column_descriptor(
+				schema,
+				column,
+				editable_by_default,
+				include_references
+			)
+		)
 	return descriptors
 
 
@@ -150,7 +162,7 @@ static func build_column_descriptors(
 ## [br]
 ## @return: 字段编辑描述列表。
 ## [br]
-## @schema return: Array[Dictionary]，每项包含列描述字段，并额外包含 editor_kind、value_type_name、property_type、property_hint、property_hint_string、property_info、constraints、validation_rules 和 references。
+## @schema return: Array[Dictionary]，每项包含列描述字段（含独立的 element_validation_rules），并额外包含 editor_kind、value_type_name、property_type、property_hint、property_hint_string、property_info、constraints、validation_rules 和 references；元素规则不推导整字段的 constraints 或 choices。
 static func build_field_editor_descriptors(
 	schema: GFConfigTableSchema,
 	database: GFConfigDatabaseResource = null,
@@ -160,13 +172,30 @@ static func build_field_editor_descriptors(
 	if schema == null:
 		return descriptors
 
-	var editable_by_default: bool = GFVariantData.get_option_bool(options, "editable_by_default", true)
-	var include_references: bool = GFVariantData.get_option_bool(options, "include_references", true)
-	var include_reference_choices: bool = GFVariantData.get_option_bool(options, "include_reference_choices", database != null)
+	var editable_by_default: bool = GFVariantData.get_option_bool(
+		options,
+		"editable_by_default",
+		true
+	)
+	var include_references: bool = GFVariantData.get_option_bool(
+		options,
+		"include_references",
+		true
+	)
+	var include_reference_choices: bool = GFVariantData.get_option_bool(
+		options,
+		"include_reference_choices",
+		database != null
+	)
 	for column: GFConfigTableColumn in schema.columns:
 		if column == null:
 			continue
-		var descriptor: Dictionary = _build_column_descriptor(schema, column, editable_by_default, include_references)
+		var descriptor: Dictionary = _build_column_descriptor(
+			schema,
+			column,
+			editable_by_default,
+			include_references
+		)
 		_apply_field_editor_descriptor(
 			descriptor,
 			schema,
@@ -219,8 +248,16 @@ static func build_reference_choice_records(
 	if target_fields.is_empty():
 		return choices
 
-	var label_fields: PackedStringArray = _resolve_label_fields(reference_definition, resolved_schema, options)
-	var include_record: bool = GFVariantData.get_option_bool(options, "include_record", false)
+	var label_fields: PackedStringArray = _resolve_label_fields(
+		reference_definition,
+		resolved_schema,
+		options
+	)
+	var include_record: bool = GFVariantData.get_option_bool(
+		options,
+		"include_record",
+		false
+	)
 	var records: Array[Dictionary] = _normalize_records(target_table)
 	for record: Dictionary in records:
 		var reference_key: String = reference_definition.make_target_key(record, resolved_schema)
@@ -228,9 +265,21 @@ static func build_reference_choice_records(
 			continue
 		var choice: Dictionary = {
 			"key": reference_key,
-			"label": _make_choice_label(record, label_fields, target_fields, reference_key),
+			"label": _make_choice_label(
+				record,
+				label_fields,
+				target_fields,
+				reference_key
+			),
 			"value": GFVariantData.duplicate_variant(_make_choice_value(record, target_fields)),
-			"record_id": GFVariantData.duplicate_variant(_get_record_id(record, resolved_schema, target_fields, reference_key)),
+			"record_id": GFVariantData.duplicate_variant(
+				_get_record_id(
+					record,
+					resolved_schema,
+					target_fields,
+					reference_key
+				)
+			),
 			"target_fields": target_fields.duplicate(),
 		}
 		if include_record:
@@ -267,11 +316,20 @@ static func build_reference_choice_records_for_database(
 	var table_resource: GFConfigTableResource = database.get_table_resource(reference_definition.target_table_name, false)
 	if table_resource == null:
 		return choices
-	return build_reference_choice_records(reference_definition, table_resource, table_resource.schema, options)
+	return build_reference_choice_records(
+		reference_definition,
+		table_resource,
+		table_resource.schema,
+		options
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 根据 schema 与列定义构造字段编辑器描述。
+## [br]
+## @api private
+## [br]
 static func _build_column_descriptor(
 	schema: GFConfigTableSchema,
 	column: GFConfigTableColumn,
@@ -287,14 +345,29 @@ static func _build_column_descriptor(
 		"required": column.required,
 		"allow_null": column.allow_null,
 		"default_value": GFVariantData.duplicate_variant(column.default_value),
-		"editable": _get_metadata_bool(metadata, METADATA_EDITABLE_KEY, editable_by_default),
+		"element_validation_rules": _describe_rule_list(column.element_validation_rules),
+		"editable": _get_metadata_bool(
+			metadata,
+			METADATA_EDITABLE_KEY,
+			editable_by_default
+		),
 		"choices": _get_metadata_array(metadata, METADATA_CHOICES_KEY).duplicate(true),
 		"reference_ids": _collect_field_reference_ids(schema, field_name) if include_references else PackedStringArray(),
-		"hint": GFVariantData.to_text(_get_metadata_value(metadata, METADATA_HINT_KEY, "")),
+		"hint": GFVariantData.to_text(
+			_get_metadata_value(
+				metadata,
+				METADATA_HINT_KEY,
+				""
+			)
+		),
 		"metadata": metadata,
 	}
 
 
+## 将字段编辑器描述应用到 Inspector 属性列表。
+## [br]
+## @api private
+## [br]
 static func _apply_field_editor_descriptor(
 	descriptor: Dictionary,
 	schema: GFConfigTableSchema,
@@ -314,9 +387,21 @@ static func _apply_field_editor_descriptor(
 		include_reference_choices,
 		options
 	)
-	var editor_kind: StringName = _resolve_editor_kind(column, metadata, choices, references, constraints)
+	var editor_kind: StringName = _resolve_editor_kind(
+		column,
+		metadata,
+		choices,
+		references,
+		constraints
+	)
 	var property_type: int = _resolve_property_type(column, metadata)
-	var property_hint: int = _resolve_property_hint(metadata, choices, constraints, editor_kind, column.value_type)
+	var property_hint: int = _resolve_property_hint(
+		metadata,
+		choices,
+		constraints,
+		editor_kind,
+		column.value_type
+	)
 	var property_hint_string: String = _resolve_property_hint_string(
 		metadata,
 		choices,
@@ -331,26 +416,48 @@ static func _apply_field_editor_descriptor(
 	descriptor["property_type"] = property_type
 	descriptor["property_hint"] = property_hint
 	descriptor["property_hint_string"] = property_hint_string
-	descriptor["property_info"] = _make_property_info(field_name, property_type, property_hint, property_hint_string)
+	descriptor["property_info"] = _make_property_info(
+		field_name,
+		property_type,
+		property_hint,
+		property_hint_string
+	)
 	descriptor["constraints"] = constraints
 	descriptor["validation_rules"] = _describe_validation_rules(column)
 	descriptor["references"] = references
 
 
+## 从字段 metadata 解析编辑器显示标签。
+## [br]
+## @api private
+## [br]
 static func _resolve_column_label(field_name: StringName, metadata: Dictionary) -> String:
-	var editor_label: String = GFVariantData.to_text(_get_metadata_value(metadata, METADATA_EDITOR_LABEL_KEY, ""))
+	var editor_label: String = GFVariantData.to_text(
+		_get_metadata_value(
+			metadata,
+			METADATA_EDITOR_LABEL_KEY,
+			""
+		)
+	)
 	if not editor_label.is_empty():
 		return editor_label
-	var label: String = GFVariantData.to_text(_get_metadata_value(metadata, METADATA_LABEL_KEY, ""))
+	var label: String = GFVariantData.to_text(
+		_get_metadata_value(
+			metadata,
+			METADATA_LABEL_KEY,
+			""
+		)
+	)
 	if not label.is_empty():
 		return label
 	return String(field_name)
 
 
-static func _collect_field_reference_ids(
-	schema: GFConfigTableSchema,
-	field_name: StringName
-) -> PackedStringArray:
+## 收集字段引用定义指向的目标表标识。
+## [br]
+## @api private
+## [br]
+static func _collect_field_reference_ids(schema: GFConfigTableSchema, field_name: StringName) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	var field_text: String = String(field_name)
 	for reference_definition: GFConfigTableReference in schema.references:
@@ -362,6 +469,10 @@ static func _collect_field_reference_ids(
 	return result
 
 
+## 解析字段编辑器可用的选择项。
+## [br]
+## @api private
+## [br]
 static func _resolve_field_choices(column: GFConfigTableColumn, descriptor: Dictionary) -> Array:
 	var metadata_choices: Array = GFVariantData.get_option_array(descriptor, "choices")
 	if not metadata_choices.is_empty():
@@ -377,6 +488,10 @@ static func _resolve_field_choices(column: GFConfigTableColumn, descriptor: Dict
 	return []
 
 
+## 从列定义和 metadata 构造字段约束字典。
+## [br]
+## @api private
+## [br]
 static func _build_field_constraints(column: GFConfigTableColumn, metadata: Dictionary) -> Dictionary:
 	var constraints: Dictionary = {}
 	for rule: GFConfigValidationRule in column.validation_rules:
@@ -387,6 +502,10 @@ static func _build_field_constraints(column: GFConfigTableColumn, metadata: Dict
 	return constraints
 
 
+## 将单条验证规则转换并合并到编辑器约束字典。
+## [br]
+## @api private
+## [br]
 static func _apply_rule_constraints(constraints: Dictionary, rule: GFConfigValidationRule) -> void:
 	if rule is GFConfigRangeValidationRule:
 		var range_rule: GFConfigRangeValidationRule = rule
@@ -403,10 +522,7 @@ static func _apply_rule_constraints(constraints: Dictionary, rule: GFConfigValid
 
 	if rule is GFConfigSetValidationRule:
 		var set_rule: GFConfigSetValidationRule = rule
-		constraints["set"] = {
-			"allowed_values": GFVariantData.duplicate_variant(set_rule.allowed_values),
-			"case_sensitive": set_rule.case_sensitive,
-		}
+		constraints["set"] = { "allowed_values": GFVariantData.duplicate_variant(set_rule.allowed_values), "case_sensitive": set_rule.case_sensitive, }
 		return
 
 	if rule is GFConfigSizeValidationRule:
@@ -423,11 +539,13 @@ static func _apply_rule_constraints(constraints: Dictionary, rule: GFConfigValid
 	if rule is GFConfigRegexValidationRule:
 		var regex_rule: GFConfigRegexValidationRule = rule
 		var patterns: Array = GFVariantData.get_option_array(constraints, "patterns")
-		patterns.append({
-			"pattern": regex_rule.pattern,
-			"require_full_match": regex_rule.require_full_match,
-			"allow_empty": regex_rule.allow_empty,
-		})
+		patterns.append(
+			{
+				"pattern": regex_rule.pattern,
+				"require_full_match": regex_rule.require_full_match,
+				"allow_empty": regex_rule.allow_empty,
+			}
+		)
 		constraints["patterns"] = patterns
 		return
 
@@ -450,9 +568,25 @@ static func _apply_rule_constraints(constraints: Dictionary, rule: GFConfigValid
 		}
 
 
+## 将 metadata 中的编辑约束合并到字段约束字典。
+## [br]
+## @api private
+## [br]
 static func _apply_metadata_constraints(constraints: Dictionary, metadata: Dictionary) -> void:
-	var resource_type: String = GFVariantData.to_text(_get_metadata_value(metadata, METADATA_RESOURCE_TYPE_KEY, ""))
-	var resource_extensions: PackedStringArray = _to_packed_string_array(_get_metadata_value(metadata, METADATA_RESOURCE_EXTENSIONS_KEY, []))
+	var resource_type: String = GFVariantData.to_text(
+		_get_metadata_value(
+			metadata,
+			METADATA_RESOURCE_TYPE_KEY,
+			""
+		)
+	)
+	var resource_extensions: PackedStringArray = _to_packed_string_array(
+		_get_metadata_value(
+			metadata,
+			METADATA_RESOURCE_EXTENSIONS_KEY,
+			[]
+		)
+	)
 	if resource_type.is_empty() and resource_extensions.is_empty():
 		return
 
@@ -464,6 +598,10 @@ static func _apply_metadata_constraints(constraints: Dictionary, metadata: Dicti
 	constraints["resource_path"] = resource_constraint
 
 
+## 为字段的引用目标表构造 Inspector 选择项描述。
+## [br]
+## @api private
+## [br]
 static func _build_field_reference_descriptors(
 	schema: GFConfigTableSchema,
 	field_name: StringName,
@@ -478,18 +616,15 @@ static func _build_field_reference_descriptors(
 			continue
 
 		var target_schema: GFConfigTableSchema = _get_reference_target_schema(database, reference_definition)
-		var reference_descriptor: Dictionary = {
-			"reference_id": reference_definition.get_reference_id(),
-			"source_fields": reference_definition.source_fields.duplicate(),
-			"target_table_name": reference_definition.target_table_name,
-			"target_fields": reference_definition.get_target_fields(target_schema),
-			"required": reference_definition.required,
-			"allow_null_values": reference_definition.allow_null_values,
-			"metadata": reference_definition.metadata.duplicate(true),
-		}
+		var reference_descriptor: Dictionary = reference_definition.describe()
+		reference_descriptor["target_fields"] = reference_definition.get_target_fields(target_schema)
 		if include_choices:
 			reference_descriptor["choices"] = (
-				build_reference_choice_records_for_database(database, reference_definition, options)
+				build_reference_choice_records_for_database(
+					database,
+					reference_definition,
+					options
+				)
 				if database != null
 				else []
 			)
@@ -497,10 +632,11 @@ static func _build_field_reference_descriptors(
 	return descriptors
 
 
-static func _get_reference_target_schema(
-	database: GFConfigDatabaseResource,
-	reference_definition: GFConfigTableReference
-) -> GFConfigTableSchema:
+## 按引用定义取得目标表 schema。
+## [br]
+## @api private
+## [br]
+static func _get_reference_target_schema(database: GFConfigDatabaseResource, reference_definition: GFConfigTableReference) -> GFConfigTableSchema:
 	if database == null or reference_definition == null:
 		return null
 	var table_resource: GFConfigTableResource = database.get_table_resource(reference_definition.target_table_name, false)
@@ -509,6 +645,10 @@ static func _get_reference_target_schema(
 	return table_resource.schema
 
 
+## 根据列类型、metadata 和选项解析字段编辑器类型。
+## [br]
+## @api private
+## [br]
 static func _resolve_editor_kind(
 	column: GFConfigTableColumn,
 	metadata: Dictionary,
@@ -516,7 +656,13 @@ static func _resolve_editor_kind(
 	references: Array[Dictionary],
 	constraints: Dictionary
 ) -> StringName:
-	var metadata_kind: StringName = GFVariantData.to_string_name(_get_metadata_value(metadata, METADATA_EDITOR_KIND_KEY, &""))
+	var metadata_kind: StringName = GFVariantData.to_string_name(
+		_get_metadata_value(
+			metadata,
+			METADATA_EDITOR_KIND_KEY,
+			&""
+		)
+	)
 	if metadata_kind != &"":
 		return metadata_kind
 	if not references.is_empty():
@@ -553,12 +699,27 @@ static func _resolve_editor_kind(
 			return &"variant"
 
 
+## 解析 Inspector 属性类型；metadata 未指定时按列值类型转换。
+## [br]
+## @api private
+## [br]
 static func _resolve_property_type(column: GFConfigTableColumn, metadata: Dictionary) -> int:
 	if _metadata_has_key(metadata, METADATA_PROPERTY_TYPE_KEY):
-		return GFVariantData.to_int(_get_metadata_value(metadata, METADATA_PROPERTY_TYPE_KEY, TYPE_NIL), TYPE_NIL)
+		return GFVariantData.to_int(
+			_get_metadata_value(
+				metadata,
+				METADATA_PROPERTY_TYPE_KEY,
+				TYPE_NIL
+			),
+			TYPE_NIL
+		)
 	return _value_type_to_property_type(column.value_type)
 
 
+## 根据 metadata、选择项和约束解析 Inspector 属性提示类型。
+## [br]
+## @api private
+## [br]
 static func _resolve_property_hint(
 	metadata: Dictionary,
 	choices: Array,
@@ -567,7 +728,14 @@ static func _resolve_property_hint(
 	value_type: GFConfigTableColumn.ValueType
 ) -> int:
 	if _metadata_has_key(metadata, METADATA_PROPERTY_HINT_KEY):
-		return GFVariantData.to_int(_get_metadata_value(metadata, METADATA_PROPERTY_HINT_KEY, PROPERTY_HINT_NONE), PROPERTY_HINT_NONE)
+		return GFVariantData.to_int(
+			_get_metadata_value(
+				metadata,
+				METADATA_PROPERTY_HINT_KEY,
+				PROPERTY_HINT_NONE
+			),
+			PROPERTY_HINT_NONE
+		)
 	if not choices.is_empty() and not _make_choice_hint_string(choices).is_empty():
 		return PROPERTY_HINT_ENUM
 	if editor_kind == &"resource_path":
@@ -577,6 +745,10 @@ static func _resolve_property_hint(
 	return PROPERTY_HINT_NONE
 
 
+## 构造 Inspector 属性提示使用的字符串内容。
+## [br]
+## @api private
+## [br]
 static func _resolve_property_hint_string(
 	metadata: Dictionary,
 	choices: Array,
@@ -585,7 +757,13 @@ static func _resolve_property_hint_string(
 	value_type: GFConfigTableColumn.ValueType
 ) -> String:
 	if _metadata_has_key(metadata, METADATA_PROPERTY_HINT_STRING_KEY):
-		return GFVariantData.to_text(_get_metadata_value(metadata, METADATA_PROPERTY_HINT_STRING_KEY, ""))
+		return GFVariantData.to_text(
+			_get_metadata_value(
+				metadata,
+				METADATA_PROPERTY_HINT_STRING_KEY,
+				""
+			)
+		)
 	if not choices.is_empty():
 		return _make_choice_hint_string(choices)
 	if editor_kind == &"resource_path" or editor_kind == &"resource_path_array":
@@ -593,6 +771,10 @@ static func _resolve_property_hint_string(
 	return _make_range_hint_string(constraints, value_type)
 
 
+## 构造 Inspector 属性列表使用的属性描述字典。
+## [br]
+## @api private
+## [br]
 static func _make_property_info(
 	field_name: StringName,
 	property_type: int,
@@ -608,6 +790,10 @@ static func _make_property_info(
 	}
 
 
+## 将配置列值类型映射为 Godot Variant 属性类型。
+## [br]
+## @api private
+## [br]
 static func _value_type_to_property_type(value_type: GFConfigTableColumn.ValueType) -> int:
 	match value_type:
 		GFConfigTableColumn.ValueType.BOOL:
@@ -634,6 +820,10 @@ static func _value_type_to_property_type(value_type: GFConfigTableColumn.ValueTy
 			return TYPE_NIL
 
 
+## 将配置列值类型转换为稳定的类型名称。
+## [br]
+## @api private
+## [br]
 static func _value_type_to_name(value_type: GFConfigTableColumn.ValueType) -> String:
 	match value_type:
 		GFConfigTableColumn.ValueType.BOOL:
@@ -660,6 +850,10 @@ static func _value_type_to_name(value_type: GFConfigTableColumn.ValueType) -> St
 			return "Variant"
 
 
+## 将选择项格式化为 Inspector enum hint 字符串。
+## [br]
+## @api private
+## [br]
 static func _make_choice_hint_string(choices: Array) -> String:
 	var labels: PackedStringArray = PackedStringArray()
 	for choice: Variant in choices:
@@ -670,6 +864,10 @@ static func _make_choice_hint_string(choices: Array) -> String:
 	return ",".join(labels)
 
 
+## 从选择项解析供 Inspector 显示的标签。
+## [br]
+## @api private
+## [br]
 static func _choice_to_label(choice: Variant) -> String:
 	if choice is Dictionary:
 		var choice_dictionary: Dictionary = choice
@@ -680,9 +878,19 @@ static func _choice_to_label(choice: Variant) -> String:
 	return GFVariantData.to_text(choice)
 
 
+## 根据资源路径约束构造文件选择器提示字符串。
+## [br]
+## @api private
+## [br]
 static func _make_resource_path_hint_string(constraints: Dictionary) -> String:
 	var resource_constraint: Dictionary = GFVariantData.get_option_dictionary(constraints, "resource_path")
-	var extensions: PackedStringArray = _to_packed_string_array(GFVariantData.get_option_value(resource_constraint, "allowed_extensions", []))
+	var extensions: PackedStringArray = _to_packed_string_array(
+		GFVariantData.get_option_value(
+			resource_constraint,
+			"allowed_extensions",
+			[]
+		)
+	)
 	if extensions.is_empty():
 		return ""
 
@@ -695,32 +903,64 @@ static func _make_resource_path_hint_string(constraints: Dictionary) -> String:
 	return ",".join(filters)
 
 
-static func _make_range_hint_string(
-	constraints: Dictionary,
-	value_type: GFConfigTableColumn.ValueType
-) -> String:
+## 根据数值范围约束构造 Inspector 范围提示字符串。
+## [br]
+## @api private
+## [br]
+static func _make_range_hint_string(constraints: Dictionary, value_type: GFConfigTableColumn.ValueType) -> String:
 	var range_constraint: Dictionary = GFVariantData.get_option_dictionary(constraints, "range")
 	if not _dictionary_has_key(range_constraint, "minimum") or not _dictionary_has_key(range_constraint, "maximum"):
 		return ""
-	if not GFVariantData.get_option_bool(range_constraint, "inclusive_minimum", true):
+	if not GFVariantData.get_option_bool(
+		range_constraint,
+		"inclusive_minimum",
+		true
+	):
 		return ""
-	if not GFVariantData.get_option_bool(range_constraint, "inclusive_maximum", true):
+	if not GFVariantData.get_option_bool(
+		range_constraint,
+		"inclusive_maximum",
+		true
+	):
 		return ""
 
 	var minimum: float = GFVariantData.get_option_float(range_constraint, "minimum")
 	var maximum: float = GFVariantData.get_option_float(range_constraint, "maximum")
 	var step: float = 1.0 if value_type == GFConfigTableColumn.ValueType.INT else 0.01
-	return "%s,%s,%s" % [str(minimum), str(maximum), str(step)]
+	return (
+		"%s,%s,%s"
+		% [
+			str(minimum),
+			str(maximum),
+			str(step),
+		]
+	)
 
 
+## 将列中的校验规则转为字段描述字典。
+## [br]
+## @api private
+## [br]
 static func _describe_validation_rules(column: GFConfigTableColumn) -> Array[Dictionary]:
+	return _describe_rule_list(column.validation_rules)
+
+
+## 将非空校验规则列表转为描述字典数组。
+## [br]
+## @api private
+## [br]
+static func _describe_rule_list(rules: Array[GFConfigValidationRule]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	for rule: GFConfigValidationRule in column.validation_rules:
+	for rule: GFConfigValidationRule in rules:
 		if rule != null:
 			result.append(rule.describe())
 	return result
 
 
+## 根据引用定义和选项解析目标记录显示标签所用字段。
+## [br]
+## @api private
+## [br]
 static func _resolve_label_fields(
 	reference_definition: GFConfigTableReference,
 	target_schema: GFConfigTableSchema,
@@ -730,17 +970,33 @@ static func _resolve_label_fields(
 	if not option_fields.is_empty():
 		return option_fields
 
-	var reference_fields: PackedStringArray = _to_packed_string_array(_get_metadata_value(reference_definition.metadata, METADATA_LABEL_FIELDS_KEY, []))
+	var reference_fields: PackedStringArray = _to_packed_string_array(
+		_get_metadata_value(
+			reference_definition.metadata,
+			METADATA_LABEL_FIELDS_KEY,
+			[]
+		)
+	)
 	if not reference_fields.is_empty():
 		return reference_fields
 
 	if target_schema != null:
-		var schema_fields: PackedStringArray = _to_packed_string_array(_get_metadata_value(target_schema.metadata, METADATA_LABEL_FIELDS_KEY, []))
+		var schema_fields: PackedStringArray = _to_packed_string_array(
+			_get_metadata_value(
+				target_schema.metadata,
+				METADATA_LABEL_FIELDS_KEY,
+				[]
+			)
+		)
 		if not schema_fields.is_empty():
 			return schema_fields
 	return PackedStringArray()
 
 
+## 将目标表规范化为记录字典数组。
+## [br]
+## @api private
+## [br]
 static func _normalize_records(target_table: Variant) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	if target_table is GFConfigTableResource:
@@ -759,6 +1015,10 @@ static func _normalize_records(target_table: Variant) -> Array[Dictionary]:
 	return records
 
 
+## 将字典表项按稳定键顺序规范化为记录数组。
+## [br]
+## @api private
+## [br]
 static func _normalize_dictionary_records(table_dictionary: Dictionary) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	var key_lookup: Dictionary = {}
@@ -778,17 +1038,35 @@ static func _normalize_dictionary_records(table_dictionary: Dictionary) -> Array
 	return records
 
 
+## 从目标字段构造选择项的值。
+## [br]
+## @api private
+## [br]
 static func _make_choice_value(record: Dictionary, target_fields: PackedStringArray) -> Variant:
 	if target_fields.size() == 1:
-		return _get_record_field(record, StringName(target_fields[0]), null)
+		return _get_record_field(
+			record,
+			StringName(target_fields[0]),
+			null
+		)
 
 	var value_dictionary: Dictionary = {}
 	for field_text: String in target_fields:
 		var field_name: StringName = StringName(field_text)
-		value_dictionary[field_name] = GFVariantData.duplicate_variant(_get_record_field(record, field_name, null))
+		value_dictionary[field_name] = GFVariantData.duplicate_variant(
+			_get_record_field(
+				record,
+				field_name,
+				null
+			)
+		)
 	return value_dictionary
 
 
+## 按标签字段构造记录显示文本，并在需要时使用目标字段。
+## [br]
+## @api private
+## [br]
 static func _make_choice_label(
 	record: Dictionary,
 	label_fields: PackedStringArray,
@@ -800,7 +1078,13 @@ static func _make_choice_label(
 		var field_name: StringName = StringName(field_text)
 		if not _record_has_field(record, field_name):
 			continue
-		var text: String = GFVariantData.to_text(_get_record_field(record, field_name, ""))
+		var text: String = GFVariantData.to_text(
+			_get_record_field(
+				record,
+				field_name,
+				""
+			)
+		)
 		if text.is_empty():
 			continue
 		var _part_appended: bool = parts.append(text)
@@ -809,12 +1093,22 @@ static func _make_choice_label(
 
 	if target_fields.size() == 1:
 		var target_field: StringName = StringName(target_fields[0])
-		var target_text: String = GFVariantData.to_text(_get_record_field(record, target_field, ""))
+		var target_text: String = GFVariantData.to_text(
+			_get_record_field(
+				record,
+				target_field,
+				""
+			)
+		)
 		if not target_text.is_empty():
 			return target_text
 	return fallback_key
 
 
+## 根据目标字段从记录中读取引用标识。
+## [br]
+## @api private
+## [br]
 static func _get_record_id(
 	record: Dictionary,
 	target_schema: GFConfigTableSchema,
@@ -822,22 +1116,61 @@ static func _get_record_id(
 	fallback_key: String
 ) -> Variant:
 	if target_schema != null and target_schema.id_field != &"":
-		return _get_record_field(record, target_schema.id_field, fallback_key)
+		return _get_record_field(
+			record,
+			target_schema.id_field,
+			fallback_key
+		)
 	if target_fields.size() == 1:
-		return _get_record_field(record, StringName(target_fields[0]), fallback_key)
+		return _get_record_field(
+			record,
+			StringName(target_fields[0]),
+			fallback_key
+		)
 	return fallback_key
 
 
-static func _get_metadata_bool(metadata: Dictionary, key: StringName, default_value: bool) -> bool:
-	return GFVariantData.to_bool(_get_metadata_value(metadata, key, default_value), default_value)
+## 从 metadata 读取布尔值，并在类型不符时回退默认值。
+## [br]
+## @api private
+## [br]
+static func _get_metadata_bool(
+	metadata: Dictionary,
+	key: StringName,
+	default_value: bool
+) -> bool:
+	return GFVariantData.to_bool(
+		_get_metadata_value(
+			metadata,
+			key,
+			default_value
+		),
+		default_value
+	)
 
 
+## 从 metadata 读取数组，并将 Variant 规范化为 Array。
+## [br]
+## @api private
+## [br]
 static func _get_metadata_array(metadata: Dictionary, key: StringName) -> Array:
-	var raw_array: Variant = _get_metadata_value(metadata, key, [])
+	var raw_array: Variant = _get_metadata_value(
+		metadata,
+		key,
+		[]
+	)
 	return GFVariantData.to_array(raw_array, [])
 
 
-static func _get_metadata_value(metadata: Dictionary, key: StringName, default_value: Variant) -> Variant:
+## 按 StringName 或其文本形式从 metadata 读取字段值。
+## [br]
+## @api private
+## [br]
+static func _get_metadata_value(
+	metadata: Dictionary,
+	key: StringName,
+	default_value: Variant
+) -> Variant:
 	if metadata.has(key):
 		return metadata[key]
 	var text_key: String = String(key)
@@ -846,10 +1179,18 @@ static func _get_metadata_value(metadata: Dictionary, key: StringName, default_v
 	return default_value
 
 
+## 检查 metadata 是否含 StringName 键或等价文本键。
+## [br]
+## @api private
+## [br]
 static func _metadata_has_key(metadata: Dictionary, key: StringName) -> bool:
 	return metadata.has(key) or metadata.has(String(key))
 
 
+## 检查字典是否包含指定键或其 StringName/文本等价形式。
+## [br]
+## @api private
+## [br]
 static func _dictionary_has_key(dictionary: Dictionary, key: Variant) -> bool:
 	if dictionary.has(key):
 		return true
@@ -862,6 +1203,10 @@ static func _dictionary_has_key(dictionary: Dictionary, key: Variant) -> bool:
 	return false
 
 
+## 将 Variant 值规范化为 PackedStringArray。
+## [br]
+## @api private
+## [br]
 static func _to_packed_string_array(source: Variant) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	if source is PackedStringArray:
@@ -881,11 +1226,23 @@ static func _to_packed_string_array(source: Variant) -> PackedStringArray:
 	return result
 
 
+## 检查记录是否含 StringName 字段或等价文本字段。
+## [br]
+## @api private
+## [br]
 static func _record_has_field(record: Dictionary, field_name: StringName) -> bool:
 	return record.has(field_name) or record.has(String(field_name))
 
 
-static func _get_record_field(record: Dictionary, field_name: StringName, default_value: Variant) -> Variant:
+## 按 StringName 或文本形式读取记录字段值。
+## [br]
+## @api private
+## [br]
+static func _get_record_field(
+	record: Dictionary,
+	field_name: StringName,
+	default_value: Variant
+) -> Variant:
 	if record.has(field_name):
 		return record[field_name]
 	var text_key: String = String(field_name)

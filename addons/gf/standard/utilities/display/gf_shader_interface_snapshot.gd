@@ -23,25 +23,124 @@ extends Resource
 ## @since 10.0.0
 const CURRENT_SCHEMA_VERSION: int = 1
 
+## Shader 模式非法时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_INTERFACE_MODE_INVALID: StringName = &"shader_interface_mode_invalid"
+
+## 期望与实际 Shader 模式不同时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_INTERFACE_MODE_MISMATCH: StringName = &"shader_interface_mode_mismatch"
+
+## 快照 schema 版本不受支持时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_INTERFACE_SCHEMA_VERSION_UNSUPPORTED: StringName = &"shader_interface_schema_version_unsupported"
+
+## 快照未配置或实际快照缺失时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_INTERFACE_SNAPSHOT_MISSING: StringName = &"shader_interface_snapshot_missing"
+
+## Object uniform 的资源实例类型不兼容时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_PARAMETER_CLASS_MISMATCH: StringName = &"shader_parameter_class_mismatch"
+
+## 参数字典含等价重复名称时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_PARAMETER_DUPLICATE: StringName = &"shader_parameter_duplicate"
+
+## 提供了接口未声明的参数时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_PARAMETER_EXTRA: StringName = &"shader_parameter_extra"
+
+## 声明的参数未出现在输入时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_PARAMETER_MISSING: StringName = &"shader_parameter_missing"
+
+## 参数键不是非空 String 或 StringName 时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_PARAMETER_NAME_INVALID: StringName = &"shader_parameter_name_invalid"
+
+## 参数值类型与声明不完全匹配时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_PARAMETER_TYPE_MISMATCH: StringName = &"shader_parameter_type_mismatch"
+
+## 接口快照含重复 uniform 名称时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_UNIFORM_DUPLICATE: StringName = &"shader_uniform_duplicate"
+
+## 实际接口出现期望快照中没有的 uniform 时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_UNIFORM_EXTRA: StringName = &"shader_uniform_extra"
+
+## uniform 条目字段或值无效时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_UNIFORM_INVALID: StringName = &"shader_uniform_invalid"
+
+## 实际接口缺少期望快照中的 uniform 时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_UNIFORM_MISSING: StringName = &"shader_uniform_missing"
+
+## uniform 声明签名或 usage 标志发生变化时报告使用的 validation kind。
+## [br]
+## @api private
+## [br]
 const _KIND_UNIFORM_SIGNATURE_MISMATCH: StringName = &"shader_uniform_signature_mismatch"
+
+## 参数或接口差异默认采用的最高报告级别。
+## [br]
+## @api private
+## [br]
 const _SEVERITY_ERROR: String = "error"
+
+## 忽略对应差异、不向报告加入 issue 的级别。
+## [br]
+## @api private
+## [br]
 const _SEVERITY_IGNORE: String = "ignore"
+
+## 将对应差异作为信息 issue 加入报告的级别。
+## [br]
+## @api private
+## [br]
 const _SEVERITY_INFO: String = "info"
+
+## 将对应差异作为警告 issue 加入报告的级别。
+## [br]
+## @api private
+## [br]
 const _SEVERITY_WARNING: String = "warning"
+
+## 比较 uniform 接口签名时逐项对照的 type、class_name、hint 和 hint_string 字段。
+## [br]
+## @api private
+## [br]
 const _SIGNATURE_FIELDS: PackedStringArray = [
 	"type",
 	"class_name",
@@ -50,11 +149,26 @@ const _SIGNATURE_FIELDS: PackedStringArray = [
 ]
 
 
-# --- 私有变量 ---
+# --- 导出变量 ---
 
+## 区分快照工厂已写入的数据与直接 new() 的空实例；持久化此标志以保留加载后的配置状态。
+## [br]
+## @api private
 @export_storage var _configured: bool = false
+
+## 捕获或导入的格式版本；零表示尚无有效版本，校验时与 CURRENT_SCHEMA_VERSION 对照。
+## [br]
+## @api private
 @export_storage var _schema_version: int = 0
+
+## 捕获时的 Shader 模式整数；保留非法值供验证报告，不在赋值时强制纠正。
+## [br]
+## @api private
 @export_storage var _shader_mode: int = -1
+
+## 持久化的 uniform 声明列表；赋值经 setter 归一化为独立且稳定排序的条目，不含材质当前参数值。
+## [br]
+## @api private
 @export_storage var _uniforms: Array[Dictionary] = []:
 	set(value):
 		_uniforms = _normalize_uniform_entries(value)
@@ -80,7 +194,11 @@ static func capture(shader: Shader) -> GFShaderInterfaceSnapshot:
 	var uniform_entries: Array[Dictionary] = []
 	for uniform_value: Variant in shader.get_shader_uniform_list(false):
 		uniform_entries.append(_normalize_uniform_value(uniform_value))
-	return _make_snapshot(CURRENT_SCHEMA_VERSION, shader.get_mode(), uniform_entries)
+	return _make_snapshot(
+		CURRENT_SCHEMA_VERSION,
+		shader.get_mode(),
+		uniform_entries
+	)
 
 
 ## 从字典创建快照。
@@ -107,8 +225,16 @@ static func from_dict(data: Dictionary) -> GFShaderInterfaceSnapshot:
 	else:
 		uniform_entries.append(_make_invalid_uniform_entry())
 	return _make_snapshot(
-		_get_strict_int_field(data, "schema_version", 0),
-		_get_strict_int_field(data, "shader_mode", -1),
+		_get_strict_int_field(
+			data,
+			"schema_version",
+			0
+		),
+		_get_strict_int_field(
+			data,
+			"shader_mode",
+			-1
+		),
 		uniform_entries
 	)
 
@@ -198,7 +324,11 @@ func get_uniform(parameter_name: StringName) -> Dictionary:
 	if parameter_name == &"":
 		return {}
 	for uniform: Dictionary in _uniforms:
-		if GFVariantData.get_option_string_name(uniform, "name", &"") == parameter_name:
+		if GFVariantData.get_option_string_name(
+			uniform,
+			"name",
+			&""
+		) == parameter_name:
 			return uniform.duplicate(true)
 	return {}
 
@@ -232,11 +362,18 @@ func accepts_parameter_value(
 	var uniform: Dictionary = get_uniform(parameter_name)
 	if uniform.is_empty():
 		return false
-	return _get_value_mismatch_kind(
-		uniform,
-		value,
-		GFVariantData.get_option_bool(options, "allow_null_object", true)
-	) == &""
+	return (
+		_get_value_mismatch_kind(
+			uniform,
+			value,
+			GFVariantData.get_option_bool(
+				options,
+				"allow_null_object",
+				true
+			)
+		)
+		== &""
+	)
 
 
 ## 校验快照 schema、Shader 模式、uniform 字段和重复名称。
@@ -251,18 +388,12 @@ func accepts_parameter_value(
 ## [br]
 ## @return 标准校验报告。
 func validate_definition(options: Dictionary = {}) -> GFValidationReport:
-	var report: GFValidationReport = _make_report(
-		options,
-		"Shader interface snapshot"
-	)
+	var report: GFValidationReport = _make_report(options, "Shader interface snapshot")
 	report.metadata["schema_version"] = _schema_version
 	report.metadata["shader_mode"] = _shader_mode
 	report.extra_fields["uniform_count"] = _uniforms.size()
 	if not _configured:
-		var _missing_snapshot_issue: RefCounted = report.add_error(
-			_KIND_INTERFACE_SNAPSHOT_MISSING,
-			"Shader interface snapshot has not been captured or imported."
-		)
+		var _missing_snapshot_issue: RefCounted = report.add_error(_KIND_INTERFACE_SNAPSHOT_MISSING, "Shader interface snapshot has not been captured or imported.")
 		return report
 
 	if _schema_version != CURRENT_SCHEMA_VERSION:
@@ -271,10 +402,7 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 			"Shader interface snapshot schema version is unsupported.",
 			_schema_version,
 			"schema_version",
-			{
-				"expected": CURRENT_SCHEMA_VERSION,
-				"actual": _schema_version,
-			}
+			{ "expected": CURRENT_SCHEMA_VERSION, "actual": _schema_version, }
 		)
 	if not _is_valid_shader_mode(_shader_mode):
 		var _mode_issue: RefCounted = report.add_error(
@@ -288,10 +416,7 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 	for uniform_index: int in range(_uniforms.size()):
 		var uniform: Dictionary = _uniforms[uniform_index]
 		var uniform_path: String = "uniforms[%d]" % uniform_index
-		if (
-			not _has_uniform_schema_fields(uniform)
-			or not _has_valid_uniform_field_types(uniform)
-		):
+		if (not _has_uniform_schema_fields(uniform) or not _has_valid_uniform_field_types(uniform)):
 			var _malformed_issue: RefCounted = report.add_error(
 				_KIND_UNIFORM_INVALID,
 				"Shader uniform entry fields do not match the snapshot schema.",
@@ -305,16 +430,22 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 			"name",
 			&""
 		)
-		var value_type: int = GFVariantData.get_option_int(uniform, "type", TYPE_NIL)
-		if parameter_name == &"" or value_type <= TYPE_NIL or value_type >= TYPE_MAX:
+		var value_type: int = GFVariantData.get_option_int(
+			uniform,
+			"type",
+			TYPE_NIL
+		)
+		if (
+			parameter_name == &""
+			or value_type <= TYPE_NIL
+			or value_type >= TYPE_MAX
+		):
 			var _invalid_issue: RefCounted = report.add_error(
 				_KIND_UNIFORM_INVALID,
 				"Shader uniform entry must declare a non-empty name and valid Variant type.",
 				parameter_name,
 				uniform_path,
-				{
-					"type": value_type,
-				}
+				{ "type": value_type, }
 			)
 			continue
 
@@ -347,17 +478,9 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 ## @schema options: Dictionary，severity 可为 ignore、info、warning 或 error；missing 默认 ignore，extra/type mismatch 默认 error；allow_null_object 默认 true。
 ## [br]
 ## @return 标准校验报告。
-func validate_parameters(
-	parameters: Dictionary,
-	options: Dictionary = {}
-) -> GFValidationReport:
-	var report: GFValidationReport = _make_report(
-		options,
-		"Shader parameter contract"
-	)
-	var definition_report: GFValidationReport = validate_definition({
-		"subject": report.subject,
-	})
+func validate_parameters(parameters: Dictionary, options: Dictionary = {}) -> GFValidationReport:
+	var report: GFValidationReport = _make_report(options, "Shader parameter contract")
+	var definition_report: GFValidationReport = validate_definition({ "subject": report.subject, })
 	var _definition_merged: RefCounted = report.merge(definition_report, false)
 	if not definition_report.is_ok():
 		return report
@@ -427,10 +550,7 @@ func validate_parameters(
 			continue
 
 		matched_count += 1
-		var uniform: Dictionary = GFVariantData.get_option_dictionary(
-			declared_parameters,
-			parameter_key
-		)
+		var uniform: Dictionary = GFVariantData.get_option_dictionary(declared_parameters, parameter_key)
 		var parameter_value: Variant = normalized_parameters[parameter_key]
 		var mismatch_kind: StringName = _get_value_mismatch_kind(
 			uniform,
@@ -488,19 +608,10 @@ func validate_parameters(
 ## @schema options: Dictionary，severity 可为 ignore、info、warning 或 error；mode/missing/signature 默认 error，extra/usage 默认 warning。
 ## [br]
 ## @return 标准校验报告。
-func compare_with(
-	actual: GFShaderInterfaceSnapshot,
-	options: Dictionary = {}
-) -> GFValidationReport:
-	var report: GFValidationReport = _make_report(
-		options,
-		"Shader interface comparison"
-	)
+func compare_with(actual: GFShaderInterfaceSnapshot, options: Dictionary = {}) -> GFValidationReport:
+	var report: GFValidationReport = _make_report(options, "Shader interface comparison")
 	if actual == null:
-		var _missing_snapshot_issue: RefCounted = report.add_error(
-			_KIND_INTERFACE_SNAPSHOT_MISSING,
-			"Actual shader interface snapshot is missing."
-		)
+		var _missing_snapshot_issue: RefCounted = report.add_error(_KIND_INTERFACE_SNAPSHOT_MISSING, "Actual shader interface snapshot is missing.")
 		return report
 
 	var expected_definition: GFValidationReport = validate_definition()
@@ -543,10 +654,7 @@ func compare_with(
 			"Shader interface modes differ.",
 			actual.get_shader_mode(),
 			"shader_mode",
-			{
-				"expected": _shader_mode,
-				"actual": actual.get_shader_mode(),
-			}
+			{ "expected": _shader_mode, "actual": actual.get_shader_mode(), }
 		)
 
 	var expected_uniforms: Dictionary = _uniform_map(_uniforms)
@@ -571,14 +679,8 @@ func compare_with(
 			continue
 
 		matched_count += 1
-		var expected_uniform: Dictionary = GFVariantData.get_option_dictionary(
-			expected_uniforms,
-			parameter_key
-		)
-		var actual_uniform: Dictionary = GFVariantData.get_option_dictionary(
-			actual_uniforms,
-			parameter_key
-		)
+		var expected_uniform: Dictionary = GFVariantData.get_option_dictionary(expected_uniforms, parameter_key)
+		var actual_uniform: Dictionary = GFVariantData.get_option_dictionary(actual_uniforms, parameter_key)
 		var changed_fields: Array[String] = _changed_uniform_fields(
 			expected_uniform,
 			actual_uniform,
@@ -650,11 +752,11 @@ func compare_with(
 ## @schema options: Dictionary compare_with() options.
 ## [br]
 ## @return 标准校验报告。
-func validate_shader(
-	shader: Shader,
-	options: Dictionary = {}
-) -> GFValidationReport:
-	return compare_with(capture(shader), options)
+func validate_shader(shader: Shader, options: Dictionary = {}) -> GFValidationReport:
+	return compare_with(
+		capture(shader),
+		options
+	)
 
 
 ## 创建快照深拷贝。
@@ -692,6 +794,10 @@ func to_dict() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 创建快照资源并设置版本、模式、uniform 列表及配置状态。
+## [br]
+## @api private
+## [br]
 static func _make_snapshot(
 	schema_version: int,
 	shader_mode: int,
@@ -706,9 +812,11 @@ static func _make_snapshot(
 	return snapshot
 
 
-static func _normalize_uniform_entries(
-	uniform_entries: Array[Dictionary]
-) -> Array[Dictionary]:
+## 逐项规范化 uniform 后按完整签名排序返回新数组。
+## [br]
+## @api private
+## [br]
+static func _normalize_uniform_entries(uniform_entries: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for uniform: Dictionary in uniform_entries:
 		result.append(_normalize_uniform_value(uniform))
@@ -719,14 +827,15 @@ static func _normalize_uniform_entries(
 	return result
 
 
+## 只接受具备完整字段和严格类型的字典；不符合时转换为无效 sentinel 条目。
+## [br]
+## @api private
+## [br]
 static func _normalize_uniform_value(value: Variant) -> Dictionary:
 	if not (value is Dictionary):
 		return _make_invalid_uniform_entry()
 	var uniform: Dictionary = value
-	if (
-		not _has_uniform_schema_fields(uniform)
-		or not _has_valid_uniform_field_types(uniform)
-	):
+	if (not _has_uniform_schema_fields(uniform) or not _has_valid_uniform_field_types(uniform)):
 		return _make_invalid_uniform_entry()
 
 	var name_value: Variant = _get_field_value(uniform, "name")
@@ -746,6 +855,10 @@ static func _normalize_uniform_value(value: Variant) -> Dictionary:
 	}
 
 
+## 生成空名称、NIL 类型及默认 hint/usage 组成的无效条目标记。
+## [br]
+## @api private
+## [br]
 static func _make_invalid_uniform_entry() -> Dictionary:
 	return {
 		"name": &"",
@@ -757,6 +870,10 @@ static func _make_invalid_uniform_entry() -> Dictionary:
 	}
 
 
+## 确认条目含有六个要求字段，字段键可用 String 或 StringName。
+## [br]
+## @api private
+## [br]
 static func _has_uniform_schema_fields(uniform: Dictionary) -> bool:
 	for field_name: String in [
 		"name",
@@ -771,6 +888,10 @@ static func _has_uniform_schema_fields(uniform: Dictionary) -> bool:
 	return true
 
 
+## 按字段要求检查名称、类型、类名、hint、hint_string 和 usage 的精确 Variant 类型。
+## [br]
+## @api private
+## [br]
 static func _has_valid_uniform_field_types(uniform: Dictionary) -> bool:
 	return (
 		_is_string_name_value(_get_field_value(uniform, "name"))
@@ -782,10 +903,18 @@ static func _has_valid_uniform_field_types(uniform: Dictionary) -> bool:
 	)
 
 
+## 检查字典是否使用 String 或对应 StringName 键包含指定字段。
+## [br]
+## @api private
+## [br]
 static func _has_field(data: Dictionary, field_name: String) -> bool:
 	return data.has(field_name) or data.has(StringName(field_name))
 
 
+## 优先读取 String 键，其次读取对应 StringName 键；都不存在时返回 null。
+## [br]
+## @api private
+## [br]
 static func _get_field_value(data: Dictionary, field_name: String) -> Variant:
 	if data.has(field_name):
 		return data[field_name]
@@ -795,6 +924,10 @@ static func _get_field_value(data: Dictionary, field_name: String) -> Variant:
 	return null
 
 
+## 仅接受原生 int 字段；其他类型使用传入默认值。
+## [br]
+## @api private
+## [br]
 static func _get_strict_int_field(
 	data: Dictionary,
 	field_name: String,
@@ -804,14 +937,26 @@ static func _get_strict_int_field(
 	return _to_strict_int(value) if typeof(value) == TYPE_INT else default_value
 
 
+## 判断值是否为 String 或 StringName。
+## [br]
+## @api private
+## [br]
 static func _is_string_name_value(value: Variant) -> bool:
 	return value is String or value is StringName
 
 
+## 判断值是否严格为 String。
+## [br]
+## @api private
+## [br]
 static func _is_string_value(value: Variant) -> bool:
 	return value is String
 
 
+## 仅将 String 或 StringName 转为 StringName；其他值返回空名称。
+## [br]
+## @api private
+## [br]
 static func _to_strict_string_name(value: Variant) -> StringName:
 	if value is StringName:
 		var string_name_value: StringName = value
@@ -822,6 +967,10 @@ static func _to_strict_string_name(value: Variant) -> StringName:
 	return &""
 
 
+## 仅接受 String；其他值返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _to_strict_string(value: Variant) -> String:
 	if value is String:
 		var text_value: String = value
@@ -829,6 +978,10 @@ static func _to_strict_string(value: Variant) -> String:
 	return ""
 
 
+## 仅接受原生 int；其他值返回 0。
+## [br]
+## @api private
+## [br]
 static func _to_strict_int(value: Variant) -> int:
 	if typeof(value) == TYPE_INT:
 		var int_value: int = value
@@ -836,26 +989,51 @@ static func _to_strict_int(value: Variant) -> int:
 	return 0
 
 
+## 组合名称、类型、类名、hint、hint 文本和 usage，生成稳定排序键。
+## [br]
+## @api private
+## [br]
 static func _uniform_sort_key(uniform: Dictionary) -> String:
-	return "%s\u001f%010d\u001f%s\u001f%010d\u001f%s\u001f%010d" % [
-		GFVariantData.get_option_string(uniform, "name"),
-		GFVariantData.get_option_int(uniform, "type", TYPE_NIL),
-		GFVariantData.get_option_string(uniform, "class_name"),
-		GFVariantData.get_option_int(uniform, "hint", PROPERTY_HINT_NONE),
-		GFVariantData.get_option_string(uniform, "hint_string"),
-		GFVariantData.get_option_int(uniform, "usage", PROPERTY_USAGE_DEFAULT),
-	]
+	return (
+		"%s\u001f%010d\u001f%s\u001f%010d\u001f%s\u001f%010d"
+		% [
+			GFVariantData.get_option_string(uniform, "name"),
+			GFVariantData.get_option_int(
+				uniform,
+				"type",
+				TYPE_NIL
+			),
+			GFVariantData.get_option_string(uniform, "class_name"),
+			GFVariantData.get_option_int(
+				uniform,
+				"hint",
+				PROPERTY_HINT_NONE
+			),
+			GFVariantData.get_option_string(uniform, "hint_string"),
+			GFVariantData.get_option_int(
+				uniform,
+				"usage",
+				PROPERTY_USAGE_DEFAULT
+			),
+		]
+	)
 
 
-static func _duplicate_uniform_entries(
-	uniform_entries: Array[Dictionary]
-) -> Array[Dictionary]:
+## 对每个条目执行深复制并返回新数组。
+## [br]
+## @api private
+## [br]
+static func _duplicate_uniform_entries(uniform_entries: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for uniform: Dictionary in uniform_entries:
 		result.append(uniform.duplicate(true))
 	return result
 
 
+## 判断模式是否属于明确支持的 Shader.Mode 常量集合。
+## [br]
+## @api private
+## [br]
 static func _is_valid_shader_mode(shader_mode: int) -> bool:
 	match shader_mode:
 		Shader.MODE_SPATIAL:
@@ -874,16 +1052,25 @@ static func _is_valid_shader_mode(shader_mode: int) -> bool:
 			return false
 
 
-static func _make_report(
-	options: Dictionary,
-	default_subject: String
-) -> GFValidationReport:
+## 创建报告，并允许 options 覆盖主题及提供报告元数据。
+## [br]
+## @api private
+## [br]
+static func _make_report(options: Dictionary, default_subject: String) -> GFValidationReport:
 	return GFValidationReport.new(
-		GFVariantData.get_option_string(options, "subject", default_subject),
+		GFVariantData.get_option_string(
+			options,
+			"subject",
+			default_subject
+		),
 		GFVariantData.get_option_dictionary(options, "metadata")
 	)
 
 
+## 将 String 或 StringName 参数键转换为 StringName；其他类型返回空名称。
+## [br]
+## @api private
+## [br]
 static func _variant_to_parameter_name(value: Variant) -> StringName:
 	if value is StringName:
 		var string_name_value: StringName = value
@@ -894,12 +1081,20 @@ static func _variant_to_parameter_name(value: Variant) -> StringName:
 	return &""
 
 
+## 按精确类型检查值；Object 还检查实例有效性和声明类，返回对应 mismatch kind 或空名称。
+## [br]
+## @api private
+## [br]
 static func _get_value_mismatch_kind(
 	uniform: Dictionary,
 	value: Variant,
 	allow_null_object: bool
 ) -> StringName:
-	var expected_type: int = GFVariantData.get_option_int(uniform, "type", TYPE_NIL)
+	var expected_type: int = GFVariantData.get_option_int(
+		uniform,
+		"type",
+		TYPE_NIL
+	)
 	var actual_type: int = typeof(value)
 	if expected_type != TYPE_OBJECT:
 		return &"" if actual_type == expected_type else _KIND_PARAMETER_TYPE_MISMATCH
@@ -917,27 +1112,34 @@ static func _get_value_mismatch_kind(
 	return _KIND_PARAMETER_CLASS_MISMATCH
 
 
+## 优先使用 class_name；否则取 hint_string 首个逗号前的类名提示。
+## [br]
+## @api private
+## [br]
 static func _get_expected_object_class(uniform: Dictionary) -> String:
-	var class_name_hint: String = GFVariantData.get_option_string(
-		uniform,
-		"class_name"
-	).strip_edges()
+	var class_name_hint: String = (GFVariantData.get_option_string(uniform, "class_name").strip_edges())
 	if not class_name_hint.is_empty():
 		return class_name_hint
-	var hint_string: String = GFVariantData.get_option_string(
-		uniform,
-		"hint_string"
-	).strip_edges()
+	var hint_string: String = (GFVariantData.get_option_string(uniform, "hint_string").strip_edges())
 	if hint_string.is_empty():
 		return ""
-	return hint_string.split(",", false, 1)[0].strip_edges()
+	return hint_string.split(
+		",",
+		false,
+		1
+	)[0].strip_edges()
 
 
-static func _make_type_mismatch_metadata(
-	uniform: Dictionary,
-	value: Variant
-) -> Dictionary:
-	var expected_type: int = GFVariantData.get_option_int(uniform, "type", TYPE_NIL)
+## 生成期望与实际 Variant 类型及期望对象类的诊断字段。
+## [br]
+## @api private
+## [br]
+static func _make_type_mismatch_metadata(uniform: Dictionary, value: Variant) -> Dictionary:
+	var expected_type: int = GFVariantData.get_option_int(
+		uniform,
+		"type",
+		TYPE_NIL
+	)
 	var actual_type: int = typeof(value)
 	return {
 		"expected_type": expected_type,
@@ -948,16 +1150,22 @@ static func _make_type_mismatch_metadata(
 	}
 
 
+## 去空白并小写 severity；只接受 ignore、info、warning、error，否则回退到默认值。
+## [br]
+## @api private
+## [br]
 static func _get_severity_option(
 	options: Dictionary,
 	option_name: String,
 	default_value: String
 ) -> String:
-	var severity: String = GFVariantData.get_option_string(
-		options,
-		option_name,
-		default_value
-	).strip_edges().to_lower()
+	var severity: String = (
+		GFVariantData.get_option_string(
+			options,
+			option_name,
+			default_value
+		).strip_edges().to_lower()
+	)
 	if [
 		_SEVERITY_IGNORE,
 		_SEVERITY_INFO,
@@ -968,6 +1176,10 @@ static func _get_severity_option(
 	return default_value
 
 
+## 按 severity 将 issue 作为 info、warning 或 error 加入报告；ignore 时不添加。
+## [br]
+## @api private
+## [br]
 static func _add_issue_by_severity(
 	report: GFValidationReport,
 	severity: String,
@@ -1006,6 +1218,10 @@ static func _add_issue_by_severity(
 			)
 
 
+## 按非空 uniform 名建立索引字典，并深复制对应条目。
+## [br]
+## @api private
+## [br]
 static func _uniform_map(uniform_entries: Array[Dictionary]) -> Dictionary:
 	var result: Dictionary = {}
 	for uniform: Dictionary in uniform_entries:
@@ -1019,6 +1235,10 @@ static func _uniform_map(uniform_entries: Array[Dictionary]) -> Dictionary:
 	return result
 
 
+## 将字典键转为文本并按升序返回。
+## [br]
+## @api private
+## [br]
 static func _sorted_dictionary_keys(data: Dictionary) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for raw_key: Variant in data.keys():
@@ -1027,6 +1247,10 @@ static func _sorted_dictionary_keys(data: Dictionary) -> PackedStringArray:
 	return result
 
 
+## 按给定字段列表比较两个条目并返回不同字段名。
+## [br]
+## @api private
+## [br]
 static func _changed_uniform_fields(
 	expected: Dictionary,
 	actual: Dictionary,
@@ -1039,6 +1263,10 @@ static func _changed_uniform_fields(
 	return result
 
 
+## 构造包含差异字段副本及 expected、actual 深复制条目的诊断元数据。
+## [br]
+## @api private
+## [br]
 static func _make_signature_mismatch_metadata(
 	expected: Dictionary,
 	actual: Dictionary,

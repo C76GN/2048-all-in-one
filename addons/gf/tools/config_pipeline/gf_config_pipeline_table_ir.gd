@@ -31,12 +31,51 @@ const FORMAT_VERSION: int = 1
 
 # --- 私有变量 ---
 
+## create() 写入的稳定表名。
+## [br]
+## @api private
+## [br]
 var _table_name: StringName = &""
+
+## create() 写入的原始来源路径，内存来源可为空。
+## [br]
+## @api private
+## [br]
 var _source_path: String = ""
+
+## create() 写入的已解析来源格式。
+## [br]
+## @api private
+## [br]
 var _source_format: StringName = &""
+
+## create() 经 _duplicate_records() 处理后保存的规范记录。
+## [br]
+## @api private
+## [br]
 var _records: Array[Dictionary] = []
+
+## create() 保存的可选表结构副本；未提供 schema 时为 null。
+## [br]
+## @api private
+## [br]
 var _schema: GFConfigTableSchema = null
+
+## 显式声明复制失败时阻止该 IR 被物化，不能把失败伪装成未提供 schema。
+## [br]
+## @api private
+var _schema_copy_failed: bool = false
+
+## create() 保存的来源定位字典副本。
+## [br]
+## @api private
+## [br]
 var _source_map: Dictionary = {}
+
+## create() 保存的表元数据字典副本。
+## [br]
+## @api private
+## [br]
 var _metadata: Dictionary = {}
 
 
@@ -84,6 +123,7 @@ static func create(
 	table_ir._source_format = source_format
 	table_ir._records = _duplicate_records(records)
 	table_ir._schema = schema.duplicate_schema() if schema != null else null
+	table_ir._schema_copy_failed = schema != null and table_ir._schema == null
 	table_ir._source_map = source_map.duplicate(true)
 	table_ir._metadata = metadata.duplicate(true)
 	return table_ir
@@ -99,17 +139,21 @@ static func create(
 ## [br]
 ## @schema return: Dictionary，包含 success、error_code、error_kind 和 error。
 func validate_contract() -> Dictionary:
+	if _schema_copy_failed:
+		return _make_contract_failure("schema_copy_failed", "Table IR 无法复制显式 schema。")
 	if _table_name == &"":
 		return _make_contract_failure("empty_table_name", "Table IR 的表名为空。")
 	if _source_format == &"":
 		return _make_contract_failure("empty_source_format", "Table IR 的来源格式为空。")
-	if _schema != null and _schema.get_table_key() != &"" and _schema.get_table_key() != _table_name:
+	if (
+		_schema != null
+		and _schema.get_table_key() != &""
+		and _schema.get_table_key() != _table_name
+	):
 		return _make_contract_failure(
 			"schema_table_mismatch",
-			"Table IR 的 schema 表名与 IR 表名不一致：%s != %s。" % [
-				String(_schema.get_table_key()),
-				String(_table_name),
-			]
+			"Table IR 的 schema 表名与 IR 表名不一致：%s != %s。"
+			% [String(_schema.get_table_key()), String(_table_name),]
 		)
 	return {
 		"success": true,
@@ -212,7 +256,17 @@ func get_metadata() -> Dictionary:
 ## [br]
 ## @return: 单表 IR 副本。
 func duplicate_ir() -> GFConfigPipelineTableIR:
-	return create(_table_name, _source_path, _source_format, _records, _schema, _source_map, _metadata)
+	var copied: GFConfigPipelineTableIR = create(
+		_table_name,
+		_source_path,
+		_source_format,
+		_records,
+		_schema,
+		_source_map,
+		_metadata
+	)
+	copied._schema_copy_failed = copied._schema_copy_failed or _schema_copy_failed
+	return copied
 
 
 ## 导出不包含完整记录载荷的稳定摘要。
@@ -240,6 +294,10 @@ func describe() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 按输入顺序为每条记录调用 Dictionary.duplicate(true)，并返回新数组。
+## [br]
+## @api private
+## [br]
 static func _duplicate_records(records: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for record: Dictionary in records:
@@ -247,6 +305,10 @@ static func _duplicate_records(records: Array[Dictionary]) -> Array[Dictionary]:
 	return result
 
 
+## 构造 Table IR 契约校验失败结果，错误码固定为 ERR_INVALID_DATA。
+## [br]
+## @api private
+## [br]
 func _make_contract_failure(error_kind: String, message: String) -> Dictionary:
 	return {
 		"success": false,

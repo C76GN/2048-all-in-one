@@ -16,11 +16,34 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 音频库路径规范化共用的路径工具脚本。
+## [br]
+## @api private
+## [br]
 const _GF_PATH_TOOLS = preload("res://addons/gf/kernel/core/gf_path_tools.gd")
+
+## 音频库文本筛选使用的共享搜索评分器。
+## [br]
+## @api private
+## [br]
 const _GF_TEXT_SEARCH_SCORER = preload("res://addons/gf/standard/foundation/collections/gf_text_search_scorer.gd")
 
+## 文件复制循环每次读取的字节缓冲区大小。
+## [br]
+## @api private
+## [br]
 const _COPY_BUFFER_SIZE: int = 1_048_576
+
+## 事务复制临时目标文件使用的后缀。
+## [br]
+## @api private
+## [br]
 const _COPY_TEMP_SUFFIX: String = ".gf-copy.tmp"
+
+## 事务替换期间保存旧目标的备份后缀。
+## [br]
+## @api private
+## [br]
 const _COPY_BACKUP_SUFFIX: String = ".gf-copy.backup"
 
 ## 默认搜索字段。
@@ -28,7 +51,12 @@ const _COPY_BACKUP_SUFFIX: String = ".gf-copy.backup"
 ## @api public
 ## [br]
 ## @since 5.0.0
-const DEFAULT_SEARCH_FIELDS: PackedStringArray = ["clip_id", "relative_path", "file_name", "source_path"]
+const DEFAULT_SEARCH_FIELDS: PackedStringArray = [
+	"clip_id",
+	"relative_path",
+	"file_name",
+	"source_path",
+]
 
 ## 默认单次复制计划可执行的文件数量上限。传入 0 表示不限制。
 ## [br]
@@ -64,7 +92,11 @@ const DEFAULT_MAX_COPY_BYTES: int = 512 * 1024 * 1024
 ## @schema return: Array[Dictionary]，元素包含 source_path、library_root、relative_path、directory、file_name、basename、extension 和 clip_id 字段。
 static func scan_library(root_path: String, options: Dictionary = {}) -> Array[Dictionary]:
 	var paths: PackedStringArray = GFAudioBankTools.scan_audio_paths(root_path, options)
-	return build_entries(paths, root_path, options)
+	return build_entries(
+		paths,
+		root_path,
+		options
+	)
 
 
 ## 从已有路径列表构建音频素材库候选条目。
@@ -92,9 +124,18 @@ static func build_entries(
 	var entries: Array[Dictionary] = []
 	var normalized_root: String = _normalize_dir_path(library_root)
 	for path: String in paths:
-		if not GFAudioBankTools.is_audio_path(path, _get_extensions(options)):
+		if not GFAudioBankTools.is_audio_path(
+			path,
+			_get_extensions(options)
+		):
 			continue
-		entries.append(_make_entry(path, normalized_root, options))
+		entries.append(
+			_make_entry(
+				path,
+				normalized_root,
+				options
+			)
+		)
 	return entries
 
 
@@ -128,8 +169,16 @@ static func filter_entries(
 	var result: Array[Dictionary] = []
 	var scorer_options: Dictionary = _make_text_search_options(options)
 	for entry: Dictionary in entries:
-		var report: Dictionary = _GF_TEXT_SEARCH_SCORER.score_candidate(query, entry, scorer_options)
-		if GFVariantData.get_option_bool(report, "matched", false):
+		var report: Dictionary = _GF_TEXT_SEARCH_SCORER.score_candidate(
+			query,
+			entry,
+			scorer_options
+		)
+		if GFVariantData.get_option_bool(
+			report,
+			"matched",
+			false
+		):
 			result.append(entry.duplicate(true))
 	return result
 
@@ -162,7 +211,11 @@ static func make_import_plan(
 	var normalized_target_root: String = _normalize_dir_path(target_root)
 	var seen_target_paths: Dictionary = {}
 	for entry: Dictionary in entries:
-		var plan_entry: Dictionary = _make_plan_entry(entry, normalized_target_root, options)
+		var plan_entry: Dictionary = _make_plan_entry(
+			entry,
+			normalized_target_root,
+			options
+		)
 		var target_path: String = GFVariantData.get_option_string(plan_entry, "target_path")
 		if not target_path.is_empty():
 			if seen_target_paths.has(target_path):
@@ -196,19 +249,35 @@ static func make_import_plan(
 ## @schema return: GFValidationReport；metadata 包含 planned_copy_count、planned_copy_bytes、copy_preflight_complete、copied_count、skipped_count、error_count、copied_paths、consumed_copy_bytes 和 committed_copy_bytes；恢复或清理失败通过结构化 issue metadata 暴露 deterministic temp/backup path 与 recovery state。
 static func copy_import_plan(plan: Array[Dictionary], options: Dictionary = {}) -> GFValidationReport:
 	var report: GFValidationReport = GFValidationReport.new("GFAudioLibraryTools.copy_import_plan")
-	var overwrite: bool = GFVariantData.get_option_bool(options, "overwrite", false)
-	var max_copy_files: int = maxi(GFVariantData.get_option_int(options, "max_copy_files", DEFAULT_MAX_COPY_FILES), 0)
-	var max_copy_bytes: int = maxi(GFVariantData.get_option_int(options, "max_copy_bytes", DEFAULT_MAX_COPY_BYTES), 0)
+	var overwrite: bool = GFVariantData.get_option_bool(
+		options,
+		"overwrite",
+		false
+	)
+	var max_copy_files: int = maxi(
+		GFVariantData.get_option_int(
+			options,
+			"max_copy_files",
+			DEFAULT_MAX_COPY_FILES
+		),
+		0
+	)
+	var max_copy_bytes: int = maxi(
+		GFVariantData.get_option_int(
+			options,
+			"max_copy_bytes",
+			DEFAULT_MAX_COPY_BYTES
+		),
+		0
+	)
 	var planned_copy_count: int = _get_planned_copy_count(plan, overwrite)
-	var preflight: Dictionary = _build_copy_preflight(plan, overwrite, report)
-	var planned_copy_bytes: int = GFVariantData.get_option_int(
-		preflight,
-		"planned_copy_bytes"
+	var preflight: Dictionary = _build_copy_preflight(
+		plan,
+		overwrite,
+		report
 	)
-	var expected_source_sizes: Array = GFVariantData.get_option_array(
-		preflight,
-		"expected_source_sizes"
-	)
+	var planned_copy_bytes: int = GFVariantData.get_option_int(preflight, "planned_copy_bytes")
+	var expected_source_sizes: Array = GFVariantData.get_option_array(preflight, "expected_source_sizes")
 	var copied_paths: PackedStringArray = PackedStringArray()
 	var copied_count: int = 0
 	var skipped_count: int = 0
@@ -219,11 +288,14 @@ static func copy_import_plan(plan: Array[Dictionary], options: Dictionary = {}) 
 		"committed_bytes": 0,
 	}
 
-	_apply_copy_budget_metadata(report, planned_copy_count, planned_copy_bytes, max_copy_files, max_copy_bytes)
-	report.metadata["copy_preflight_complete"] = GFVariantData.get_option_bool(
-		preflight,
-		"ok"
+	_apply_copy_budget_metadata(
+		report,
+		planned_copy_count,
+		planned_copy_bytes,
+		max_copy_files,
+		max_copy_bytes
 	)
+	report.metadata["copy_preflight_complete"] = GFVariantData.get_option_bool(preflight, "ok")
 	if (
 		not GFVariantData.get_option_bool(preflight, "ok")
 		or not _validate_copy_budget(
@@ -302,7 +374,15 @@ static func get_plan_target_paths(plan: Array[Dictionary], only_copyable: bool =
 
 # --- 私有/辅助方法 ---
 
-static func _make_entry(path: String, library_root: String, options: Dictionary) -> Dictionary:
+## 从路径派生规范路径、相对目录、文件名、扩展名和 clip ID。
+## [br]
+## @api private
+## [br]
+static func _make_entry(
+	path: String,
+	library_root: String,
+	options: Dictionary
+) -> Dictionary:
 	var source_path: String = _normalize_resource_path(path)
 	var relative_path: String = _make_safe_relative_path(source_path, library_root)
 	var file_name: String = source_path.get_file()
@@ -319,16 +399,36 @@ static func _make_entry(path: String, library_root: String, options: Dictionary)
 	}
 
 
+## 为 clip ID 选项补上相对路径模式和默认 library_root 基准目录。
+## [br]
+## @api private
+## [br]
 static func _make_clip_id_options(options: Dictionary, library_root: String) -> Dictionary:
 	var id_options: Dictionary = GFVariantData.to_dictionary(options)
-	if GFVariantData.get_option_value(id_options, "id_mode", null) == null:
+	if GFVariantData.get_option_value(
+		id_options,
+		"id_mode",
+		null
+	) == null:
 		id_options["id_mode"] = GFAudioBankTools.ClipIdMode.RELATIVE_PATH
-	if GFVariantData.get_option_string(id_options, "base_path", "").is_empty():
+	if GFVariantData.get_option_string(
+		id_options,
+		"base_path",
+		""
+	).is_empty():
 		id_options["base_path"] = library_root
 	return id_options
 
 
-static func _make_plan_entry(entry: Dictionary, target_root: String, options: Dictionary) -> Dictionary:
+## 计算导入目标路径、两端存在状态以及计划项的可复制标志和原因。
+## [br]
+## @api private
+## [br]
+static func _make_plan_entry(
+	entry: Dictionary,
+	target_root: String,
+	options: Dictionary
+) -> Dictionary:
 	var source_path: String = GFVariantData.get_option_string(entry, "source_path")
 	var relative_path: String = _get_entry_relative_path(entry)
 	var target_relative_path: String = _make_target_relative_path(entry, options)
@@ -357,6 +457,10 @@ static func _make_plan_entry(entry: Dictionary, target_root: String, options: Di
 	}
 
 
+## 按路径、扩展名、源存在性和覆盖选项返回计划项的跳过原因。
+## [br]
+## @api private
+## [br]
 static func _get_plan_skip_reason(
 	source_path: String,
 	target_root: String,
@@ -373,15 +477,30 @@ static func _get_plan_skip_reason(
 		return "empty_target_path"
 	if source_path == target_path:
 		return "same_path"
-	if not GFAudioBankTools.is_audio_path(source_path, _get_extensions(options)):
+	if not GFAudioBankTools.is_audio_path(
+		source_path,
+		_get_extensions(options)
+	):
 		return "invalid_audio_path"
-	if GFVariantData.get_option_bool(options, "check_source_exists", true) and not source_exists:
+	if GFVariantData.get_option_bool(
+		options,
+		"check_source_exists",
+		true
+	) and not source_exists:
 		return "missing_source"
-	if target_exists and not GFVariantData.get_option_bool(options, "overwrite", false):
+	if target_exists and not GFVariantData.get_option_bool(
+		options,
+		"overwrite",
+		false
+	):
 		return "target_exists"
 	return ""
 
 
+## 校验单条计划路径后执行事务复制，并把恢复、清理及结果写入报告。
+## [br]
+## @api private
+## [br]
 static func _copy_plan_entry(
 	plan_entry: Dictionary,
 	overwrite: bool,
@@ -392,12 +511,30 @@ static func _copy_plan_entry(
 	var source_path: String = GFVariantData.get_option_string(plan_entry, "source_path")
 	var target_path: String = GFVariantData.get_option_string(plan_entry, "target_path")
 	var reason: String = GFVariantData.get_option_string(plan_entry, "reason")
-	if not GFVariantData.get_option_bool(plan_entry, "will_copy") and not (reason == "target_exists" and overwrite):
+	if (
+		not GFVariantData.get_option_bool(plan_entry, "will_copy")
+		and not (
+			reason == "target_exists"
+			and overwrite
+		)
+	):
 		var skip_reason: String = reason if not reason.is_empty() else "not_copyable"
-		_add_report_warning(report, StringName(skip_reason), "Audio import plan entry is not copyable.", source_path, target_path)
+		_add_report_warning(
+			report,
+			StringName(skip_reason),
+			"Audio import plan entry is not copyable.",
+			source_path,
+			target_path
+		)
 		return ERR_SKIP
 	if source_path.is_empty() or target_path.is_empty():
-		_add_report_error(report, &"invalid_import_path", "Audio import path is empty.", source_path, target_path)
+		_add_report_error(
+			report,
+			&"invalid_import_path",
+			"Audio import path is empty.",
+			source_path,
+			target_path
+		)
 		return ERR_INVALID_PARAMETER
 	if _has_parent_path_segment(source_path) or _has_parent_path_segment(target_path):
 		_add_report_error(
@@ -409,13 +546,31 @@ static func _copy_plan_entry(
 		)
 		return ERR_UNAUTHORIZED
 	if source_path == target_path:
-		_add_report_warning(report, &"same_path", "Audio import source and target are the same path.", source_path, target_path)
+		_add_report_warning(
+			report,
+			&"same_path",
+			"Audio import source and target are the same path.",
+			source_path,
+			target_path
+		)
 		return ERR_SKIP
 	if not _file_exists(source_path):
-		_add_report_error(report, &"missing_source", "Audio import source file does not exist.", source_path, target_path)
+		_add_report_error(
+			report,
+			&"missing_source",
+			"Audio import source file does not exist.",
+			source_path,
+			target_path
+		)
 		return ERR_FILE_NOT_FOUND
 	if _file_exists(target_path) and not overwrite:
-		_add_report_warning(report, &"target_exists", "Audio import target already exists.", source_path, target_path)
+		_add_report_warning(
+			report,
+			&"target_exists",
+			"Audio import target already exists.",
+			source_path,
+			target_path
+		)
 		return ERR_SKIP
 
 	var ensure_error: Error = _ensure_parent_dir(target_path)
@@ -458,10 +613,7 @@ static func _copy_plan_entry(
 			"Audio import committed, but the previous target backup could not be removed.",
 			source_path,
 			target_path,
-			{
-				"error": cleanup_error,
-				"backup_path": GFVariantData.get_option_string(copy_result, "backup_path"),
-			}
+			{ "error": cleanup_error, "backup_path": GFVariantData.get_option_string(copy_result, "backup_path"), }
 		)
 	var copy_error: Error = GFVariantData.get_option_int(
 		copy_result,
@@ -499,6 +651,10 @@ static func _copy_plan_entry(
 	return copy_error
 
 
+## 统计按当前覆盖选项将参与复制预算的计划项。
+## [br]
+## @api private
+## [br]
 static func _get_planned_copy_count(plan: Array[Dictionary], overwrite: bool) -> int:
 	var count: int = 0
 	for plan_entry: Dictionary in plan:
@@ -507,6 +663,10 @@ static func _get_planned_copy_count(plan: Array[Dictionary], overwrite: bool) ->
 	return count
 
 
+## 预读候选源文件大小，累计计划字节并为不可测量的来源记录错误。
+## [br]
+## @api private
+## [br]
 static func _build_copy_preflight(
 	plan: Array[Dictionary],
 	overwrite: bool,
@@ -526,11 +686,7 @@ static func _build_copy_preflight(
 		if source_size >= 0:
 			total_bytes += source_size
 			continue
-		var issue_kind: StringName = (
-			&"missing_source"
-			if source_path.is_empty() or not _file_exists(source_path)
-			else &"copy_source_preflight_failed"
-		)
+		var issue_kind: StringName = (&"missing_source" if source_path.is_empty() or not _file_exists(source_path) else &"copy_source_preflight_failed")
 		_add_report_error(
 			report,
 			issue_kind,
@@ -546,12 +702,20 @@ static func _build_copy_preflight(
 	}
 
 
+## 判断计划项是否可复制，或在允许覆盖时是否因目标已存在仍计入预算。
+## [br]
+## @api private
+## [br]
 static func _is_copy_budget_candidate(plan_entry: Dictionary, overwrite: bool) -> bool:
 	if GFVariantData.get_option_bool(plan_entry, "will_copy"):
 		return true
 	return overwrite and GFVariantData.get_option_string(plan_entry, "reason") == "target_exists"
 
 
+## 打开文件读取长度；路径、打开或读取状态不可用时返回 -1。
+## [br]
+## @api private
+## [br]
 static func _get_file_size(path: String) -> int:
 	if path.is_empty() or not FileAccess.file_exists(path):
 		return -1
@@ -567,6 +731,10 @@ static func _get_file_size(path: String) -> int:
 	return length
 
 
+## 将计划文件数、计划字节数及对应预算写入报告元数据。
+## [br]
+## @api private
+## [br]
 static func _apply_copy_budget_metadata(
 	report: GFValidationReport,
 	planned_copy_count: int,
@@ -580,6 +748,10 @@ static func _apply_copy_budget_metadata(
 	report.metadata["max_copy_bytes"] = max_copy_bytes
 
 
+## 分别比较文件数与总字节预算，并为每项超限写入错误。
+## [br]
+## @api private
+## [br]
 static func _validate_copy_budget(
 	report: GFValidationReport,
 	planned_copy_count: int,
@@ -595,10 +767,7 @@ static func _validate_copy_budget(
 			"Audio import copy plan exceeds the configured file count limit.",
 			planned_copy_count,
 			"",
-			{
-				"planned_copy_count": planned_copy_count,
-				"max_copy_files": max_copy_files,
-			}
+			{ "planned_copy_count": planned_copy_count, "max_copy_files": max_copy_files, }
 		)
 		ok = false
 	if max_copy_bytes > 0 and planned_copy_bytes > max_copy_bytes:
@@ -608,15 +777,16 @@ static func _validate_copy_budget(
 			"Audio import copy plan exceeds the configured total byte limit.",
 			planned_copy_bytes,
 			"",
-			{
-				"planned_copy_bytes": planned_copy_bytes,
-				"max_copy_bytes": max_copy_bytes,
-			}
+			{ "planned_copy_bytes": planned_copy_bytes, "max_copy_bytes": max_copy_bytes, }
 		)
 		ok = false
 	return ok
 
 
+## 将复制、跳过、错误计数、已复制路径和字节用量写入报告。
+## [br]
+## @api private
+## [br]
 static func _finalize_copy_report_metadata(
 	report: GFValidationReport,
 	copied_count: int,
@@ -629,16 +799,14 @@ static func _finalize_copy_report_metadata(
 	report.metadata["skipped_count"] = skipped_count
 	report.metadata["error_count"] = error_count
 	report.metadata["copied_paths"] = copied_paths
-	report.metadata["consumed_copy_bytes"] = GFVariantData.get_option_int(
-		copy_state,
-		"consumed_bytes"
-	)
-	report.metadata["committed_copy_bytes"] = GFVariantData.get_option_int(
-		copy_state,
-		"committed_bytes"
-	)
+	report.metadata["consumed_copy_bytes"] = GFVariantData.get_option_int(copy_state, "consumed_bytes")
+	report.metadata["committed_copy_bytes"] = GFVariantData.get_option_int(copy_state, "committed_bytes")
 
 
+## 先恢复遗留事务，再写临时文件并提交备份替换结果。
+## [br]
+## @api private
+## [br]
 static func _copy_file(
 	source_path: String,
 	target_path: String,
@@ -653,7 +821,11 @@ static func _copy_file(
 		temp_path,
 		backup_path
 	)
-	if GFVariantData.get_option_int(recovery, "error", FAILED) != OK:
+	if GFVariantData.get_option_int(
+		recovery,
+		"error",
+		FAILED
+	) != OK:
 		return recovery
 	if _file_exists(target_path) and not overwrite:
 		return {
@@ -676,7 +848,11 @@ static func _copy_file(
 	copy_result["recovery"] = recovery
 	copy_result["temp_path"] = temp_path
 	copy_result["backup_path"] = backup_path
-	if GFVariantData.get_option_int(copy_result, "error", FAILED) != OK:
+	if GFVariantData.get_option_int(
+		copy_result,
+		"error",
+		FAILED
+	) != OK:
 		var temp_cleanup_error: Error = _remove_file_for_copy(temp_path)
 		if temp_cleanup_error != OK:
 			copy_result["temp_cleanup_error"] = temp_cleanup_error
@@ -690,25 +866,27 @@ static func _copy_file(
 	)
 	replace_result["recovered"] = GFVariantData.get_option_bool(recovery, "recovered")
 	replace_result["recovery"] = recovery
-	replace_result["copied_bytes"] = GFVariantData.get_option_int(
-		copy_result,
-		"copied_bytes"
-	)
+	replace_result["copied_bytes"] = GFVariantData.get_option_int(copy_result, "copied_bytes")
 	replace_result["temp_path"] = temp_path
 	replace_result["backup_path"] = backup_path
-	if GFVariantData.get_option_int(replace_result, "error", FAILED) != OK:
+	if GFVariantData.get_option_int(
+		replace_result,
+		"error",
+		FAILED
+	) != OK:
 		var temp_cleanup_error: Error = _remove_file_for_copy(temp_path)
 		if temp_cleanup_error != OK:
 			replace_result["temp_cleanup_error"] = temp_cleanup_error
 		return replace_result
 
-	copy_state["committed_bytes"] = (
-		GFVariantData.get_option_int(copy_state, "committed_bytes")
-		+ GFVariantData.get_option_int(copy_result, "copied_bytes")
-	)
+	copy_state["committed_bytes"] = (GFVariantData.get_option_int(copy_state, "committed_bytes") + GFVariantData.get_option_int(copy_result, "copied_bytes"))
 	return replace_result
 
 
+## 分块复制到临时路径，检查预算及源文件大小变化并累计消耗字节。
+## [br]
+## @api private
+## [br]
 static func _copy_file_to_path(
 	source_path: String,
 	target_path: String,
@@ -736,10 +914,7 @@ static func _copy_file_to_path(
 		}
 
 	var max_copy_bytes: int = GFVariantData.get_option_int(copy_state, "max_bytes")
-	var consumed_copy_bytes: int = GFVariantData.get_option_int(
-		copy_state,
-		"consumed_bytes"
-	)
+	var consumed_copy_bytes: int = GFVariantData.get_option_int(copy_state, "consumed_bytes")
 	if (
 		max_copy_bytes > 0
 		and (
@@ -754,7 +929,10 @@ static func _copy_file_to_path(
 			"message": "Audio import source exceeds the remaining execution-time copy budget.",
 			"expected_source_size": expected_source_size,
 			"observed_source_size": observed_source_size,
-			"remaining_copy_bytes": maxi(max_copy_bytes - consumed_copy_bytes, 0),
+			"remaining_copy_bytes": maxi(
+				max_copy_bytes - consumed_copy_bytes,
+				0
+			),
 			"copied_bytes": 0,
 		}
 
@@ -773,10 +951,7 @@ static func _copy_file_to_path(
 		var remaining_bytes: int = observed_source_size - copied_bytes
 		var buffer_size: int = mini(_COPY_BUFFER_SIZE, remaining_bytes)
 		var buffer: PackedByteArray = source_file.get_buffer(buffer_size)
-		copy_state["consumed_bytes"] = (
-			GFVariantData.get_option_int(copy_state, "consumed_bytes")
-			+ buffer.size()
-		)
+		copy_state["consumed_bytes"] = (GFVariantData.get_option_int(copy_state, "consumed_bytes") + buffer.size())
 		if buffer.size() != buffer_size:
 			source_file.close()
 			target_file.close()
@@ -841,6 +1016,10 @@ static func _copy_file_to_path(
 	}
 
 
+## 将旧目标移到备份后提交临时文件；提交失败时尝试恢复旧目标。
+## [br]
+## @api private
+## [br]
 static func _replace_file_with_backup(
 	temp_path: String,
 	target_path: String,
@@ -893,6 +1072,10 @@ static func _replace_file_with_backup(
 	}
 
 
+## 检查遗留备份与临时文件，清理已提交备份或恢复旧目标。
+## [br]
+## @api private
+## [br]
 static func _recover_copy_transaction(
 	target_path: String,
 	temp_path: String,
@@ -951,6 +1134,10 @@ static func _recover_copy_transaction(
 	}
 
 
+## 将 res:// 与 user:// 路径转换为绝对路径后执行文件改名。
+## [br]
+## @api private
+## [br]
 static func _rename_file_for_copy(source_path: String, target_path: String) -> Error:
 	return DirAccess.rename_absolute(
 		_to_absolute_path(source_path),
@@ -958,17 +1145,29 @@ static func _rename_file_for_copy(source_path: String, target_path: String) -> E
 	)
 
 
+## 文件不存在时视为清理成功，否则移除对应绝对路径。
+## [br]
+## @api private
+## [br]
 static func _remove_file_for_copy(path: String) -> Error:
 	if not _file_exists(path):
 		return OK
 	return DirAccess.remove_absolute(_to_absolute_path(path))
 
 
+## 按 preserve_structure 选择安全相对路径；不保留目录时只返回文件名。
+## [br]
+## @api private
+## [br]
 static func _make_target_relative_path(entry: Dictionary, options: Dictionary) -> String:
 	var file_name: String = GFVariantData.get_option_string(entry, "file_name").get_file()
 	if file_name.is_empty() or not _is_safe_relative_path(file_name):
 		return ""
-	if not GFVariantData.get_option_bool(options, "preserve_structure", true):
+	if not GFVariantData.get_option_bool(
+		options,
+		"preserve_structure",
+		true
+	):
 		return file_name
 
 	var relative_path: String = _get_entry_relative_path(entry)
@@ -977,6 +1176,10 @@ static func _make_target_relative_path(entry: Dictionary, options: Dictionary) -
 	return file_name
 
 
+## 读取条目的相对路径并统一分隔符；未提供时回退到源文件名。
+## [br]
+## @api private
+## [br]
 static func _get_entry_relative_path(entry: Dictionary) -> String:
 	var relative_path: String = GFVariantData.get_option_string(entry, "relative_path")
 	if not relative_path.is_empty():
@@ -984,6 +1187,10 @@ static func _get_entry_relative_path(entry: Dictionary) -> String:
 	return GFVariantData.get_option_string(entry, "source_path").get_file()
 
 
+## 生成相对路径；结果不安全时回退为 basename。
+## [br]
+## @api private
+## [br]
 static func _make_safe_relative_path(path: String, root_path: String) -> String:
 	var relative_path: String = _GF_PATH_TOOLS.make_relative_path(path, root_path)
 	if _is_safe_relative_path(relative_path):
@@ -991,6 +1198,10 @@ static func _make_safe_relative_path(path: String, root_path: String) -> String:
 	return path.get_file()
 
 
+## 拒绝空路径、绝对路径、资源 URI 以及包含点或父目录段的路径。
+## [br]
+## @api private
+## [br]
 static func _is_safe_relative_path(path: String) -> bool:
 	var normalized_path: String = path.replace("\\", "/").strip_edges()
 	if normalized_path.is_empty():
@@ -1005,6 +1216,10 @@ static func _is_safe_relative_path(path: String) -> bool:
 	return true
 
 
+## 按统一分隔符检查路径是否包含 .. 段。
+## [br]
+## @api private
+## [br]
 static func _has_parent_path_segment(path: String) -> bool:
 	for path_part: String in path.replace("\\", "/").strip_edges().split("/", false):
 		if path_part == "..":
@@ -1012,6 +1227,10 @@ static func _has_parent_path_segment(path: String) -> bool:
 	return false
 
 
+## 返回相对路径目录部分，根层文件对应空字符串。
+## [br]
+## @api private
+## [br]
 static func _get_relative_directory(relative_path: String) -> String:
 	var directory: String = relative_path.get_base_dir()
 	if directory == ".":
@@ -1019,6 +1238,10 @@ static func _get_relative_directory(relative_path: String) -> String:
 	return directory
 
 
+## 将音频库筛选选项映射为文本评分器需要的字段和匹配规则。
+## [br]
+## @api private
+## [br]
 static func _make_text_search_options(options: Dictionary) -> Dictionary:
 	var fields: PackedStringArray = GFVariantData.get_option_packed_string_array(
 		options,
@@ -1027,12 +1250,24 @@ static func _make_text_search_options(options: Dictionary) -> Dictionary:
 	)
 	return {
 		"fields": fields,
-		"require_all_tokens": GFVariantData.get_option_bool(options, "match_all", true),
-		"case_sensitive": GFVariantData.get_option_bool(options, "case_sensitive", false),
+		"require_all_tokens": GFVariantData.get_option_bool(
+			options,
+			"match_all",
+			true
+		),
+		"case_sensitive": GFVariantData.get_option_bool(
+			options,
+			"case_sensitive",
+			false
+		),
 		"duplicate_candidate": false,
 	}
 
 
+## 返回条目数组的逐项深拷贝。
+## [br]
+## @api private
+## [br]
 static func _duplicate_entries(entries: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry: Dictionary in entries:
@@ -1040,12 +1275,24 @@ static func _duplicate_entries(entries: Array[Dictionary]) -> Array[Dictionary]:
 	return result
 
 
+## 从选项读取扩展名并交由统一规范化函数处理。
+## [br]
+## @api private
+## [br]
 static func _get_extensions(options: Dictionary) -> PackedStringArray:
 	return _normalize_extensions(
-		GFVariantData.get_option_packed_string_array(options, "extensions", GFAudioBankTools.AUDIO_EXTENSIONS)
+		GFVariantData.get_option_packed_string_array(
+			options,
+			"extensions",
+			GFAudioBankTools.AUDIO_EXTENSIONS
+		)
 	)
 
 
+## 清理扩展名空白、前导点和大小写，并保留唯一非空值。
+## [br]
+## @api private
+## [br]
 static func _normalize_extensions(extensions: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for extension: String in extensions:
@@ -1057,14 +1304,34 @@ static func _normalize_extensions(extensions: PackedStringArray) -> PackedString
 	return result
 
 
+## 通过路径工具规范化资源路径。
+## [br]
+## @api private
+## [br]
 static func _normalize_resource_path(path: String) -> String:
-	return _GF_PATH_TOOLS.normalize_resource_path(path, "", false)
+	return _GF_PATH_TOOLS.normalize_resource_path(
+		path,
+		"",
+		false
+	)
 
 
+## 通过路径工具规范化扫描根目录。
+## [br]
+## @api private
+## [br]
 static func _normalize_dir_path(path: String) -> String:
-	return _GF_PATH_TOOLS.normalize_root_path(path, "", false)
+	return _GF_PATH_TOOLS.normalize_root_path(
+		path,
+		"",
+		false
+	)
 
 
+## 只拼接安全相对路径，并在结果离开规范化根目录时返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _join_path(root_path: String, relative_path: String) -> String:
 	if root_path.is_empty() or relative_path.is_empty():
 		return ""
@@ -1079,6 +1346,10 @@ static func _join_path(root_path: String, relative_path: String) -> String:
 	return target_path
 
 
+## 以规范化路径和带分隔符的根前缀检查路径是否处于根目录内。
+## [br]
+## @api private
+## [br]
 static func _is_path_under_root(path: String, root_path: String) -> bool:
 	var normalized_path: String = path.replace("\\", "/").strip_edges().simplify_path()
 	var normalized_root: String = root_path.replace("\\", "/").strip_edges().simplify_path()
@@ -1090,10 +1361,18 @@ static func _is_path_under_root(path: String, root_path: String) -> bool:
 	return normalized_path.begins_with(root_prefix)
 
 
+## 检查非空路径是否对应文件系统文件。
+## [br]
+## @api private
+## [br]
 static func _file_exists(path: String) -> bool:
 	return not path.is_empty() and FileAccess.file_exists(path)
 
 
+## 递归创建目标文件的父目录；当前路径无父目录时返回 OK。
+## [br]
+## @api private
+## [br]
 static func _ensure_parent_dir(path: String) -> Error:
 	var parent_dir: String = path.get_base_dir()
 	if parent_dir.is_empty() or parent_dir == ".":
@@ -1101,16 +1380,28 @@ static func _ensure_parent_dir(path: String) -> Error:
 	return DirAccess.make_dir_recursive_absolute(_to_absolute_path(parent_dir))
 
 
+## 将 res:// 与 user:// 路径全局化，其余路径原样返回。
+## [br]
+## @api private
+## [br]
 static func _to_absolute_path(path: String) -> String:
 	if path.begins_with("res://") or path.begins_with("user://"):
 		return ProjectSettings.globalize_path(path)
 	return path
 
 
+## 判断复制错误是否代表可跳过而非复制失败。
+## [br]
+## @api private
+## [br]
 static func _is_copy_skip(error: Error) -> bool:
 	return error == ERR_SKIP or error == ERR_ALREADY_EXISTS
 
 
+## 将带键、路径和元数据的警告转交给校验报告。
+## [br]
+## @api private
+## [br]
 static func _add_report_warning(
 	report: GFValidationReport,
 	kind: StringName,
@@ -1119,9 +1410,19 @@ static func _add_report_warning(
 	path: String = "",
 	metadata: Dictionary = {}
 ) -> void:
-	var _issue: RefCounted = report.add_warning(kind, message, key, path, metadata)
+	var _issue: RefCounted = report.add_warning(
+		kind,
+		message,
+		key,
+		path,
+		metadata
+	)
 
 
+## 将带键、路径和元数据的错误转交给校验报告。
+## [br]
+## @api private
+## [br]
 static func _add_report_error(
 	report: GFValidationReport,
 	kind: StringName,
@@ -1130,9 +1431,19 @@ static func _add_report_error(
 	path: String = "",
 	metadata: Dictionary = {}
 ) -> void:
-	var _issue: RefCounted = report.add_error(kind, message, key, path, metadata)
+	var _issue: RefCounted = report.add_error(
+		kind,
+		message,
+		key,
+		path,
+		metadata
+	)
 
 
+## 忽略空值与已存在值后向 PackedStringArray 追加文本。
+## [br]
+## @api private
+## [br]
 static func _append_packed_string(target: PackedStringArray, value: String) -> void:
 	if value.is_empty() or target.has(value):
 		return

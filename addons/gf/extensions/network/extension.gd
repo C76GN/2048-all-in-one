@@ -4,7 +4,16 @@ extends GFInstaller
 
 # --- 常量 ---
 
+## Network 扩展运行时工具的脚本资源。
+## [br]
+## @api private
+## [br]
 const _GF_NETWORK_UTILITY_SCRIPT = preload("res://addons/gf/extensions/network/runtime/gf_network_utility.gd")
+
+## Network 扩展大厅服务的脚本资源。
+## [br]
+## @api private
+## [br]
 const _GF_NETWORK_LOBBY_SERVICE_SCRIPT = preload("res://addons/gf/extensions/network/session/gf_network_lobby_service.gd")
 
 
@@ -22,8 +31,8 @@ func install(architecture: GFArchitecture, _scope: GFAsyncScope) -> void:
 		return
 	if architecture.get_local_utility(_GF_NETWORK_UTILITY_SCRIPT) != null:
 		if architecture.get_local_utility(_GF_NETWORK_LOBBY_SERVICE_SCRIPT) == null:
-			var _registered_lobby_only: bool = await architecture.register_utility_instance(_GF_NETWORK_LOBBY_SERVICE_SCRIPT.new())
+			var _registered_lobby_only: bool = await (architecture.register_utility_instance(_GF_NETWORK_LOBBY_SERVICE_SCRIPT.new()))
 		return
 	var _registered_network: bool = await architecture.register_utility_instance(_GF_NETWORK_UTILITY_SCRIPT.new())
 	if architecture.get_local_utility(_GF_NETWORK_LOBBY_SERVICE_SCRIPT) == null:
-		var _registered_lobby: bool = await architecture.register_utility_instance(_GF_NETWORK_LOBBY_SERVICE_SCRIPT.new())
+		var _registered_lobby: bool = await (architecture.register_utility_instance(_GF_NETWORK_LOBBY_SERVICE_SCRIPT.new()))

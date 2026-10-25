@@ -96,9 +96,24 @@ var randomize_phase: bool = true
 
 # --- 私有变量 ---
 
+## 单调递增的反馈播放实例序号。
+## [br]
+## @api private
 var _shake_serial: int = 0
+
+## 按实例 ID 保存当前活跃的反馈状态。
+## [br]
+## @api private
 var _active_shakes: Dictionary = {}
+
+## 按开始顺序保存活跃反馈实例 ID。
+## [br]
+## @api private
 var _play_order: PackedInt32Array = PackedInt32Array()
+
+## 为可随机化的反馈相位提供随机数生成器。
+## [br]
+## @api private
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -141,7 +156,11 @@ func tick(delta: float) -> void:
 		if state.is_empty():
 			var _invalid_state_id_appended: bool = finished_ids.append(shake_id)
 			continue
-		var previous_elapsed: float = _get_state_float(state, "elapsed_seconds", 0.0)
+		var previous_elapsed: float = _get_state_float(
+			state,
+			"elapsed_seconds",
+			0.0
+		)
 		var next_elapsed: float = previous_elapsed + safe_delta
 		if not is_finite(next_elapsed):
 			next_elapsed = previous_elapsed
@@ -323,11 +342,25 @@ func sample_channel(channel: StringName = &"") -> Dictionary:
 		var preset: GFShakePreset = _get_state_preset(state)
 		if preset == null:
 			continue
-		samples.append(preset.sample(
-			_get_state_float(state, "elapsed_seconds", 0.0),
-			_get_state_float(state, "strength", 1.0),
-			_get_state_float(state, "phase_offset", 0.0)
-		))
+		samples.append(
+			preset.sample(
+				_get_state_float(
+					state,
+					"elapsed_seconds",
+					0.0
+				),
+				_get_state_float(
+					state,
+					"strength",
+					1.0
+				),
+				_get_state_float(
+					state,
+					"phase_offset",
+					0.0
+				)
+			)
+		)
 	return GFShakePreset.combine_samples(samples)
 
 
@@ -365,14 +398,24 @@ func get_shake_info(shake_id: int) -> Dictionary:
 	if state.is_empty():
 		return {}
 	var preset: GFShakePreset = _get_state_preset(state)
-	return _to_report_dictionary({
-		"id": shake_id,
-		"channel": _get_state_channel(state),
-		"elapsed_seconds": _get_state_float(state, "elapsed_seconds", 0.0),
-		"duration_seconds": preset.get_duration_seconds() if preset != null else 0.0,
-		"strength": _get_state_float(state, "strength", 1.0),
-		"metadata": _get_state_metadata_copy(state),
-	})
+	return _to_report_dictionary(
+		{
+			"id": shake_id,
+			"channel": _get_state_channel(state),
+			"elapsed_seconds": _get_state_float(
+				state,
+				"elapsed_seconds",
+				0.0
+			),
+			"duration_seconds": preset.get_duration_seconds() if preset != null else 0.0,
+			"strength": _get_state_float(
+				state,
+				"strength",
+				1.0
+			),
+			"metadata": _get_state_metadata_copy(state),
+		}
+	)
 
 
 ## 获取反馈系统调试快照。
@@ -392,26 +435,37 @@ func get_debug_snapshot() -> Dictionary:
 			continue
 		var channel: String = String(_get_state_channel(state))
 		channels[channel] = _get_channel_count(channels, channel) + 1
-	return _to_report_dictionary({
-		"active_count": _active_shakes.size(),
-		"max_active_shakes": max_active_shakes,
-		"channels": channels,
-		"play_order": _play_order,
-	})
+	return _to_report_dictionary(
+		{
+			"active_count": _active_shakes.size(),
+			"max_active_shakes": max_active_shakes,
+			"channels": channels,
+			"play_order": _play_order,
+		}
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 按容量限制和溢出策略决定是否接纳播放，必要时停止最早实例。
+## [br]
+## @api private
 func _reserve_capacity() -> bool:
 	if max_active_shakes <= 0 or _active_shakes.size() < max_active_shakes:
 		return true
 	if overflow_policy == OverflowPolicy.SKIP_NEW:
 		return false
-	while _active_shakes.size() >= max_active_shakes and not _play_order.is_empty():
-		var _stopped_oldest: bool = stop_shake(_play_order[0])
-	return _active_shakes.size() < max_active_shakes
+	var eviction_candidates: PackedInt32Array = _play_order.duplicate()
+	for shake_id: int in eviction_candidates:
+		if max_active_shakes <= 0 or _active_shakes.size() < max_active_shakes:
+			return true
+		var _stopped_oldest: bool = stop_shake(shake_id)
+	return max_active_shakes <= 0 or _active_shakes.size() < max_active_shakes
 
 
+## 移除已结束实例并发出反馈播放结束信号。
+## [br]
+## @api private
 func _finish_shake(shake_id: int) -> void:
 	if not _active_shakes.has(shake_id):
 		return
@@ -424,18 +478,30 @@ func _finish_shake(shake_id: int) -> void:
 	shake_finished.emit(shake_id, channel)
 
 
+## 将空 channel 替换为默认 channel。
+## [br]
+## @api private
 func _resolve_channel(channel: StringName) -> StringName:
 	return default_channel if channel == &"" else channel
 
 
+## 从活跃反馈状态表删除指定实例。
+## [br]
+## @api private
 func _erase_active_shake(shake_id: int) -> void:
 	var _removed: bool = _active_shakes.erase(shake_id)
 
 
+## 按实例 ID 读取并转换反馈状态字典。
+## [br]
+## @api private
 func _get_shake_state(shake_id: int) -> Dictionary:
 	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_active_shakes, shake_id))
 
 
+## 从状态字典读取反馈预设。
+## [br]
+## @api private
 func _get_state_preset(state: Dictionary) -> GFShakePreset:
 	var value: Variant = GFVariantData.get_option_value(state, "preset")
 	if value is GFShakePreset:
@@ -444,8 +510,15 @@ func _get_state_preset(state: Dictionary) -> GFShakePreset:
 	return null
 
 
+## 从状态字典读取 channel，并将字符串转换为 StringName。
+## [br]
+## @api private
 func _get_state_channel(state: Dictionary) -> StringName:
-	var value: Variant = GFVariantData.get_option_value(state, "channel", default_channel)
+	var value: Variant = GFVariantData.get_option_value(
+		state,
+		"channel",
+		default_channel
+	)
 	if value is StringName:
 		var channel: StringName = value
 		return channel
@@ -455,20 +528,41 @@ func _get_state_channel(state: Dictionary) -> StringName:
 	return default_channel
 
 
-func _get_state_float(state: Dictionary, key: String, default_value: float) -> float:
-	var value: float = GFVariantData.get_option_float(state, key, default_value)
+## 读取有限浮点状态值，非有限值时返回默认值。
+## [br]
+## @api private
+func _get_state_float(
+	state: Dictionary,
+	key: String,
+	default_value: float
+) -> float:
+	var value: float = GFVariantData.get_option_float(
+		state,
+		key,
+		default_value
+	)
 	return value if is_finite(value) else default_value
 
 
+## 读取状态中的元数据字典副本。
+## [br]
+## @api private
 func _get_state_metadata_copy(state: Dictionary) -> Dictionary:
 	return GFVariantData.get_option_dictionary(state, "metadata")
 
 
+## 将调试数据编码为 JSON-safe 字典并隐藏完整路径。
+## [br]
+## @api private
 func _to_report_dictionary(value: Dictionary) -> Dictionary:
-	return GFReportValueCodec.to_report_dictionary(value, {
-		"path_redaction": "basename",
-	})
+	return GFReportValueCodec.to_report_dictionary(
+		value,
+		{ "path_redaction": "basename", }
+	)
 
 
+## 读取调试快照中指定 channel 的计数。
+## [br]
+## @api private
 func _get_channel_count(channels: Dictionary, channel: String) -> int:
 	return GFVariantData.get_option_int(channels, channel)

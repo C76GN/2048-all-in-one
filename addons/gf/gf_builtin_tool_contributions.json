@@ -2,8 +2,32 @@
   "schema_version": 1,
   "manifest_records": [
     {
+      "package_id": "gf.tool.code_quality",
+      "manifest_path": "res://addons/gf/tools/code_quality/editor/gf_editor_contributions.json"
+    },
+    {
       "package_id": "gf.tool.project_layout",
       "manifest_path": "res://addons/gf/tools/project_layout/editor/gf_editor_contributions.json"
+    },
+    {
+      "package_id": "gf.tool.scene_groups",
+      "manifest_path": "res://addons/gf/tools/scene_groups/editor/gf_editor_contributions.json"
+    },
+    {
+      "package_id": "gf.tool.scene_placement",
+      "manifest_path": "res://addons/gf/tools/scene_placement/editor/gf_editor_contributions.json"
+    },
+    {
+      "package_id": "gf.tool.asset_browser",
+      "manifest_path": "res://addons/gf/tools/asset_browser/editor/gf_editor_contributions.json"
+    },
+    {
+      "package_id": "gf.tool.config_pipeline",
+      "manifest_path": "res://addons/gf/tools/config_pipeline/editor/gf_editor_contributions.json"
+    },
+    {
+      "package_id": "gf.tool.project_bootstrap",
+      "manifest_path": "res://addons/gf/tools/project_bootstrap/editor/gf_editor_contributions.json"
     }
   ]
 }

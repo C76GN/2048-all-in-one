@@ -212,14 +212,22 @@ func has_feature(feature_id: StringName) -> bool:
 ## @return 添加后的包条目副本。
 ## [br]
 ## @schema return: Dictionary package entry.
-func add_package(package_id: StringName, version: String = "", options: Dictionary = {}) -> Dictionary:
+func add_package(
+	package_id: StringName,
+	version: String = "",
+	options: Dictionary = {}
+) -> Dictionary:
 	if package_id == &"":
 		return {}
 	var entry: Dictionary = options.duplicate(true)
 	entry["id"] = package_id
 	entry["package_id"] = package_id
 	entry["version"] = version.strip_edges()
-	var existing_index: int = _find_entry_index(packages, package_id, "package_id")
+	var existing_index: int = _find_entry_index(
+		packages,
+		package_id,
+		"package_id"
+	)
 	if existing_index >= 0:
 		packages[existing_index] = entry
 	else:
@@ -275,14 +283,22 @@ func has_package(package_id: StringName) -> bool:
 ## @return 添加后的 artifact 条目副本。
 ## [br]
 ## @schema return: Dictionary artifact entry.
-func add_artifact(artifact_id: StringName, path: String = "", options: Dictionary = {}) -> Dictionary:
+func add_artifact(
+	artifact_id: StringName,
+	path: String = "",
+	options: Dictionary = {}
+) -> Dictionary:
 	if artifact_id == &"":
 		return {}
 	var entry: Dictionary = options.duplicate(true)
 	entry["id"] = artifact_id
 	entry["artifact_id"] = artifact_id
 	entry["path"] = path.strip_edges()
-	var existing_index: int = _find_entry_index(artifacts, artifact_id, "artifact_id")
+	var existing_index: int = _find_entry_index(
+		artifacts,
+		artifact_id,
+		"artifact_id"
+	)
 	if existing_index >= 0:
 		artifacts[existing_index] = entry
 	else:
@@ -381,17 +397,24 @@ static func from_current_environment(options: Dictionary = {}) -> GFCompatibilit
 	var version_info: Dictionary = Engine.get_version_info()
 	var godot_text: String = GFVariantData.get_option_string(version_info, "string")
 	if godot_text.is_empty():
-		godot_text = "%d.%d.%d" % [
-			GFVariantData.get_option_int(version_info, "major"),
-			GFVariantData.get_option_int(version_info, "minor"),
-			GFVariantData.get_option_int(version_info, "patch"),
-		]
+		godot_text = (
+			"%d.%d.%d"
+			% [
+				GFVariantData.get_option_int(version_info, "major"),
+				GFVariantData.get_option_int(version_info, "minor"),
+				GFVariantData.get_option_int(version_info, "patch"),
+			]
+		)
 
 	var option_platforms: PackedStringArray = GFVariantData.get_option_packed_string_array(options, "platforms")
 	if option_platforms.is_empty():
 		var _platform_appended: bool = option_platforms.append(OS.get_name())
 	var _configured: GFCompatibilityProfile = profile.configure(
-		GFVariantData.get_option_string_name(options, "profile_id", &"current"),
+		GFVariantData.get_option_string_name(
+			options,
+			"profile_id",
+			&"current"
+		),
 		godot_text,
 		GFVariantData.get_option_string(options, "framework_version"),
 		option_platforms,
@@ -422,6 +445,9 @@ static func from_dict(data: Dictionary) -> GFCompatibilityProfile:
 
 # --- 私有/辅助方法 ---
 
+## 去除平台或功能标识首尾空白、空项与重复项，并按字符串顺序排序。
+## [br]
+## @api private
 static func _normalize_string_set(items: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for item: String in items:
@@ -433,6 +459,9 @@ static func _normalize_string_set(items: PackedStringArray) -> PackedStringArray
 	return result
 
 
+## 深拷贝字典条目数组。
+## [br]
+## @api private
 static func _copy_entries(source_entries: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry: Dictionary in source_entries:
@@ -440,6 +469,9 @@ static func _copy_entries(source_entries: Array[Dictionary]) -> Array[Dictionary
 	return result
 
 
+## 从 Variant 数组筛选 Dictionary 项并逐项深拷贝，忽略其他类型。
+## [br]
+## @api private
 static func _copy_entries_from_array(source_entries: Array) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry_value: Variant in source_entries:
@@ -449,6 +481,9 @@ static func _copy_entries_from_array(source_entries: Array) -> Array[Dictionary]
 	return result
 
 
+## 优先读取条目的 id，缺失时读取指定 fallback_key。
+## [br]
+## @api private
 static func _get_entry_id(entry: Dictionary, fallback_key: String) -> StringName:
 	return GFVariantData.get_option_string_name(
 		entry,
@@ -457,8 +492,18 @@ static func _get_entry_id(entry: Dictionary, fallback_key: String) -> StringName
 	)
 
 
-static func _find_entry_index(entries: Array[Dictionary], entry_id: StringName, fallback_key: String) -> int:
+## 返回 ID 匹配的首个条目索引；遍历结束仍未找到时返回 -1。
+## [br]
+## @api private
+static func _find_entry_index(
+	entries: Array[Dictionary],
+	entry_id: StringName,
+	fallback_key: String
+) -> int:
 	for index: int in range(entries.size()):
-		if _get_entry_id(entries[index], fallback_key) == entry_id:
+		if _get_entry_id(
+			entries[index],
+			fallback_key
+		) == entry_id:
 			return index
 	return -1

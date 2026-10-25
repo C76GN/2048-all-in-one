@@ -16,6 +16,7 @@ const MAX_PAYLOAD_BYTES: int = 128 * 1024
 var _payload: PackedByteArray = PackedByteArray()
 var _available: bool = false
 var _claimed: bool = false
+var _context_token: StringName = &""
 
 
 # --- 公共方法 ---
@@ -30,7 +31,13 @@ static func take_ownership(payload: PackedByteArray) -> ChunkProfileSaveLease:
 	var lease: ChunkProfileSaveLease = ChunkProfileSaveLease.new()
 	lease._payload = payload
 	lease._available = true
+	lease._context_token = StringName(GFUuid.generate_v7())
 	return lease
+
+
+## GF 普通上下文只携带此不可复用 token，实际载荷由对应 Provider 保留。
+func get_context_token() -> StringName:
+	return _context_token
 
 
 ## 验证 bytes 是否满足单个 chunk 的运行时预算。

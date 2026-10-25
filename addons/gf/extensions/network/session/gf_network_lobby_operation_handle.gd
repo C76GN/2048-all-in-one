@@ -35,11 +35,40 @@ signal cancel_requested(reason: StringName)
 
 # --- 私有变量 ---
 
+## 此操作句柄关联的大厅请求。
+## [br]
+## @api private
+## [br]
 var _request: GFNetworkLobbyOperationRequest = null
+
+## 此操作句柄已提交的成功或失败结果。
+## [br]
+## @api private
+## [br]
 var _result: GFNetworkLobbyOperationResult = null
+
+## 用于记录操作耗时和判断截止时间的单调时钟。
+## [br]
+## @api private
+## [br]
 var _clock: GFClock = null
+
+## 操作开始时的单调毫秒时间戳。
+## [br]
+## @api private
+## [br]
 var _started_at_msec: int = -1
+
+## 操作允许完成的截止毫秒时间戳，负值表示无截止时间。
+## [br]
+## @api private
+## [br]
 var _deadline_msec: int = -1
+
+## 记录句柄是否已完成一次性初始化。
+## [br]
+## @api private
+## [br]
 var _initialized: bool = false
 
 
@@ -173,16 +202,17 @@ func configure_from_network_layer(
 	clock: GFClock,
 	started_at_msec: int = -1
 ) -> bool:
-	if _initialized or request == null or not request.is_valid() or clock == null:
+	if (
+		_initialized
+		or request == null
+		or not request.is_valid()
+		or clock == null
+	):
 		return false
 	_request = request.duplicate_request()
 	_clock = clock
 	_started_at_msec = started_at_msec if started_at_msec >= 0 else _clock.get_monotonic_msec()
-	_deadline_msec = (
-		_started_at_msec + _request.timeout_msec
-		if _request.timeout_msec > 0
-		else -1
-	)
+	_deadline_msec = (_started_at_msec + _request.timeout_msec if _request.timeout_msec > 0 else -1)
 	_initialized = true
 	return true
 
@@ -210,16 +240,17 @@ func reject_from_network_layer(
 ) -> bool:
 	if _initialized or clock == null:
 		return false
-	_request = (
-		request.duplicate_request()
-		if request != null
-		else GFNetworkLobbyOperationRequest.new()
-	)
+	_request = (request.duplicate_request() if request != null else GFNetworkLobbyOperationRequest.new())
 	_clock = clock
 	_started_at_msec = _clock.get_monotonic_msec()
 	_deadline_msec = -1
 	_initialized = true
-	return _finish_failure(status, message, {}, false)
+	return _finish_failure(
+		status,
+		message,
+		{},
+		false
+	)
 
 
 ## 提交并校验成功终态。
@@ -241,9 +272,7 @@ func succeed_from_network_layer(options: Dictionary = {}) -> bool:
 	var result_options: Dictionary = options.duplicate(true)
 	result_options["started_at_msec"] = _started_at_msec
 	result_options["completed_at_msec"] = _clock.get_monotonic_msec()
-	var result: GFNetworkLobbyOperationResult = (
-		GFNetworkLobbyOperationResult.new().configure_success(_request, result_options)
-	)
+	var result: GFNetworkLobbyOperationResult = (GFNetworkLobbyOperationResult.new().configure_success(_request, result_options))
 	if not result.is_valid():
 		return _finish_failure(
 			&"invalid_backend_result",
@@ -276,7 +305,12 @@ func fail_from_network_layer(
 ) -> bool:
 	if status != &"timed_out" and _has_expired():
 		return timeout_from_network_layer()
-	return _finish_failure(status, message, metadata, false)
+	return _finish_failure(
+		status,
+		message,
+		metadata,
+		false
+	)
 
 
 ## 提交超时终态并通知 Backend 取消。
@@ -287,7 +321,12 @@ func fail_from_network_layer(
 ## [br]
 ## @return 首次超时成功返回 true。
 func timeout_from_network_layer() -> bool:
-	return _finish_failure(&"timed_out", "Lobby operation timed out.", {}, true)
+	return _finish_failure(
+		&"timed_out",
+		"Lobby operation timed out.",
+		{},
+		true
+	)
 
 
 ## 提交已经构造的终态结果。
@@ -300,7 +339,11 @@ func timeout_from_network_layer() -> bool:
 ## [br]
 ## @return 首次完成成功返回 true。
 func resolve_from_network_layer(result: GFNetworkLobbyOperationResult) -> bool:
-	if not is_pending() or result == null or not result.matches_request(_request):
+	if (
+		not is_pending()
+		or result == null
+		or not result.matches_request(_request)
+	):
 		return false
 	_result = result.duplicate_result()
 	completed.emit(_result.duplicate_result())
@@ -309,6 +352,10 @@ func resolve_from_network_layer(result: GFNetworkLobbyOperationResult) -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 仅在操作仍待处理时提交失败结果并按需发出取消信号。
+## [br]
+## @api private
+## [br]
 func _finish_failure(
 	status: StringName,
 	message: String,
@@ -318,16 +365,18 @@ func _finish_failure(
 	if not is_pending():
 		return false
 	var normalized_status: StringName = status if status != &"" else &"failed"
-	_result = GFNetworkLobbyOperationResult.new().configure_failure(
-		_request,
-		normalized_status,
-		message,
-		{
-			"status": normalized_status,
-			"started_at_msec": _started_at_msec,
-			"completed_at_msec": _clock.get_monotonic_msec(),
-			"metadata": metadata,
-		}
+	_result = (
+		GFNetworkLobbyOperationResult.new().configure_failure(
+			_request,
+			normalized_status,
+			message,
+			{
+				"status": normalized_status,
+				"started_at_msec": _started_at_msec,
+				"completed_at_msec": _clock.get_monotonic_msec(),
+				"metadata": metadata,
+			}
+		)
 	)
 	if emit_cancellation:
 		cancel_requested.emit(normalized_status)
@@ -335,6 +384,10 @@ func _finish_failure(
 	return true
 
 
+## 检查操作仍待处理且非负截止时间已经到达。
+## [br]
+## @api private
+## [br]
 func _has_expired() -> bool:
 	return (
 		is_pending()
@@ -343,6 +396,10 @@ func _has_expired() -> bool:
 	)
 
 
+## 构造请求 ID、操作、Lobby、peer 和超时信息的调试摘要。
+## [br]
+## @api private
+## [br]
 func _make_request_debug_summary() -> Dictionary:
 	if _request == null:
 		return {}
@@ -355,6 +412,10 @@ func _make_request_debug_summary() -> Dictionary:
 	}
 
 
+## 构造操作结果状态、错误及持续时间的调试摘要。
+## [br]
+## @api private
+## [br]
 func _make_result_debug_summary() -> Dictionary:
 	if _result == null:
 		return {}

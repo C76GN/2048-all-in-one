@@ -38,6 +38,9 @@ signal cleared
 
 # --- 常量 ---
 
+## 将字段值映射为稳定索引 token 的 Variant key codec 脚本。
+## [br]
+## @api private
 const _GF_VARIANT_KEY_CODEC_SCRIPT = preload("res://addons/gf/standard/foundation/variant/gf_variant_key_codec.gd")
 
 
@@ -51,8 +54,19 @@ var duplicate_values: bool = true
 
 # --- 私有变量 ---
 
+## 按 item_id 保存值与规范化字段的条目表。
+## [br]
+## @api private
 var _items: Dictionary = {}
+
+## 按字段标识和值 token 保存 item_id 集合的反向索引。
+## [br]
+## @api private
 var _indexes: Dictionary = {}
+
+## 同步 mutation 信号派发期间阻止同一索引再次修改的标记。
+## [br]
+## @api private
 var _is_emitting_mutation_signal: bool = false
 
 
@@ -61,6 +75,8 @@ var _is_emitting_mutation_signal: bool = false
 ## 写入或替换一个条目。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param item_id: 条目标识。
 ## [br]
@@ -73,21 +89,26 @@ var _is_emitting_mutation_signal: bool = false
 ## @schema value: Variant item value.
 ## [br]
 ## @schema fields: Dictionary from field id to scalar, Array, or PackedStringArray values.
-func set_item(item_id: StringName, value: Variant, fields: Dictionary = {}) -> bool:
+func set_item(
+	item_id: StringName,
+	value: Variant,
+	fields: Dictionary = {}
+) -> bool:
 	if item_id == &"" or _is_emitting_mutation_signal:
 		return false
 
 	var normalized_report: Dictionary = _try_normalize_fields(fields)
-	if not GFVariantData.get_option_bool(normalized_report, "ok", false):
+	if not GFVariantData.get_option_bool(
+		normalized_report,
+		"ok",
+		false
+	):
 		return false
 	var normalized_fields: Dictionary = GFVariantData.get_option_dictionary(normalized_report, "fields")
 	var removed_existing: bool = _remove_item_state(item_id)
 	if removed_existing:
 		_emit_item_removed(item_id)
-	_items[item_id] = {
-		"value": _copy_value(value),
-		"fields": normalized_fields,
-	}
+	_items[item_id] = { "value": _copy_value(value), "fields": normalized_fields, }
 	_index_fields(item_id, normalized_fields)
 	_emit_item_indexed(item_id)
 	return true
@@ -135,7 +156,13 @@ func get_item(item_id: StringName, default_value: Variant = null) -> Variant:
 	if not _items.has(item_id):
 		return default_value
 	var entry: Dictionary = _get_item_entry(item_id)
-	return _copy_value(GFVariantData.get_option_value(entry, "value", default_value))
+	return _copy_value(
+		GFVariantData.get_option_value(
+			entry,
+			"value",
+			default_value
+		)
+	)
 
 
 ## 获取条目字段。
@@ -174,7 +201,13 @@ func query(field_id: StringName, field_value: Variant) -> PackedStringArray:
 	if not _is_stable_field_value(field_value):
 		return result
 	var value_key: String = _make_value_key(field_value)
-	var item_lookup: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(field_index, value_key, {}))
+	var item_lookup: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			field_index,
+			value_key,
+			{}
+		)
+	)
 	if item_lookup.is_empty():
 		return result
 
@@ -200,7 +233,10 @@ func query_many(criteria: Dictionary, match_all: bool = true) -> PackedStringArr
 	var initialized: bool = false
 	for field_id_variant: Variant in criteria.keys():
 		var field_id: StringName = GFVariantData.to_string_name(field_id_variant)
-		var matches: PackedStringArray = query(field_id, criteria[field_id_variant])
+		var matches: PackedStringArray = query(
+			field_id,
+			criteria[field_id_variant]
+		)
 		if not initialized:
 			for item_id_text: String in matches:
 				result_lookup[StringName(item_id_text)] = true
@@ -266,6 +302,9 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 移除条目并从各字段索引中删除其值，不派发信号。
+## [br]
+## @api private
 func _remove_item_state(item_id: StringName) -> bool:
 	if not _items.has(item_id):
 		return false
@@ -276,30 +315,45 @@ func _remove_item_state(item_id: StringName) -> bool:
 	return true
 
 
+## 设置 mutation 信号派发标记并发出 item_indexed。
+## [br]
+## @api private
 func _emit_item_indexed(item_id: StringName) -> void:
 	_is_emitting_mutation_signal = true
 	item_indexed.emit(item_id)
 	_is_emitting_mutation_signal = false
 
 
+## 设置 mutation 信号派发标记并发出 item_removed。
+## [br]
+## @api private
 func _emit_item_removed(item_id: StringName) -> void:
 	_is_emitting_mutation_signal = true
 	item_removed.emit(item_id)
 	_is_emitting_mutation_signal = false
 
 
+## 设置 mutation 信号派发标记并发出 cleared。
+## [br]
+## @api private
 func _emit_cleared() -> void:
 	_is_emitting_mutation_signal = true
 	cleared.emit()
 	_is_emitting_mutation_signal = false
 
 
+## 按 duplicate_values 配置处理存储或返回的值。
+## [br]
+## @api private
 func _copy_value(value: Variant) -> Variant:
 	if duplicate_values:
 		return GFVariantData.duplicate_variant(value)
 	return value
 
 
+## 规范字段标识和值集合；遇到任一无效值时返回失败报告。
+## [br]
+## @api private
 func _try_normalize_fields(fields: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	for field_id_variant: Variant in fields.keys():
@@ -307,27 +361,25 @@ func _try_normalize_fields(fields: Dictionary) -> Dictionary:
 		if field_id == &"":
 			continue
 		var value_report: Dictionary = _try_normalize_field_values(fields[field_id_variant])
-		if not GFVariantData.get_option_bool(value_report, "ok", false):
-			return {
-				"ok": false,
-				"fields": {},
-			}
+		if not GFVariantData.get_option_bool(
+			value_report,
+			"ok",
+			false
+		):
+			return { "ok": false, "fields": {}, }
 		var values: Array = GFVariantData.get_option_array(value_report, "values")
 		if not values.is_empty():
 			result[field_id] = values
-	return {
-		"ok": true,
-		"fields": result,
-	}
+	return { "ok": true, "fields": result, }
 
 
+## 将单字段输入转为值数组；数组中 null 项会跳过。
+## [br]
+## @api private
 func _try_normalize_field_values(value: Variant) -> Dictionary:
 	var result: Array = []
 	if value == null:
-		return {
-			"ok": true,
-			"values": result,
-		}
+		return { "ok": true, "values": result, }
 	if value is PackedStringArray:
 		for text: String in value:
 			result.append(text)
@@ -336,43 +388,55 @@ func _try_normalize_field_values(value: Variant) -> Dictionary:
 			if item == null:
 				continue
 			if not _is_stable_field_value(item):
-				return {
-					"ok": false,
-					"values": [],
-				}
+				return { "ok": false, "values": [], }
 			result.append(item)
 	else:
 		if not _is_stable_field_value(value):
-			return {
-				"ok": false,
-				"values": [],
-			}
+			return { "ok": false, "values": [], }
 		result.append(value)
-	return {
-		"ok": true,
-		"values": result,
-	}
+	return { "ok": true, "values": result, }
 
 
+## 将条目的每个字段值登记到反向索引。
+## [br]
+## @api private
 func _index_fields(item_id: StringName, fields: Dictionary) -> void:
 	for field_id: StringName in fields.keys():
 		var values: Array = _get_field_values(fields, field_id)
 		if values.is_empty():
 			continue
 		for value: Variant in values:
-			_add_index_value(field_id, value, item_id)
+			_add_index_value(
+				field_id,
+				value,
+				item_id
+			)
 
 
+## 从反向索引移除条目的每个字段值。
+## [br]
+## @api private
 func _remove_fields_from_indexes(item_id: StringName, fields: Dictionary) -> void:
 	for field_id: StringName in fields.keys():
 		var values: Array = _get_field_values(fields, field_id)
 		if values.is_empty():
 			continue
 		for value: Variant in values:
-			_remove_index_value(field_id, value, item_id)
+			_remove_index_value(
+				field_id,
+				value,
+				item_id
+			)
 
 
-func _add_index_value(field_id: StringName, field_value: Variant, item_id: StringName) -> void:
+## 将 item_id 加入字段值 token 对应的索引集合。
+## [br]
+## @api private
+func _add_index_value(
+	field_id: StringName,
+	field_value: Variant,
+	item_id: StringName
+) -> void:
 	var field_index: Dictionary = _get_or_create_field_index(field_id)
 	var value_key: String = _make_value_key(field_value)
 	if not field_index.has(value_key):
@@ -381,13 +445,26 @@ func _add_index_value(field_id: StringName, field_value: Variant, item_id: Strin
 	item_lookup[item_id] = true
 
 
-func _remove_index_value(field_id: StringName, field_value: Variant, item_id: StringName) -> void:
+## 从字段值索引中移除 item_id，并清理空值项及空字段索引。
+## [br]
+## @api private
+func _remove_index_value(
+	field_id: StringName,
+	field_value: Variant,
+	item_id: StringName
+) -> void:
 	var field_index: Dictionary = _get_field_index(field_id)
 	if field_index.is_empty():
 		return
 
 	var value_key: String = _make_value_key(field_value)
-	var item_lookup: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(field_index, value_key, {}))
+	var item_lookup: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			field_index,
+			value_key,
+			{}
+		)
+	)
 	if item_lookup.is_empty():
 		return
 
@@ -398,14 +475,23 @@ func _remove_index_value(field_id: StringName, field_value: Variant, item_id: St
 		var _field_erased: bool = _indexes.erase(field_id)
 
 
+## 使用 Variant key codec 生成字段值的索引 token。
+## [br]
+## @api private
 func _make_value_key(value: Variant) -> String:
 	return _GF_VARIANT_KEY_CODEC_SCRIPT.make_key_token(value)
 
 
+## 委托 Variant key codec 判断字段值是否可稳定索引。
+## [br]
+## @api private
 func _is_stable_field_value(value: Variant) -> bool:
 	return _GF_VARIANT_KEY_CODEC_SCRIPT.is_stable_key(value)
 
 
+## 将右侧 ID 集合转为查找表，并返回左右两表交集。
+## [br]
+## @api private
 func _intersect_lookup(left_lookup: Dictionary, right_ids: PackedStringArray) -> Dictionary:
 	var right_lookup: Dictionary = {}
 	for item_id_text: String in right_ids:
@@ -418,6 +504,9 @@ func _intersect_lookup(left_lookup: Dictionary, right_ids: PackedStringArray) ->
 	return result
 
 
+## 将 lookup 中的 item_id 转成排序后的文本数组。
+## [br]
+## @api private
 func _lookup_to_sorted_ids(lookup: Dictionary) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for item_id_variant: Variant in lookup.keys():
@@ -426,23 +515,62 @@ func _lookup_to_sorted_ids(lookup: Dictionary) -> PackedStringArray:
 	return result
 
 
+## 获取 item_id 对应条目；不存在时返回空字典。
+## [br]
+## @api private
 func _get_item_entry(item_id: StringName) -> Dictionary:
-	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_items, item_id, {}))
+	return GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			_items,
+			item_id,
+			{}
+		)
+	)
 
 
+## 从条目读取规范字段字典；字段缺失时返回空字典。
+## [br]
+## @api private
 func _get_entry_fields(entry: Dictionary) -> Dictionary:
-	return GFVariantData.as_dictionary(GFVariantData.get_option_value(entry, "fields", {}))
+	return GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			entry,
+			"fields",
+			{}
+		)
+	)
 
 
+## 获取 field_id 对应的反向索引；不存在时返回空字典。
+## [br]
+## @api private
 func _get_field_index(field_id: StringName) -> Dictionary:
-	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_indexes, field_id, {}))
+	return GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			_indexes,
+			field_id,
+			{}
+		)
+	)
 
 
+## 确保字段索引存在并返回该索引字典。
+## [br]
+## @api private
 func _get_or_create_field_index(field_id: StringName) -> Dictionary:
 	if not _indexes.has(field_id):
 		_indexes[field_id] = {}
 	return _get_field_index(field_id)
 
 
+## 从规范字段字典读取某字段的值数组。
+## [br]
+## @api private
 func _get_field_values(fields: Dictionary, field_id: StringName) -> Array:
-	return GFVariantData.as_array(GFVariantData.get_option_value(fields, field_id, []))
+	return GFVariantData.as_array(
+		GFVariantData.get_option_value(
+			fields,
+			field_id,
+			[]
+		)
+	)

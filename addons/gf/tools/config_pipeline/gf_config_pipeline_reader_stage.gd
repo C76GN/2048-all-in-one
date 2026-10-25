@@ -26,11 +26,30 @@ const STAGE_ID: String = "gf.config.reader.builtin"
 ## @api public
 ## [br]
 ## @since 9.0.0
-const IMPLEMENTATION_VERSION: int = 2
+const IMPLEMENTATION_VERSION: int = 3
 
+## 非 XLSX 来源文件的默认读取字节预算。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_SOURCE_FILE_BYTES: int = 64 * 1024 * 1024
+
+## XLSX 来源文件的默认读取字节预算。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_XLSX_FILE_BYTES: int = 64 * 1024 * 1024
+
+## 来源读取收据的稳定格式标识。
+## [br]
+## @api private
+## [br]
 const _SOURCE_RECEIPT_FORMAT: String = "gf.config_pipeline.source_receipt"
+
+## 来源读取收据的当前格式版本。
+## [br]
+## @api private
+## [br]
 const _SOURCE_RECEIPT_FORMAT_VERSION: int = 1
 
 
@@ -46,21 +65,44 @@ const _SOURCE_RECEIPT_FORMAT_VERSION: int = 1
 ## [br]
 ## @param options: 读取选项。
 ## [br]
-## @schema options: Dictionary，可包含 max_source_file_bytes 和 max_xlsx_file_bytes；负值表示不限制。
+## @schema options: Dictionary，可包含 work_limits 或共享 work_budget（二者互斥），以及 max_source_file_bytes、max_xlsx_file_bytes；后两项负值仅取消文件局部限额，不能取消总预算。文本只预检输入容量，由解析器记账；XLSX 在本阶段累计归档字节。
 ## [br]
 ## @return: Reader 阶段结果。
 ## [br]
-## @schema return: Dictionary，包含 success、phase、source_path、format、payload_kind、text、size_bytes、source_receipt、error_code、error_kind、error 和 context；source_receipt 绑定本次实际读取的字节数与 SHA-256。
+## @schema return: Dictionary，包含 success、phase、source_path、format、payload_kind、text、size_bytes、source_receipt、error_code、error_kind、error 和 context；预算失败另含 budget_report，source_receipt 绑定本次实际读取的字节数与 SHA-256。
 func read_source(source: GFConfigPipelineTableSource, options: Dictionary = {}) -> Dictionary:
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
+	if not budget.is_ok():
+		return _make_budget_failure(source, budget)
 	if source == null:
-		return _make_failure(&"", "", "invalid_table_source", ERR_INVALID_PARAMETER, "表来源声明为空。")
+		return _make_failure(
+			&"",
+			"",
+			"invalid_table_source",
+			ERR_INVALID_PARAMETER,
+			"表来源声明为空。"
+		)
 	var table_name: StringName = source.get_table_key()
 	var source_path: String = source.source_path
 	var resolved_format: StringName = source.get_resolved_format()
 	if table_name == &"":
-		return _make_failure(&"", source_path, "empty_table_name", ERR_INVALID_DATA, "无法确定配置表名。", resolved_format)
+		return _make_failure(
+			&"",
+			source_path,
+			"empty_table_name",
+			ERR_INVALID_DATA,
+			"无法确定配置表名。",
+			resolved_format
+		)
 	if source_path.is_empty():
-		return _make_failure(table_name, source_path, "missing_source_path", ERR_FILE_NOT_FOUND, "配置表来源路径为空。", resolved_format)
+		return _make_failure(
+			table_name,
+			source_path,
+			"missing_source_path",
+			ERR_FILE_NOT_FOUND,
+			"配置表来源路径为空。",
+			resolved_format
+		)
 	if not _is_supported_format(resolved_format):
 		return _make_failure(
 			table_name,
@@ -69,7 +111,14 @@ func read_source(source: GFConfigPipelineTableSource, options: Dictionary = {}) 
 			ERR_FILE_UNRECOGNIZED,
 			"不支持的配置表来源格式：%s。" % String(resolved_format),
 			resolved_format,
-			{ "supported_formats": ["csv", "json", "config_file", "xlsx"] }
+			{
+				"supported_formats": [
+					"csv",
+					"json",
+					"config_file",
+					"xlsx",
+				],
+			}
 		)
 
 	var file: FileAccess = FileAccess.open(source_path, FileAccess.READ)
@@ -86,9 +135,16 @@ func read_source(source: GFConfigPipelineTableSource, options: Dictionary = {}) 
 		)
 
 	var source_size: int = file.get_length()
-	var budget_key: String = "max_xlsx_file_bytes" if resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX else "max_source_file_bytes"
-	var default_budget: int = _DEFAULT_MAX_XLSX_FILE_BYTES if resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX else _DEFAULT_MAX_SOURCE_FILE_BYTES
-	var source_budget: int = GFVariantData.get_option_int(options, budget_key, default_budget)
+	if not budget.check_input_bytes(source_size, "reader.source_bytes"):
+		file.close()
+		return _make_budget_failure(source, budget)
+	var budget_key: String = ("max_xlsx_file_bytes" if resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX else "max_source_file_bytes")
+	var default_budget: int = (_DEFAULT_MAX_XLSX_FILE_BYTES if resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX else _DEFAULT_MAX_SOURCE_FILE_BYTES)
+	var source_budget: int = GFVariantData.get_option_int(
+		options,
+		budget_key,
+		default_budget
+	)
 	if source_budget >= 0 and source_size > source_budget:
 		file.close()
 		return _make_failure(
@@ -96,7 +152,12 @@ func read_source(source: GFConfigPipelineTableSource, options: Dictionary = {}) 
 			source_path,
 			"source_budget_exceeded",
 			ERR_OUT_OF_MEMORY,
-			"配置表来源超过 %s：%d > %d。" % [budget_key, source_size, source_budget],
+			"配置表来源超过 %s：%d > %d。"
+			% [
+				budget_key,
+				source_size,
+				source_budget,
+			],
 			resolved_format,
 			{
 				"actual_value": source_size,
@@ -105,6 +166,9 @@ func read_source(source: GFConfigPipelineTableSource, options: Dictionary = {}) 
 			}
 		)
 
+	if resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX and not budget.consume_input_bytes(source_size, "reader.xlsx_archive"):
+		file.close()
+		return _make_budget_failure(source, budget)
 	var source_bytes: PackedByteArray = file.get_buffer(source_size)
 	var read_error: Error = file.get_error()
 	var final_source_size: int = file.get_length()
@@ -178,24 +242,61 @@ func get_stage_descriptor() -> Dictionary:
 		"stage_id": STAGE_ID,
 		"implementation_version": IMPLEMENTATION_VERSION,
 		"input_contract": "GFConfigPipelineTableSource@1",
-		"output_contract": "gf.config_pipeline.reader_result@2",
+		"output_contract": "gf.config_pipeline.reader_result@3",
 		"implementation_dependencies": [
 			"res://addons/gf/tools/config_pipeline/gf_config_pipeline_table_source.gd",
 			"res://addons/gf/standard/foundation/variant/gf_variant_data.gd",
+			"res://addons/gf/standard/utilities/config/gf_config_work_budget.gd",
+			"res://addons/gf/standard/common/gf_execution_budget.gd",
 		],
-		"supported_formats": ["csv", "json", "config_file", "xlsx"],
+		"supported_formats": [
+			"csv",
+			"json",
+			"config_file",
+			"xlsx",
+		],
 	}
 
 
 # --- 私有/辅助方法 ---
 
+## 将有限预算的首次失败投影为 Reader 错误；不附带已读取载荷。
+## [br]
+## @api private
+func _make_budget_failure(source: GFConfigPipelineTableSource, budget: GFConfigWorkBudget) -> Dictionary:
+	var report: Dictionary = budget.get_report()
+	var error_kind: String = GFVariantData.get_option_string(report, "error_kind")
+	var error_code: Error = ERR_INVALID_PARAMETER if error_kind.begins_with("config_work_invalid_") else ERR_OUT_OF_MEMORY
+	var result: Dictionary = _make_failure(
+		source.get_table_key() if source != null else &"",
+		source.source_path if source != null else "",
+		error_kind,
+		error_code,
+		GFVariantData.get_option_string(report, "error"),
+		source.get_resolved_format() if source != null else &"",
+		{ "budget_report": report }
+	)
+	result["budget_report"] = report
+	return result
+
+
+## 判断解析后的来源格式是否属于内置 CSV、JSON、ConfigFile 或 XLSX 格式。
+## [br]
+## @api private
+## [br]
 func _is_supported_format(resolved_format: StringName) -> bool:
-	return resolved_format == GFConfigPipelineTableSource.FORMAT_CSV \
-		or resolved_format == GFConfigPipelineTableSource.FORMAT_JSON \
-		or resolved_format == GFConfigPipelineTableSource.FORMAT_CONFIG_FILE \
+	return (
+		resolved_format == GFConfigPipelineTableSource.FORMAT_CSV
+		or resolved_format == GFConfigPipelineTableSource.FORMAT_JSON
+		or resolved_format == GFConfigPipelineTableSource.FORMAT_CONFIG_FILE
 		or resolved_format == GFConfigPipelineTableSource.FORMAT_XLSX
+	)
 
 
+## 组装 Reader 成功结果，并深复制来源读取收据。
+## [br]
+## @api private
+## [br]
 func _make_success(
 	source_path: String,
 	resolved_format: StringName,
@@ -220,6 +321,10 @@ func _make_success(
 	}
 
 
+## 生成包含表名、简化路径、来源格式、字节数和小写 SHA-256 的读取收据。
+## [br]
+## @api private
+## [br]
 func _make_source_receipt(
 	table_name: StringName,
 	source_path: String,
@@ -238,6 +343,10 @@ func _make_source_receipt(
 	}
 
 
+## 计算字节数组的 SHA-256 十六进制摘要；HashingContext 初始化或更新失败时返回空串。
+## [br]
+## @api private
+## [br]
 func _sha256_bytes(bytes: PackedByteArray) -> String:
 	var context: HashingContext = HashingContext.new()
 	if context.start(HashingContext.HASH_SHA256) != OK:
@@ -247,6 +356,10 @@ func _sha256_bytes(bytes: PackedByteArray) -> String:
 	return context.finish().hex_encode()
 
 
+## 组装 Reader 失败结果，将调用方上下文深复制后补入表名和来源路径。
+## [br]
+## @api private
+## [br]
 func _make_failure(
 	table_name: StringName,
 	source_path: String,

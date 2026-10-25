@@ -53,23 +53,113 @@ const STATUS_CANCELLED: StringName = &"cancelled"
 
 # --- 私有变量 ---
 
+## 对创建当前 Lease 的 Broker 的弱引用。
+## [br]
+## @api private
+## [br]
 var _broker_ref: WeakRef = null
+
+## Broker 用于复用底层请求的身份键。
+## [br]
+## @api private
+## [br]
 var _request_key: String = ""
+
+## Broker 使用的资源加载路径。
+## [br]
+## @api private
+## [br]
 var _path: String = ""
+
+## 当前请求使用的资源类型提示。
+## [br]
+## @api private
+## [br]
 var _type_hint: String = ""
+
+## 调用方提供的消费者诊断标识。
+## [br]
+## @api private
+## [br]
 var _consumer_id: StringName = &""
+
+## 当前消费者 Lease 的状态。
+## [br]
+## @api private
+## [br]
 var _status: StringName = STATUS_QUEUED
+
+## 当前记录的加载进度。
+## [br]
+## @api private
+## [br]
 var _progress: float = 0.0
+
+## 已向当前消费者交付且尚未释放的资源。
+## [br]
+## @api private
+## [br]
 var _resource: Resource = null
+
+## 失败或取消时记录的说明文本。
+## [br]
+## @api private
+## [br]
 var _error_message: String = ""
+
+## admission 或底层资源请求失败时记录的 Godot 错误码。
+## [br]
+## @api private
+## [br]
 var _request_error: Error = OK
+
+## 当前消费者的取消原因。
+## [br]
+## @api private
+## [br]
 var _cancel_reason: StringName = &""
+
+## 标记 Lease 的消费者引用是否已释放。
+## [br]
+## @api private
+## [br]
 var _released: bool = false
+
+## 标记此 Lease 是否请求独占 admission。
+## [br]
+## @api private
+## [br]
 var _exclusive: bool = false
+
+## 标记此 Lease 是否要求 Broker 处于 idle 才能 admission。
+## [br]
+## @api private
+## [br]
 var _require_idle: bool = false
+
+## 服务域赋予的固定代次；直接 Broker 请求为 0。
+## [br]
+## @api private
+var _service_generation: int = 0
+
+## 服务域仅弱引用租约；租约反向强持域，避免架构超时退出后提前销毁原代。
+## [br]
+## @api private
+var _service_domain: GFResourceServiceDomain = null
 
 
 # --- 公共方法 ---
+
+## 读取请求接纳时冻结的服务代次；取消、迟到结果和释放不会改变它。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 服务域代次，直接 Broker 请求为 0。
+func get_service_generation() -> int:
+	return _service_generation
+
 
 ## 取消当前消费者的请求。
 ##
@@ -95,7 +185,11 @@ func cancel(reason: StringName = &"cancelled") -> void:
 	if not broker.has_method(&"release_lease"):
 		broker_mark_cancelled(reason)
 		return
-	var _release_result: Variant = broker.call(&"release_lease", self, reason)
+	var _release_result: Variant = broker.call(
+		&"release_lease",
+		self,
+		reason
+	)
 
 
 ## 释放当前 Lease 持有的消费者引用和已交付资源。
@@ -254,6 +348,19 @@ func to_poll_result() -> Dictionary:
 
 # --- 框架内部方法 ---
 
+## 由服务域在交付租约前绑定一次代次。
+## [br]
+## @api framework_internal
+## [br]
+## @param generation: 正整数代次。
+## [br]
+## @param domain: 租约释放前保留的服务域。
+func bind_service_generation(generation: int, domain: GFResourceServiceDomain) -> void:
+	if _service_generation == 0:
+		_service_generation = generation
+		_service_domain = domain
+
+
 ## 绑定 Lease 与 Broker 请求身份。
 ## [br]
 ## @api framework_internal
@@ -301,7 +408,7 @@ func broker_bind(
 ## [br]
 ## @since 11.0.0
 func broker_mark_loading() -> void:
-	if _released or _status == STATUS_CANCELLED:
+	if _released or is_terminal():
 		return
 	_status = STATUS_LOADING
 
@@ -318,7 +425,11 @@ func broker_mark_loading() -> void:
 func broker_update_progress(progress: float) -> void:
 	if _released or is_terminal():
 		return
-	_progress = clampf(progress, 0.0, 1.0)
+	_progress = clampf(
+		progress,
+		0.0,
+		1.0
+	)
 
 
 ## 交付完成资源。
@@ -331,7 +442,7 @@ func broker_update_progress(progress: float) -> void:
 ## [br]
 ## @param resource: 加载完成的资源。
 func broker_mark_completed(resource: Resource) -> void:
-	if _released or _status == STATUS_CANCELLED:
+	if _released or is_terminal():
 		return
 	_progress = 1.0
 	_resource = resource
@@ -350,7 +461,7 @@ func broker_mark_completed(resource: Resource) -> void:
 ## [br]
 ## @param message: 稳定失败说明。
 func broker_mark_failed(request_error: Error, message: String) -> void:
-	if _released or _status == STATUS_CANCELLED:
+	if _released or is_terminal():
 		return
 	_request_error = request_error
 	_error_message = message
@@ -391,6 +502,10 @@ func broker_get_request_key() -> String:
 
 # --- 私有/辅助方法 ---
 
+## 从弱引用解析仍有效的 Broker 对象。
+## [br]
+## @api private
+## [br]
 func _get_broker() -> Object:
 	if _broker_ref == null:
 		return null
@@ -401,7 +516,12 @@ func _get_broker() -> Object:
 	return null
 
 
+## 清除本地资源和 Broker 引用，并标记 Lease 已释放。
+## [br]
+## @api private
+## [br]
 func _release_local_reference() -> void:
 	_resource = null
 	_broker_ref = null
 	_released = true
+	_service_domain = null

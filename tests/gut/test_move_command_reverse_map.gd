@@ -92,7 +92,7 @@ func test_serialized_command_rejects_nonfinite_tile_capability_state() -> void:
 		"MoveCommand 快照不得接纳 capability_state 中的 NaN。"
 	)
 	assert_push_error(
-		"浮点值不能是 NaN 或 Inf",
+		"deterministic_variant_serializer.serialization_failed",
 		"gameplay 领域校验应在持久化前拒绝非有限能力状态。"
 	)
 

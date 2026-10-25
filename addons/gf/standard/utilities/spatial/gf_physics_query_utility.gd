@@ -23,6 +23,11 @@ const DEFAULT_MAX_RAYCAST_RESULTS: int = 32
 ## [br]
 ## @api public
 const DEFAULT_RAYCAST_MARGIN: float = 0.01
+
+## 提供向量和浮点有限性检查的空间边界数学工具。
+## [br]
+## @api private
+## [br]
 const _SPATIAL_BOUNDS_MATH = preload("res://addons/gf/standard/foundation/math/gf_spatial_bounds_math.gd")
 
 
@@ -56,19 +61,34 @@ func raycast_all_3d(
 	to: Vector3,
 	options: Dictionary = {}
 ) -> Array[Dictionary]:
-	if world == null or not _SPATIAL_BOUNDS_MATH.is_finite_vector3(from) or not _SPATIAL_BOUNDS_MATH.is_finite_vector3(to):
+	if (
+		world == null
+		or not _SPATIAL_BOUNDS_MATH.is_finite_vector3(from)
+		or not _SPATIAL_BOUNDS_MATH.is_finite_vector3(to)
+	):
 		return []
 
 	var total_length: float = from.distance_to(to)
 	if not _SPATIAL_BOUNDS_MATH.is_finite_float(total_length) or total_length <= 0.0:
 		return []
 
-	var max_results: int = maxi(GFVariantData.get_option_int(options, "max_results", DEFAULT_MAX_RAYCAST_RESULTS), 0)
+	var max_results: int = maxi(
+		GFVariantData.get_option_int(
+			options,
+			"max_results",
+			DEFAULT_MAX_RAYCAST_RESULTS
+		),
+		0
+	)
 	if max_results <= 0:
 		return []
 
 	var direction: Vector3 = (to - from).normalized()
-	var requested_margin: float = GFVariantData.get_option_float(options, "margin", DEFAULT_RAYCAST_MARGIN)
+	var requested_margin: float = GFVariantData.get_option_float(
+		options,
+		"margin",
+		DEFAULT_RAYCAST_MARGIN
+	)
 	if not _SPATIAL_BOUNDS_MATH.is_finite_float(requested_margin):
 		return []
 	var margin: float = maxf(requested_margin, 0.0)
@@ -79,15 +99,28 @@ func raycast_all_3d(
 	var space_state: PhysicsDirectSpaceState3D = world.direct_space_state
 
 	for index: int in range(max_results):
-		var query: PhysicsRayQueryParameters3D = _make_raycast_query_3d(current_from, to, excludes, options)
+		var query: PhysicsRayQueryParameters3D = _make_raycast_query_3d(
+			current_from,
+			to,
+			excludes,
+			options
+		)
 		var hit: Dictionary = space_state.intersect_ray(query)
 		if hit.is_empty():
 			break
 
-		var hit_position: Vector3 = GFVariantData.get_option_vector3(hit, "position", current_from)
+		var hit_position: Vector3 = GFVariantData.get_option_vector3(
+			hit,
+			"position",
+			current_from
+		)
 		if not _SPATIAL_BOUNDS_MATH.is_finite_vector3(hit_position):
 			break
-		var hit_distance: float = clampf((hit_position - from).dot(direction), 0.0, total_length)
+		var hit_distance: float = clampf(
+			(hit_position - from).dot(direction),
+			0.0,
+			total_length
+		)
 		var result: Dictionary = hit.duplicate(true)
 		result["index"] = index
 		result["distance"] = hit_distance
@@ -111,6 +144,10 @@ func raycast_all_3d(
 
 # --- 私有/辅助方法 ---
 
+## 根据选项创建一次 3D 射线查询参数。
+## [br]
+## @api private
+## [br]
 func _make_raycast_query_3d(
 	from: Vector3,
 	to: Vector3,
@@ -120,18 +157,46 @@ func _make_raycast_query_3d(
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.new()
 	query.from = from
 	query.to = to
-	query.collision_mask = GFVariantData.get_option_int(options, "collision_mask", 0xffffffff)
+	query.collision_mask = GFVariantData.get_option_int(
+		options,
+		"collision_mask",
+		0xffffffff
+	)
 	query.exclude = excludes
-	query.collide_with_bodies = GFVariantData.get_option_bool(options, "collide_with_bodies", true)
-	query.collide_with_areas = GFVariantData.get_option_bool(options, "collide_with_areas", false)
-	query.hit_back_faces = GFVariantData.get_option_bool(options, "hit_back_faces", true)
-	query.hit_from_inside = GFVariantData.get_option_bool(options, "hit_from_inside", true)
+	query.collide_with_bodies = GFVariantData.get_option_bool(
+		options,
+		"collide_with_bodies",
+		true
+	)
+	query.collide_with_areas = GFVariantData.get_option_bool(
+		options,
+		"collide_with_areas",
+		false
+	)
+	query.hit_back_faces = GFVariantData.get_option_bool(
+		options,
+		"hit_back_faces",
+		true
+	)
+	query.hit_from_inside = GFVariantData.get_option_bool(
+		options,
+		"hit_from_inside",
+		true
+	)
 	return query
 
 
+## 从 RID 或 CollisionObject3D 排除项中收集有效且不重复的 RID。
+## [br]
+## @api private
+## [br]
 func _get_exclude_rids(options: Dictionary) -> Array[RID]:
 	var result: Array[RID] = []
-	var values: Array = GFVariantData.get_option_array(options, "exclude", [])
+	var values: Array = GFVariantData.get_option_array(
+		options,
+		"exclude",
+		[]
+	)
 	for value: Variant in values:
 		if value is RID:
 			var rid: RID = value
@@ -145,8 +210,16 @@ func _get_exclude_rids(options: Dictionary) -> Array[RID]:
 	return result
 
 
+## 从命中结果的 rid 字段或 collider 对象提取 RID；无法提取时返回无效 RID。
+## [br]
+## @api private
+## [br]
 func _get_hit_rid(hit: Dictionary) -> RID:
-	var rid_value: Variant = GFVariantData.get_option_value(hit, "rid", RID())
+	var rid_value: Variant = GFVariantData.get_option_value(
+		hit,
+		"rid",
+		RID()
+	)
 	if rid_value is RID:
 		var rid: RID = rid_value
 		return rid

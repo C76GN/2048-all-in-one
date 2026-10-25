@@ -290,6 +290,13 @@
       "reason": "Generic enumeration API defaults; release content enumeration uses explicitly declared package roots."
     },
     {
+      "script_path": "res://addons/gf/standard/utilities/assets/gf_resource_snapshot_broker.gd",
+      "literal": "res://",
+      "expected_count": 1,
+      "kind": "path_scheme_sentinel",
+      "reason": "Snapshot publication validates the canonical resource-path scheme; it does not enumerate or load the resource root."
+    },
+    {
       "script_path": "res://addons/gf/standard/utilities/config/validation/gf_config_resource_path_validation_rule.gd",
       "literal": "res://",
       "expected_count": 3,

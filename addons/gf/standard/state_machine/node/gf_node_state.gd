@@ -17,6 +17,8 @@ extends Node
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param group_name: 目标状态组名。
 ## [br]
 ## @param state_name: 目标状态名。
@@ -24,12 +26,25 @@ extends Node
 ## @param args: 状态切换参数。
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
-signal requested_transition(group_name: StringName, state_name: StringName, args: Dictionary)
+signal requested_transition(
+	group_name: StringName,
+	state_name: StringName,
+	args: Dictionary
+)
 
 
 # --- 常量 ---
 
+## 状态进入行为阶段的标识。
+## [br]
+## @api private
+## [br]
 const _PHASE_ENTER: StringName = &"enter"
+
+## 状态退出行为阶段的标识。
+## [br]
+## @api private
+## [br]
 const _PHASE_EXIT: StringName = &"exit"
 
 
@@ -77,10 +92,35 @@ var host: Node:
 
 # --- 私有变量 ---
 
+## 所属状态机的弱引用。
+## [br]
+## @api private
+## [br]
 var _machine_ref: WeakRef = null
+
+## 所属状态组的弱引用。
+## [br]
+## @api private
+## [br]
 var _group_ref: WeakRef = null
+
+## 此状态派发或关联过的架构弱引用集合。
+## [br]
+## @api private
+## [br]
 var _event_architectures: Array[WeakRef] = []
+
+## _ready 时缓存的原始 process_mode，禁用状态时保留并用于恢复。
+## [br]
+## @api private
+## [br]
 var _original_process_mode: int = Node.PROCESS_MODE_INHERIT
+
+## 状态树生命周期代数；退出树时递增以中止正在运行的行为遍历。
+## [br]
+## @api private
+## [br]
+var _lifecycle_epoch: int = 0
 
 
 # --- Godot 生命周期方法 ---
@@ -91,6 +131,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_lifecycle_epoch += 1
 	unregister_owner_events()
 
 
@@ -156,8 +197,12 @@ func get_state_name() -> StringName:
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
 func enter(previous_state: StringName = &"", args: Dictionary = {}) -> void:
+	_lifecycle_epoch += 1
+	var epoch: int = _lifecycle_epoch
 	_set_state_enabled(true)
 	_enter(previous_state, args)
+	if epoch != _lifecycle_epoch:
+		return
 	_run_behaviors_enter(previous_state, args)
 
 
@@ -171,8 +216,14 @@ func enter(previous_state: StringName = &"", args: Dictionary = {}) -> void:
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
 func exit(next_state: StringName = &"", args: Dictionary = {}) -> void:
+	_lifecycle_epoch += 1
+	var epoch: int = _lifecycle_epoch
 	_exit(next_state, args)
+	if epoch != _lifecycle_epoch:
+		return
 	_run_behaviors_exit(next_state, args)
+	if epoch != _lifecycle_epoch:
+		return
 	unregister_owner_events()
 	_set_state_enabled(false)
 
@@ -187,8 +238,14 @@ func exit(next_state: StringName = &"", args: Dictionary = {}) -> void:
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
 func pause(next_state: StringName = &"", args: Dictionary = {}) -> void:
+	_lifecycle_epoch += 1
+	var epoch: int = _lifecycle_epoch
 	_pause(next_state, args)
+	if epoch != _lifecycle_epoch:
+		return
 	_run_behaviors_pause(next_state, args)
+	if epoch != _lifecycle_epoch:
+		return
 	_set_state_enabled(false)
 
 
@@ -202,8 +259,12 @@ func pause(next_state: StringName = &"", args: Dictionary = {}) -> void:
 ## [br]
 ## @schema args: 状态切换参数 Dictionary；键和值由调用方约定。
 func resume(previous_state: StringName = &"", args: Dictionary = {}) -> void:
+	_lifecycle_epoch += 1
+	var epoch: int = _lifecycle_epoch
 	_set_state_enabled(true)
 	_resume(previous_state, args)
+	if epoch != _lifecycle_epoch:
+		return
 	_run_behaviors_resume(previous_state, args)
 
 
@@ -224,11 +285,19 @@ func transition_to(path: StringName, args: Dictionary = {}) -> void:
 		var group_name: StringName = &""
 		if group != null and group.has_method("get_group_name"):
 			group_name = GFVariantData.to_string_name(group.call("get_group_name"))
-		requested_transition.emit(group_name, StringName(parts[0]), args)
+		requested_transition.emit(
+			group_name,
+			StringName(parts[0]),
+			args
+		)
 	elif parts.size() == 2:
-		requested_transition.emit(StringName(parts[0]), StringName(parts[1]), args)
+		requested_transition.emit(
+			StringName(parts[0]),
+			StringName(parts[1]),
+			args
+		)
 	else:
-		push_error("[GFNodeState] transition_to 失败：路径格式无效。")
+		push_error("[GFNodeState][node_state.transition_path_invalid] Cannot transition_to: path format is invalid.")
 
 
 ## 状态初始化 Hook。状态加入状态组时调用一次。
@@ -253,7 +322,12 @@ func initialize() -> void:
 func can_enter(previous_state: StringName = &"", args: Dictionary = {}) -> bool:
 	if not _can_enter(previous_state, args):
 		return false
-	return _evaluate_conditions(enter_conditions, _PHASE_ENTER, previous_state, args)
+	return _evaluate_conditions(
+		enter_conditions,
+		_PHASE_ENTER,
+		previous_state,
+		args
+	)
 
 
 ## 判断是否允许离开状态。
@@ -270,7 +344,12 @@ func can_enter(previous_state: StringName = &"", args: Dictionary = {}) -> bool:
 func can_exit(next_state: StringName = &"", args: Dictionary = {}) -> bool:
 	if not _can_exit(next_state, args):
 		return false
-	return _evaluate_conditions(exit_conditions, _PHASE_EXIT, next_state, args)
+	return _evaluate_conditions(
+		exit_conditions,
+		_PHASE_EXIT,
+		next_state,
+		args
+	)
 
 
 ## 获取状态组共享黑板。
@@ -299,8 +378,11 @@ func get_blackboard() -> Dictionary:
 ## [br]
 ## @return: 已处理返回 true。
 func handle_state_event(event_id: StringName, payload: Variant = null) -> bool:
+	var epoch: int = _lifecycle_epoch
 	if _handle_state_event(event_id, payload):
 		return true
+	if epoch != _lifecycle_epoch:
+		return false
 	return _run_behaviors_handle_state_event(event_id, payload)
 
 
@@ -478,10 +560,19 @@ func send_simple_event(event_id: StringName, payload: Variant = null) -> void:
 ## @param listener: 事件监听器契约。
 ## [br]
 ## @param priority: 回调优先级，数值越大越先执行，默认为 0。
-func register_event(event_type: Script, listener: GFEventListener, priority: int = 0) -> void:
+func register_event(
+	event_type: Script,
+	listener: GFEventListener,
+	priority: int = 0
+) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.register_event_owned(self, event_type, listener, priority)
+		architecture.register_event_owned(
+			self,
+			event_type,
+			listener,
+			priority
+		)
 		_remember_event_architecture(architecture)
 
 
@@ -496,7 +587,11 @@ func register_event(event_type: Script, listener: GFEventListener, priority: int
 ## @param listener: 要移除的事件监听器契约。
 func unregister_event(event_type: Script, listener: GFEventListener) -> void:
 	for architecture: GFArchitecture in _get_tracked_event_architectures():
-		architecture.unregister_event_owned(self, event_type, listener)
+		architecture.unregister_event_owned(
+			self,
+			event_type,
+			listener
+		)
 
 
 ## 注册可赋值类型事件监听器，默认以当前状态作为 owner。
@@ -510,10 +605,19 @@ func unregister_event(event_type: Script, listener: GFEventListener) -> void:
 ## @param listener: 事件监听器契约。
 ## [br]
 ## @param priority: 回调优先级，数值越大越先执行，默认为 0。
-func register_assignable_event(base_event_type: Script, listener: GFEventListener, priority: int = 0) -> void:
+func register_assignable_event(
+	base_event_type: Script,
+	listener: GFEventListener,
+	priority: int = 0
+) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.register_assignable_event_owned(self, base_event_type, listener, priority)
+		architecture.register_assignable_event_owned(
+			self,
+			base_event_type,
+			listener,
+			priority
+		)
 		_remember_event_architecture(architecture)
 
 
@@ -528,7 +632,11 @@ func register_assignable_event(base_event_type: Script, listener: GFEventListene
 ## @param listener: 要移除的事件监听器契约。
 func unregister_assignable_event(base_event_type: Script, listener: GFEventListener) -> void:
 	for architecture: GFArchitecture in _get_tracked_event_architectures():
-		architecture.unregister_assignable_event_owned(self, base_event_type, listener)
+		architecture.unregister_assignable_event_owned(
+			self,
+			base_event_type,
+			listener
+		)
 
 
 ## 注册轻量级 StringName 事件监听器，默认以当前状态作为 owner。
@@ -543,7 +651,11 @@ func unregister_assignable_event(base_event_type: Script, listener: GFEventListe
 func register_simple_event(event_id: StringName, listener: GFEventListener) -> void:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture != null:
-		architecture.register_simple_event_owned(self, event_id, listener)
+		architecture.register_simple_event_owned(
+			self,
+			event_id,
+			listener
+		)
 		_remember_event_architecture(architecture)
 
 
@@ -558,7 +670,11 @@ func register_simple_event(event_id: StringName, listener: GFEventListener) -> v
 ## @param listener: 要移除的简单事件监听器契约。
 func unregister_simple_event(event_id: StringName, listener: GFEventListener) -> void:
 	for architecture: GFArchitecture in _get_tracked_event_architectures():
-		architecture.unregister_simple_event_owned(self, event_id, listener)
+		architecture.unregister_simple_event_owned(
+			self,
+			event_id,
+			listener
+		)
 
 
 ## 注销当前状态通过事件代理注册过的全部监听器。
@@ -686,12 +802,17 @@ func _handle_state_event(_event_id: StringName, _payload: Variant = null) -> boo
 ## [br]
 ## @param group: 所属状态组。
 func setup(machine: Object, group: Object) -> void:
+	_lifecycle_epoch += 1
 	_machine_ref = weakref(machine) if machine != null else null
 	_group_ref = weakref(group) if group != null else null
 
 
 # --- 私有/辅助方法 ---
 
+## 逐个执行实现 evaluate() 的条件资源；任一结果转 bool 为 false 时立即拒绝。
+## [br]
+## @api private
+## [br]
 func _evaluate_conditions(
 	conditions: Array[Resource],
 	phase: StringName,
@@ -701,52 +822,126 @@ func _evaluate_conditions(
 	for condition: Resource in conditions:
 		if condition == null or not condition.has_method("evaluate"):
 			continue
-		var result: Variant = condition.call("evaluate", self, phase, peer_state, args)
+		var result: Variant = condition.call(
+			"evaluate",
+			self,
+			phase,
+			peer_state,
+			args
+		)
 		if not GFVariantData.to_bool(result):
 			return false
 	return true
 
 
+## 对实现 initialize() 的行为资源各调用一次初始化入口。
+## [br]
+## @api private
+## [br]
 func _run_behaviors_initialize() -> void:
 	for behavior: Resource in behaviors:
 		if behavior != null and behavior.has_method("initialize"):
 			var _result: Variant = behavior.call("initialize", self)
 
 
+## 按顺序调用行为 enter()；状态生命周期代改变时停止遍历。
+## [br]
+## @api private
+## [br]
 func _run_behaviors_enter(previous_state: StringName, args: Dictionary) -> void:
+	var epoch: int = _lifecycle_epoch
 	for behavior: Resource in behaviors:
 		if behavior != null and behavior.has_method("enter"):
-			var _result: Variant = behavior.call("enter", self, previous_state, args)
+			var _result: Variant = behavior.call(
+				"enter",
+				self,
+				previous_state,
+				args
+			)
+			if epoch != _lifecycle_epoch:
+				return
 
 
+## 按顺序调用行为 exit()；状态生命周期代改变时停止遍历。
+## [br]
+## @api private
+## [br]
 func _run_behaviors_exit(next_state: StringName, args: Dictionary) -> void:
+	var epoch: int = _lifecycle_epoch
 	for behavior: Resource in behaviors:
 		if behavior != null and behavior.has_method("exit"):
-			var _result: Variant = behavior.call("exit", self, next_state, args)
+			var _result: Variant = behavior.call(
+				"exit",
+				self,
+				next_state,
+				args
+			)
+			if epoch != _lifecycle_epoch:
+				return
 
 
+## 按顺序调用行为 pause()；状态生命周期代改变时停止遍历。
+## [br]
+## @api private
+## [br]
 func _run_behaviors_pause(next_state: StringName, args: Dictionary) -> void:
+	var epoch: int = _lifecycle_epoch
 	for behavior: Resource in behaviors:
 		if behavior != null and behavior.has_method("pause"):
-			var _result: Variant = behavior.call("pause", self, next_state, args)
+			var _result: Variant = behavior.call(
+				"pause",
+				self,
+				next_state,
+				args
+			)
+			if epoch != _lifecycle_epoch:
+				return
 
 
+## 按顺序调用行为 resume()；状态生命周期代改变时停止遍历。
+## [br]
+## @api private
+## [br]
 func _run_behaviors_resume(previous_state: StringName, args: Dictionary) -> void:
+	var epoch: int = _lifecycle_epoch
 	for behavior: Resource in behaviors:
 		if behavior != null and behavior.has_method("resume"):
-			var _result: Variant = behavior.call("resume", self, previous_state, args)
+			var _result: Variant = behavior.call(
+				"resume",
+				self,
+				previous_state,
+				args
+			)
+			if epoch != _lifecycle_epoch:
+				return
 
 
+## 按顺序把状态事件传给行为；首个 truthy 结果消费事件，生命周期变化时停止并返回 false。
+## [br]
+## @api private
+## [br]
 func _run_behaviors_handle_state_event(event_id: StringName, payload: Variant) -> bool:
+	var epoch: int = _lifecycle_epoch
 	for behavior: Resource in behaviors:
 		if behavior == null or not behavior.has_method("handle_state_event"):
 			continue
-		var result: Variant = behavior.call("handle_state_event", self, event_id, payload)
+		var result: Variant = behavior.call(
+			"handle_state_event",
+			self,
+			event_id,
+			payload
+		)
 		if GFVariantData.to_bool(result):
 			return true
+		if epoch != _lifecycle_epoch:
+			return false
 	return false
 
 
+## 启用时恢复缓存的 Node process_mode，禁用时切换到 PROCESS_MODE_DISABLED。
+## [br]
+## @api private
+## [br]
 func _set_state_enabled(enabled: bool) -> void:
 	if enabled:
 		process_mode = _to_process_mode(_original_process_mode)
@@ -754,6 +949,10 @@ func _set_state_enabled(enabled: bool) -> void:
 		process_mode = Node.PROCESS_MODE_DISABLED as Node.ProcessMode
 
 
+## 优先从所属状态机、最近的 GFNodeContext、最后从 GFAutoload 取得架构。
+## [br]
+## @api private
+## [br]
 func _get_architecture_or_null() -> GFArchitecture:
 	var machine: Object = get_machine()
 	if machine != null and machine.has_method("get_architecture_or_null"):
@@ -770,6 +969,10 @@ func _get_architecture_or_null() -> GFArchitecture:
 	return GFAutoload.get_architecture_or_null()
 
 
+## 从当前状态节点向父链查找最近的 GFNodeContext。
+## [br]
+## @api private
+## [br]
 func _find_nearest_context() -> GFNodeContext:
 	var current_node: Node = self
 	while current_node != null:
@@ -780,6 +983,10 @@ func _find_nearest_context() -> GFNodeContext:
 	return null
 
 
+## 仅保留 Godot 支持的 process mode 值，其他值回退为 INHERIT。
+## [br]
+## @api private
+## [br]
 func _to_process_mode(value: int) -> ProcessMode:
 	match value:
 		Node.PROCESS_MODE_PAUSABLE:
@@ -794,6 +1001,10 @@ func _to_process_mode(value: int) -> ProcessMode:
 			return Node.PROCESS_MODE_INHERIT
 
 
+## 将有效且此前未记录的架构以弱引用加入事件架构集合。
+## [br]
+## @api private
+## [br]
 func _remember_event_architecture(architecture: GFArchitecture) -> void:
 	if architecture == null or not is_instance_valid(architecture):
 		return
@@ -803,6 +1014,10 @@ func _remember_event_architecture(architecture: GFArchitecture) -> void:
 	_event_architectures.append(weakref(architecture))
 
 
+## 返回存活架构并同时压缩弱引用列表，移除失效或类型不符条目。
+## [br]
+## @api private
+## [br]
 func _get_tracked_event_architectures() -> Array[GFArchitecture]:
 	var result: Array[GFArchitecture] = []
 	var live_architectures: Array[WeakRef] = []
@@ -815,6 +1030,10 @@ func _get_tracked_event_architectures() -> Array[GFArchitecture]:
 	return result
 
 
+## 将 Variant 窄化为 Node；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_node(value: Variant) -> Node:
 	if value is Node:
 		var node: Node = value
@@ -822,6 +1041,10 @@ func _variant_to_node(value: Variant) -> Node:
 	return null
 
 
+## 将 Variant 窄化为 GFArchitecture；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_architecture(value: Variant) -> GFArchitecture:
 	if value is GFArchitecture:
 		var architecture: GFArchitecture = value

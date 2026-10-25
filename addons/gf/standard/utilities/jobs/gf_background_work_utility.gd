@@ -32,12 +32,18 @@ signal work_started(task: GFBackgroundWorkTask)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param task: 工作记录。
 ## [br]
 ## @param progress: 当前进度。
 ## [br]
 ## @param message: 进度说明。
-signal work_progressed(task: GFBackgroundWorkTask, progress: float, message: String)
+signal work_progressed(
+	task: GFBackgroundWorkTask,
+	progress: float,
+	message: String
+)
 
 ## 工作完成时发出。
 ## [br]
@@ -70,9 +76,28 @@ signal work_applied(task: GFBackgroundWorkTask)
 
 # --- 常量 ---
 
+## 线程 payload 递归检查允许的最大深度。
+## [br]
+## @api private
+## [br]
 const _MAX_PAYLOAD_DEPTH: int = 64
+
+## 提供 CPU/IO 等待任务优先级队列实现的脚本。
+## [br]
+## @api private
+## [br]
 const _GF_PRIORITY_WORK_QUEUE_SCRIPT = preload("res://addons/gf/standard/foundation/collections/gf_priority_work_queue.gd")
+
+## 创建或类型检查 GFResourceBroker 所用的脚本。
+## [br]
+## @api private
+## [br]
 const _RESOURCE_BROKER_SCRIPT = preload("res://addons/gf/standard/utilities/assets/gf_resource_broker.gd")
+
+## Resource 请求记录中 operation 字段的类型脚本。
+## [br]
+## @api private
+## [br]
 const _RESOURCE_LEASE_SCRIPT = preload("res://addons/gf/standard/utilities/assets/gf_resource_lease.gd")
 
 
@@ -137,15 +162,64 @@ var priority_aging_step: float = 1.0:
 
 # --- 私有变量 ---
 
+## 为缺少显式 ID 的新任务递增的序号。
+## [br]
+## @api private
+## [br]
 var _work_serial: int = 0
+
+## 以 work_id 为键保存当前可查询的任务记录。
+## [br]
+## @api private
+## [br]
 var _tasks: Dictionary = {}
+
+## 等待启动的 CPU/IO 任务优先级队列。
+## [br]
+## @api private
+## [br]
 var _queued_thread_tasks: _GF_PRIORITY_WORK_QUEUE_SCRIPT = _GF_PRIORITY_WORK_QUEUE_SCRIPT.new()
+
+## 以 work_id 为键保存正在运行的 Thread 和对应任务。
+## [br]
+## @api private
+## [br]
 var _active_thread_tasks: Dictionary = {}
+
+## 按资源路径分组的 Resource 请求、Lease 和消费者任务记录。
+## [br]
+## @api private
+## [br]
 var _resource_requests: Dictionary = {}
+
+## 等待主线程执行 apply_callback 的任务队列。
+## [br]
+## @api private
+## [br]
 var _apply_queue: Array = []
+
+## 为调试保留的终态任务历史。
+## [br]
+## @api private
+## [br]
 var _finished_tasks: Array = []
+
+## 是否暂停启动新的 CPU/IO 等待任务。
+## [br]
+## @api private
+## [br]
 var _paused: bool = false
+
+## 当前注入或由本工具建立的共享资源 Broker。
+## [br]
+## @api private
+## [br]
 var _resource_broker: GFResourceBroker = null
+
+## 标记当前 Broker 是否由本工具建立并由本工具负责 dispose。
+## [br]
+## @api private
+## [br]
 var _owns_resource_broker: bool = false
 
 
@@ -212,9 +286,8 @@ func release_dependencies() -> void:
 
 ## 注入共享 Resource Broker。
 ##
-## 重复绑定当前 Broker 幂等成功；存在活动资源请求时拒绝替换，以保证每个消费者
-## Lease 始终由同一 Broker 管理。当前 Broker 由本 Utility 私有拥有时，还必须等待
-## 它完成 drain 并进入 idle，才能替换为其它 Broker。
+## 重复绑定当前 Broker 幂等成功；实例生命周期内其他替换始终拒绝。
+## 本消费者使用固定模式，不能绑定已由可切换资源服务域接管的原始 Broker。
 ## [br]
 ## @api public
 ## [br]
@@ -222,18 +295,19 @@ func release_dependencies() -> void:
 ## [br]
 ## @param broker: 要共享的 Broker。
 ## [br]
-## @return 绑定结果；请求尚未收敛或私有 Broker 尚未 idle 时返回 `ERR_BUSY`。
+## @return 已有不同绑定或 Broker 被服务域接管时返回 ERR_ALREADY_IN_USE。
 func set_resource_broker(broker: GFResourceBroker) -> Error:
 	if broker == null:
 		return ERR_INVALID_PARAMETER
 	if _resource_broker == broker:
 		return OK
+	if _resource_broker != null:
+		return ERR_ALREADY_IN_USE
 	if not _resource_requests.is_empty():
 		return ERR_BUSY
-	if _owns_resource_broker and _resource_broker != null and _resource_broker != broker:
-		if not _resource_broker.is_idle():
-			return ERR_BUSY
-		_resource_broker.dispose()
+	var binding_error: Error = broker.bind_fixed_consumer(self)
+	if binding_error != OK:
+		return binding_error
 	_resource_broker = broker
 	_owns_resource_broker = false
 	return OK
@@ -252,10 +326,7 @@ func set_resource_broker(broker: GFResourceBroker) -> Error:
 ## @param max_pending_requests: Broker 等待 admission 的不同请求上限。
 ## [br]
 ## @return 创建的 Broker；存在活动资源请求时返回 null。
-func setup_standalone_resource_broker(
-	max_active_requests: int = 4,
-	max_pending_requests: int = 256
-) -> GFResourceBroker:
+func setup_standalone_resource_broker(max_active_requests: int = 4, max_pending_requests: int = 256) -> GFResourceBroker:
 	if not _resource_requests.is_empty():
 		return null
 	var broker: GFResourceBroker = _RESOURCE_BROKER_SCRIPT.new()
@@ -278,6 +349,7 @@ func setup_standalone_resource_broker(
 ## @return 已绑定的 Broker；未配置时返回 null。
 func get_resource_broker() -> GFResourceBroker:
 	return _resource_broker
+
 
 ## 提交 CPU 纯数据后台工作。
 ## [br]
@@ -304,7 +376,13 @@ func submit_cpu_work(
 	apply_callback: Callable = Callable(),
 	options: Dictionary = {}
 ) -> GFBackgroundWorkTask:
-	return _submit_threaded_work(GFBackgroundWorkTask.Kind.CPU, worker, input_data, apply_callback, options)
+	return _submit_threaded_work(
+		GFBackgroundWorkTask.Kind.CPU,
+		worker,
+		input_data,
+		apply_callback,
+		options
+	)
 
 
 ## 提交 IO 纯数据后台工作。
@@ -332,7 +410,13 @@ func submit_io_work(
 	apply_callback: Callable = Callable(),
 	options: Dictionary = {}
 ) -> GFBackgroundWorkTask:
-	return _submit_threaded_work(GFBackgroundWorkTask.Kind.IO, worker, input_data, apply_callback, options)
+	return _submit_threaded_work(
+		GFBackgroundWorkTask.Kind.IO,
+		worker,
+		input_data,
+		apply_callback,
+		options
+	)
 
 
 ## 提交 ResourceLoader 后台资源加载。
@@ -356,16 +440,21 @@ func submit_resource_load(
 	apply_callback: Callable = Callable(),
 	options: Dictionary = {}
 ) -> GFBackgroundWorkTask:
-	var task: GFBackgroundWorkTask = _create_task(GFBackgroundWorkTask.Kind.RESOURCE, Callable(), apply_callback, options)
+	var task: GFBackgroundWorkTask = _create_task(
+		GFBackgroundWorkTask.Kind.RESOURCE,
+		Callable(),
+		apply_callback,
+		options
+	)
 	task.resource_path = path
 	task.resource_type_hint = type_hint
 
 	if path.is_empty():
-		_fail_task(task, "[GFBackgroundWorkUtility] submit_resource_load 失败：资源路径为空。")
+		_fail_task(task, "[GFBackgroundWorkUtility][background_work_utility.resource_path_empty] Cannot submit_resource_load: resource path is empty.")
 		return task
 
 	if not _register_task(task):
-		_fail_task(task, "[GFBackgroundWorkUtility] submit_resource_load 失败：工作 ID 已存在。")
+		_fail_task(task, "[GFBackgroundWorkUtility][background_work_utility.resource_work_id_duplicate] Cannot submit_resource_load: work ID already exists.")
 		return task
 
 	work_queued.emit(task)
@@ -383,10 +472,7 @@ func submit_resource_load(
 ## [br]
 ## @return 取消成功返回 true。
 func cancel_work(work_id: StringName) -> bool:
-	return _cancel_work_with_reason(
-		work_id,
-		GFBackgroundWorkContext.CancellationReason.CANCEL_WORK
-	)
+	return _cancel_work_with_reason(work_id, GFBackgroundWorkContext.CancellationReason.CANCEL_WORK)
 
 
 ## 取消全部未完成工作。
@@ -424,6 +510,8 @@ func is_paused() -> bool:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param work_id: 工作 ID。
 ## [br]
 ## @param progress: 当前进度。
@@ -431,12 +519,24 @@ func is_paused() -> bool:
 ## @param message: 进度说明。
 ## [br]
 ## @return 更新成功返回 true。
-func update_work_progress(work_id: StringName, progress: float, message: String = "") -> bool:
+func update_work_progress(
+	work_id: StringName,
+	progress: float,
+	message: String = ""
+) -> bool:
 	var task: GFBackgroundWorkTask = get_task(work_id)
 	if task == null or task.is_finished():
 		return false
-	task.progress = clampf(progress, 0.0, 1.0)
-	work_progressed.emit(task, task.progress, message)
+	task.progress = clampf(
+		progress,
+		0.0,
+		1.0
+	)
+	work_progressed.emit(
+		task,
+		task.progress,
+		message
+	)
 	return true
 
 
@@ -472,10 +572,7 @@ func clear_all() -> void:
 	for task_variant: Variant in _tasks.values():
 		var task: GFBackgroundWorkTask = _as_task(task_variant)
 		if task != null and not task.is_finished():
-			_request_task_cancellation(
-				task,
-				GFBackgroundWorkContext.CancellationReason.CLEAR_ALL
-			)
+			_request_task_cancellation(task, GFBackgroundWorkContext.CancellationReason.CLEAR_ALL)
 			task.cancel_requested = true
 			if task.kind == GFBackgroundWorkTask.Kind.RESOURCE:
 				_release_resource_operation_for_task(task, &"background_work_clear_all")
@@ -508,7 +605,11 @@ func get_debug_snapshot() -> Dictionary:
 		"queued_count": _queued_thread_tasks.size(),
 		"running_thread_count": _active_thread_tasks.size(),
 		"resource_request_count": _resource_requests.size(),
-		"resource_draining_count": GFVariantData.get_option_int(broker_snapshot, "draining_count", 0),
+		"resource_draining_count": GFVariantData.get_option_int(
+			broker_snapshot,
+			"draining_count",
+			0
+		),
 		"apply_count": _apply_queue.size(),
 		"finished_count": _finished_tasks.size(),
 		"is_paused": _paused,
@@ -527,6 +628,11 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 校验线程回调与 payload，准备取消上下文、登记任务并加入优先级队列。
+## 输入无效或登记失败时返回已标记失败的任务记录。
+## [br]
+## @api private
+## [br]
 func _submit_threaded_work(
 	kind: GFBackgroundWorkTask.Kind,
 	worker: Callable,
@@ -534,14 +640,26 @@ func _submit_threaded_work(
 	apply_callback: Callable,
 	options: Dictionary
 ) -> GFBackgroundWorkTask:
-	var task: GFBackgroundWorkTask = _create_task(kind, worker, apply_callback, options)
+	var task: GFBackgroundWorkTask = _create_task(
+		kind,
+		worker,
+		apply_callback,
+		options
+	)
 	if not worker.is_valid():
-		_fail_task(task, "[GFBackgroundWorkUtility] 提交后台工作失败：worker 无效。")
+		_fail_task(task, "[GFBackgroundWorkUtility][background_work_utility.worker_invalid] Cannot submit background work: worker is invalid.")
 		return task
 
-	var allow_payload_objects: bool = allow_object_payloads or GFVariantData.get_option_bool(options, "allow_object_payloads", false)
+	var allow_payload_objects: bool = (
+		allow_object_payloads
+		or GFVariantData.get_option_bool(
+			options,
+			"allow_object_payloads",
+			false
+		)
+	)
 	if not allow_payload_objects and not _is_thread_payload_safe(input_data):
-		_fail_task(task, "[GFBackgroundWorkUtility] 提交后台工作失败：payload 只能包含纯 Variant 数据。")
+		_fail_task(task, "[GFBackgroundWorkUtility][background_work_utility.payload_not_plain] Cannot submit background work: payload must contain only plain Variant data.")
 		return task
 	var pass_cancellation_context: bool = GFVariantData.get_option_bool(
 		options,
@@ -549,31 +667,39 @@ func _submit_threaded_work(
 		false
 	)
 	if pass_cancellation_context and worker.get_argument_count() != 2:
-		_fail_task(
-			task,
-			"[GFBackgroundWorkUtility] 提交后台工作失败：启用 cancellation context 时 worker 必须接收两个参数。"
-		)
+		_fail_task(task, "[GFBackgroundWorkUtility][background_work_utility.cancellation_worker_arity] Cannot submit background work: worker must accept two arguments when cancellation context is enabled.")
 		return task
 	var cancellation_context: GFBackgroundWorkContext = GFBackgroundWorkContext.new()
 	var context_error: Error = cancellation_context.configure_for_framework(task.work_id)
 	if context_error != OK:
-		_fail_task(task, "[GFBackgroundWorkUtility] 创建 cancellation context 失败：%d。" % context_error)
+		_fail_task(
+			task,
+			"[GFBackgroundWorkUtility][background_work_utility.cancellation_context_creation_failed] Cannot create cancellation context: %d." % context_error
+		)
 		return task
 	task.input_data = GFVariantData.duplicate_variant(input_data)
 	if not _register_task(task):
-		_fail_task(task, "[GFBackgroundWorkUtility] 提交后台工作失败：工作 ID 已存在。")
+		_fail_task(task, "[GFBackgroundWorkUtility][background_work_utility.work_id_duplicate] Cannot submit background work: work ID already exists.")
 		return task
-	task.set_cancellation_context_for_framework(
-		cancellation_context,
-		pass_cancellation_context
-	)
+	task.set_cancellation_context_for_framework(cancellation_context, pass_cancellation_context)
 
-	_insert_queued_thread_task(task, GFVariantData.get_option_bool(options, "front", false))
+	_insert_queued_thread_task(
+		task,
+		GFVariantData.get_option_bool(
+			options,
+			"front",
+			false
+		)
+	)
 	work_queued.emit(task)
 	_start_queued_thread_tasks()
 	return task
 
 
+## 创建任务记录，设置 kind、ID、优先级、元数据、创建 tick 和回调。
+## [br]
+## @api private
+## [br]
 func _create_task(
 	kind: GFBackgroundWorkTask.Kind,
 	worker: Callable,
@@ -585,21 +711,41 @@ func _create_task(
 	task.kind = kind
 	task.work_id = GFVariantData.get_option_string_name(options, "id")
 	if task.work_id == &"":
-		task.work_id = StringName("%s:%d" % [GFBackgroundWorkTask.kind_name(kind), _work_serial])
-	task.priority = GFVariantData.get_option_int(options, "priority", 0)
+		task.work_id = StringName(
+			"%s:%d"
+			% [GFBackgroundWorkTask.kind_name(kind), _work_serial]
+		)
+	task.priority = GFVariantData.get_option_int(
+		options,
+		"priority",
+		0
+	)
 	task.metadata = GFVariantData.get_option_dictionary(options, "metadata")
 	task.created_msec = _get_now_msec()
 	task.set_internal_callbacks(worker, apply_callback)
 	return task
 
 
+## 仅登记 ID 非空且尚未占用的任务。
+## [br]
+## @api private
+## [br]
 func _register_task(task: GFBackgroundWorkTask) -> bool:
-	if task == null or task.work_id == &"" or _tasks.has(task.work_id):
+	if (
+		task == null
+		or task.work_id == &""
+		or _tasks.has(task.work_id)
+	):
 		return false
 	_tasks[task.work_id] = task
 	return true
 
 
+## 未暂停时按优先队列顺序启动任务，直到达到并发上限或队列为空。
+## 已取消及状态不再为 QUEUED 的条目会跳过或直接转为取消终态。
+## [br]
+## @api private
+## [br]
 func _start_queued_thread_tasks() -> void:
 	if _paused:
 		return
@@ -614,6 +760,10 @@ func _start_queued_thread_tasks() -> void:
 		_start_thread_task(task)
 
 
+## 按任务优先级、创建 tick 和 front 选项插入等待队列。
+## [br]
+## @api private
+## [br]
 func _insert_queued_thread_task(task: GFBackgroundWorkTask, front: bool) -> void:
 	var _task_queued: bool = _queued_thread_tasks.push_at(
 		task,
@@ -623,6 +773,10 @@ func _insert_queued_thread_task(task: GFBackgroundWorkTask, front: bool) -> void
 	)
 
 
+## 将公开配置的 aging 间隔和步长同步到优先队列。
+## [br]
+## @api private
+## [br]
 func _configure_priority_work_queue() -> void:
 	if _queued_thread_tasks == null:
 		return
@@ -630,56 +784,84 @@ func _configure_priority_work_queue() -> void:
 	_queued_thread_tasks.aging_step = priority_aging_step
 
 
+## 从优先队列条目中收集有效任务的 ID，保持条目顺序。
+## [br]
+## @api private
+## [br]
 func _queued_task_ids(entries: Array[Dictionary]) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for entry: Dictionary in entries:
 		var task: GFBackgroundWorkTask = _as_task(GFVariantData.get_option_value(entry, "value"))
 		if task != null:
-			_append_packed_string(result, String(task.work_id))
+			_append_packed_string(
+				result,
+				String(task.work_id)
+			)
 	return result
 
 
+## 为有效等待任务提取 ID、原始与有效优先级、等待时长和顺序号。
+## [br]
+## @api private
+## [br]
 func _queued_priority_summaries(entries: Array[Dictionary]) -> Array[Dictionary]:
 	var summaries: Array[Dictionary] = []
 	for entry: Dictionary in entries:
 		var task: GFBackgroundWorkTask = _as_task(GFVariantData.get_option_value(entry, "value"))
 		if task == null:
 			continue
-		summaries.append({
-			"work_id": String(task.work_id),
-			"priority": GFVariantData.get_option_float(entry, "priority"),
-			"effective_priority": GFVariantData.get_option_float(entry, "effective_priority"),
-			"waited_msec": GFVariantData.get_option_int(entry, "waited_msec"),
-			"order": GFVariantData.get_option_int(entry, "order"),
-		})
+		summaries.append(
+			{
+				"work_id": String(task.work_id),
+				"priority": GFVariantData.get_option_float(entry, "priority"),
+				"effective_priority": GFVariantData.get_option_float(entry, "effective_priority"),
+				"waited_msec": GFVariantData.get_option_int(entry, "waited_msec"),
+				"order": GFVariantData.get_option_int(entry, "order"),
+			}
+		)
 	return summaries
 
 
+## 返回当前单调毫秒 tick。
+## [br]
+## @api private
+## [br]
 func _get_now_msec() -> int:
 	return Time.get_ticks_msec()
 
 
+## 启动绑定 worker 参数的 Thread；成功后记录活动线程和开始时间并发出开始信号。
+## 线程启动错误会将任务转为失败终态。
+## [br]
+## @api private
+## [br]
 func _start_thread_task(task: GFBackgroundWorkTask) -> void:
 	var thread: Thread = Thread.new()
-	var error: Error = thread.start(Callable(self, "_run_threaded_task").bind(
-		task.get_worker_callback(),
-		task.input_data,
-		task.get_cancellation_context(),
-		task.worker_receives_cancellation_context_for_framework()
-	))
+	var error: Error = thread.start(
+		Callable(self, "_run_threaded_task").bind(
+			task.get_worker_callback(),
+			task.input_data,
+			task.get_cancellation_context(),
+			task.worker_receives_cancellation_context_for_framework()
+		)
+	)
 	if error != OK:
-		_fail_task(task, "[GFBackgroundWorkUtility] 启动线程失败：%d。" % error)
+		_fail_task(
+			task,
+			"[GFBackgroundWorkUtility][background_work_utility.thread_start_failed] Cannot start thread: %d." % error
+		)
 		return
 
 	task.status = GFBackgroundWorkTask.Status.RUNNING
 	task.started_msec = Time.get_ticks_msec()
-	_active_thread_tasks[task.work_id] = {
-		"task": task,
-		"thread": thread,
-	}
+	_active_thread_tasks[task.work_id] = { "task": task, "thread": thread, }
 	work_started.emit(task)
 
 
+## 检查活动线程；线程结束后等待结果、释放 worker 回调目标并处理结果。
+## [br]
+## @api private
+## [br]
 func _poll_thread_tasks() -> void:
 	var active_ids: Array = _active_thread_tasks.keys()
 	for work_id: StringName in active_ids:
@@ -697,6 +879,10 @@ func _poll_thread_tasks() -> void:
 		_finish_thread_task(task, result_variant)
 
 
+## 丢弃无效终态任务；取消、非字典或拒绝结果分别取消或失败，否则提取 result 并排入应用阶段。
+## [br]
+## @api private
+## [br]
 func _finish_thread_task(task: GFBackgroundWorkTask, result_variant: Variant) -> void:
 	if task == null or task.is_finished():
 		return
@@ -705,66 +891,86 @@ func _finish_thread_task(task: GFBackgroundWorkTask, result_variant: Variant) ->
 		return
 
 	if not result_variant is Dictionary:
-		_fail_task(task, "[GFBackgroundWorkUtility] 后台工作返回了无效结果。", result_variant)
+		_fail_task(
+			task,
+			"[GFBackgroundWorkUtility][background_work_utility.work_result_invalid] Background work returned an invalid result.",
+			result_variant
+		)
 		return
 	var result: Dictionary = GFVariantData.as_dictionary(result_variant)
 	var normalized_result: Dictionary = GFResultDictionary.normalize(result, false)
 	if not GFResultDictionary.is_ok(normalized_result):
-		_fail_task(task, _get_result_error_text(normalized_result, "background work failed"), _get_failure_result_payload(normalized_result))
+		_fail_task(
+			task,
+			_get_result_error_text(normalized_result, "background work failed"),
+			_get_failure_result_payload(normalized_result)
+		)
 		return
 
 	task.result = _get_result_payload(normalized_result)
 	_queue_apply_or_complete(task)
 
 
+## 调用 worker 并包装结果；字典 ok=false 或直接返回 false 时生成失败结果。
+## worker 启用取消契约时附带 context，其余情况仅传 input_data。
+## [br]
+## @api private
+## [br]
 func _run_threaded_task(
 	worker: Callable,
 	input_data: Variant,
 	cancellation_context: GFBackgroundWorkContext,
 	worker_receives_context: bool
 ) -> Dictionary:
-	var value: Variant = (
-		worker.call(input_data, cancellation_context)
-		if worker_receives_context
-		else worker.call(input_data)
-	)
+	var value: Variant = (worker.call(input_data, cancellation_context) if worker_receives_context else worker.call(input_data))
 	if value is Dictionary:
 		var value_dictionary: Dictionary = value
-		if not GFVariantData.get_option_bool(value_dictionary, GFResultDictionary.KEY_OK, true):
+		if not GFVariantData.get_option_bool(
+			value_dictionary,
+			GFResultDictionary.KEY_OK,
+			true
+		):
 			var result: Dictionary = GFResultDictionary.normalize(value_dictionary, false)
-			return GFResultDictionary.make_failure(_get_result_error_text(result), {
-				"result": value,
-			})
+			return GFResultDictionary.make_failure(
+				_get_result_error_text(result),
+				{ "result": value, }
+			)
 	if value is bool:
 		var bool_value: bool = value
 		if not bool_value:
-			return GFResultDictionary.make_failure("", {
-				"result": value,
-			})
-	return GFResultDictionary.make_success({
-		"result": value,
-	})
+			return GFResultDictionary.make_failure(
+				"",
+				{ "result": value, }
+			)
+	return GFResultDictionary.make_success({ "result": value, })
 
 
+## 按资源路径合并消费者；类型提示冲突时失败，否则向 Broker 获取新的 Lease。
+## 若已有 Lease 已取消，先退役该请求记录再为仍有效的任务重试。
+## [br]
+## @api private
+## [br]
 func _start_resource_task(task: GFBackgroundWorkTask) -> void:
 	var path: String = task.resource_path
 	if _resource_requests.has(path):
 		var request: Dictionary = _get_resource_request(path)
-		var existing_operation: _RESOURCE_LEASE_SCRIPT = _get_resource_request_operation(
-			request
-		)
+		var existing_operation: _RESOURCE_LEASE_SCRIPT = _get_resource_request_operation(request)
 		# 已取消的 Lease 不会向后来消费者交付结果；先退役本地记录，再重新取得 Lease。
-		if (
-			existing_operation != null
-			and existing_operation.get_status() == _RESOURCE_LEASE_SCRIPT.STATUS_CANCELLED
-		):
-			_retire_cancelled_resource_request(path, request, existing_operation)
+		if (existing_operation != null and existing_operation.get_status() == _RESOURCE_LEASE_SCRIPT.STATUS_CANCELLED):
+			_retire_cancelled_resource_request(
+				path,
+				request,
+				existing_operation
+			)
 			if not task.is_finished():
 				_start_resource_task(task)
 			return
 		var pending_type_hint: String = GFVariantData.get_option_string(request, "type_hint")
 		if not _type_hints_are_compatible(pending_type_hint, task.resource_type_hint):
-			_fail_task(task, "[GFBackgroundWorkUtility] 相同资源路径已有不同 type_hint 的加载请求：%s。" % path)
+			_fail_task(
+				task,
+				"[GFBackgroundWorkUtility][background_work_utility.resource_type_hint_conflict] A load request with a different type_hint already exists for this resource path: %s." % path
+			)
 			return
 
 		var tasks: Array = _get_resource_request_tasks(request)
@@ -783,15 +989,9 @@ func _start_resource_task(task: GFBackgroundWorkTask) -> void:
 	if error != OK:
 		_fail_task(
 			task,
-			"[GFBackgroundWorkUtility] 发起资源线程加载失败：%s (%d)。" % [path, error],
-			{
-				"request_error": error,
-				"reason": (
-					"resource_broker_not_configured"
-					if error == ERR_UNCONFIGURED
-					else "resource_request_rejected"
-				),
-			}
+			"[GFBackgroundWorkUtility][background_work_utility.resource_load_request_failed] Cannot start threaded resource loading: %s (%d)."
+			% [path, error],
+			{ "request_error": error, "reason": ("resource_broker_not_configured" if error == ERR_UNCONFIGURED else "resource_request_rejected"), }
 		)
 		return
 
@@ -805,12 +1005,21 @@ func _start_resource_task(task: GFBackgroundWorkTask) -> void:
 	_start_task_without_thread(task)
 
 
+## 将不经 Thread 执行的资源任务标记为运行并记录开始 tick。
+## [br]
+## @api private
+## [br]
 func _start_task_without_thread(task: GFBackgroundWorkTask) -> void:
 	task.status = GFBackgroundWorkTask.Status.RUNNING
 	task.started_msec = Time.get_ticks_msec()
 	work_started.emit(task)
 
 
+## 轮询每个资源 Lease，更新有效消费者进度，并按 queued/loading/completed/failed/cancelled 分发处理。
+## 终态分支会移除路径记录并调用 Lease.release()。
+## [br]
+## @api private
+## [br]
 func _poll_resource_requests() -> void:
 	var paths: Array = _resource_requests.keys()
 	for path: String in paths:
@@ -819,22 +1028,26 @@ func _poll_resource_requests() -> void:
 
 		var request: Dictionary = _get_resource_request(path)
 		var operation: _RESOURCE_LEASE_SCRIPT = _get_resource_request_operation(request)
-		var load_result: Dictionary = (
-			_resource_broker.poll_lease(operation)
-			if _resource_broker != null
-			else _make_missing_resource_broker_result()
-		)
+		var load_result: Dictionary = (_resource_broker.poll_lease(operation) if _resource_broker != null else _make_missing_resource_broker_result())
 		var status: StringName = GFVariantData.get_option_string_name(
 			load_result,
 			"status",
 			_RESOURCE_LEASE_SCRIPT.STATUS_FAILED
 		)
-		var ratio: float = GFVariantData.get_option_float(load_result, "progress", 0.0)
+		var ratio: float = GFVariantData.get_option_float(
+			load_result,
+			"progress",
+			0.0
+		)
 		request["progress"] = ratio
 		var tasks: Array = _get_resource_request_tasks(request)
 		for task_variant: Variant in tasks:
 			var task: GFBackgroundWorkTask = _as_task(task_variant)
-			if task != null and not task.cancel_requested and not task.is_finished():
+			if (
+				task != null
+				and not task.cancel_requested
+				and not task.is_finished()
+			):
 				var _progress_updated: bool = update_work_progress(task.work_id, ratio)
 
 		match status:
@@ -856,7 +1069,10 @@ func _poll_resource_requests() -> void:
 					if task != null and task.cancel_requested:
 						_cancel_task(task)
 					else:
-						_fail_task(task, "[GFBackgroundWorkUtility] 资源线程加载失败：%s。" % path)
+						_fail_task(
+							task,
+							"[GFBackgroundWorkUtility][background_work_utility.resource_load_failed] Threaded resource loading failed: %s." % path
+						)
 				operation.release()
 
 			_RESOURCE_LEASE_SCRIPT.STATUS_CANCELLED:
@@ -868,6 +1084,10 @@ func _poll_resource_requests() -> void:
 				operation.release()
 
 
+## 取消已请求取消的任务，拒绝空资源结果，否则保存资源并排入应用阶段。
+## [br]
+## @api private
+## [br]
 func _finish_resource_task(task: GFBackgroundWorkTask, resource: Resource) -> void:
 	if task == null or task.is_finished():
 		return
@@ -875,7 +1095,10 @@ func _finish_resource_task(task: GFBackgroundWorkTask, resource: Resource) -> vo
 		_cancel_task(task)
 		return
 	if resource == null:
-		_fail_task(task, "[GFBackgroundWorkUtility] 资源线程加载完成但结果为空：%s。" % task.resource_path)
+		_fail_task(
+			task,
+			"[GFBackgroundWorkUtility][background_work_utility.resource_load_result_null] Threaded resource loading completed with a null result: %s." % task.resource_path
+		)
 		return
 
 	task.result = resource
@@ -883,6 +1106,10 @@ func _finish_resource_task(task: GFBackgroundWorkTask, resource: Resource) -> vo
 	_queue_apply_or_complete(task)
 
 
+## 已请求取消时结束为取消；有 apply 回调则排入主线程队列，否则直接完成。
+## [br]
+## @api private
+## [br]
 func _queue_apply_or_complete(task: GFBackgroundWorkTask) -> void:
 	if task.cancel_requested:
 		_cancel_task(task)
@@ -894,6 +1121,11 @@ func _queue_apply_or_complete(task: GFBackgroundWorkTask) -> void:
 	_complete_task(task)
 
 
+## 按单帧数量和时间预算执行主线程 apply 回调，并处理其成功或失败结果。
+## 失败字典的 ok=false 或直接返回 false 会使任务失败。
+## [br]
+## @api private
+## [br]
 func _process_apply_queue() -> void:
 	var remaining: int = maxi(max_apply_per_tick, 1)
 	var started_usec: int = Time.get_ticks_usec()
@@ -916,20 +1148,36 @@ func _process_apply_queue() -> void:
 		task.apply_result = value
 		if value is Dictionary:
 			var value_dictionary: Dictionary = value
-			if not GFVariantData.get_option_bool(value_dictionary, GFResultDictionary.KEY_OK, true):
+			if not GFVariantData.get_option_bool(
+				value_dictionary,
+				GFResultDictionary.KEY_OK,
+				true
+			):
 				var normalized_result: Dictionary = GFResultDictionary.normalize(value_dictionary, false)
-				_fail_task(task, _get_result_error_text(normalized_result), normalized_result)
+				_fail_task(
+					task,
+					_get_result_error_text(normalized_result),
+					normalized_result
+				)
 				continue
 		if value is bool:
 			var bool_value: bool = value
 			if not bool_value:
-				_fail_task(task, "", value)
+				_fail_task(
+					task,
+					"",
+					value
+				)
 				continue
 
 		work_applied.emit(task)
 		_complete_task(task)
 
 
+## 设置完成状态、进度与结束 tick，释放回调，加入终态历史并发出完成信号。
+## [br]
+## @api private
+## [br]
 func _complete_task(task: GFBackgroundWorkTask) -> void:
 	if task == null or task.is_finished():
 		return
@@ -942,7 +1190,15 @@ func _complete_task(task: GFBackgroundWorkTask) -> void:
 	work_completed.emit(task)
 
 
-func _fail_task(task: GFBackgroundWorkTask, error_message: String = "", result: Variant = null) -> void:
+## 从等待及应用队列移除任务，写入错误和结果后加入终态历史并发出失败信号。
+## [br]
+## @api private
+## [br]
+func _fail_task(
+	task: GFBackgroundWorkTask,
+	error_message: String = "",
+	result: Variant = null
+) -> void:
 	if task == null or task.is_finished():
 		return
 	var _removed_queued_task: bool = _queued_thread_tasks.remove_value(task)
@@ -957,6 +1213,10 @@ func _fail_task(task: GFBackgroundWorkTask, error_message: String = "", result: 
 	work_failed.emit(task)
 
 
+## 依次取 error、message、reason 文本；均为空时返回 fallback。
+## [br]
+## @api private
+## [br]
 func _get_result_error_text(result: Dictionary, fallback: String = "") -> String:
 	var error_text: String = GFVariantData.get_option_string(result, GFResultDictionary.KEY_ERROR)
 	if not error_text.is_empty():
@@ -970,6 +1230,10 @@ func _get_result_error_text(result: Dictionary, fallback: String = "") -> String
 	return fallback
 
 
+## 从等待及应用队列移除任务并写入取消终态、结束 tick 和历史记录。
+## [br]
+## @api private
+## [br]
 func _cancel_task(task: GFBackgroundWorkTask) -> void:
 	if task == null or task.is_finished():
 		return
@@ -983,10 +1247,11 @@ func _cancel_task(task: GFBackgroundWorkTask) -> void:
 	work_cancelled.emit(task)
 
 
-func _cancel_work_with_reason(
-	work_id: StringName,
-	reason: GFBackgroundWorkContext.CancellationReason
-) -> bool:
+## 记录取消原因并按任务阶段处理；运行中的 Thread 保留至 worker 返回后再收尾。
+## [br]
+## @api private
+## [br]
+func _cancel_work_with_reason(work_id: StringName, reason: GFBackgroundWorkContext.CancellationReason) -> bool:
 	var task: GFBackgroundWorkTask = get_task(work_id)
 	if task == null or task.is_finished():
 		return false
@@ -1009,9 +1274,11 @@ func _cancel_work_with_reason(
 	return true
 
 
-func _cancel_all_with_reason(
-	reason: GFBackgroundWorkContext.CancellationReason
-) -> void:
+## 遍历当前任务值快照，对每个未结束任务调用带指定原因的取消流程。
+## [br]
+## @api private
+## [br]
+func _cancel_all_with_reason(reason: GFBackgroundWorkContext.CancellationReason) -> void:
 	var task_values: Array = _tasks.values()
 	for task_variant: Variant in task_values:
 		var task: GFBackgroundWorkTask = _as_task(task_variant)
@@ -1019,10 +1286,11 @@ func _cancel_all_with_reason(
 			var _cancelled: bool = _cancel_work_with_reason(task.work_id, reason)
 
 
-func _request_task_cancellation(
-	task: GFBackgroundWorkTask,
-	reason: GFBackgroundWorkContext.CancellationReason
-) -> void:
+## 存在协作取消上下文时向其发布指定原因；缺少上下文时不操作。
+## [br]
+## @api private
+## [br]
+func _request_task_cancellation(task: GFBackgroundWorkTask, reason: GFBackgroundWorkContext.CancellationReason) -> void:
 	if task == null:
 		return
 	var context: GFBackgroundWorkContext = task.get_cancellation_context()
@@ -1030,6 +1298,10 @@ func _request_task_cancellation(
 		var _requested: bool = context.request_cancel_for_framework(reason)
 
 
+## 同步等待所有活动 Thread，释放 worker 回调目标并处理返回值，然后清空活动表。
+## [br]
+## @api private
+## [br]
 func _wait_for_active_thread_tasks() -> void:
 	for work_id: StringName in _active_thread_tasks.keys():
 		var entry: Dictionary = _get_active_thread_entry(work_id)
@@ -1045,18 +1317,36 @@ func _wait_for_active_thread_tasks() -> void:
 	_active_thread_tasks.clear()
 
 
+## Thread join 后清除 worker 回调及其目标引用，同时保留 apply 回调。
+## [br]
+## @api private
+## [br]
 func _release_worker_callback_after_join(task: GFBackgroundWorkTask) -> void:
 	if task == null:
 		return
-	task.set_internal_callbacks(Callable(), task.get_apply_callback())
+	task.set_internal_callbacks(
+		Callable(),
+		task.get_apply_callback()
+	)
 
 
+## 任务进入终态时清除 worker 与 apply 回调及其目标引用。
+## [br]
+## @api private
+## [br]
 func _release_task_callbacks_at_terminal(task: GFBackgroundWorkTask) -> void:
 	if task == null:
 		return
-	task.set_internal_callbacks(Callable(), Callable())
+	task.set_internal_callbacks(
+		Callable(),
+		Callable()
+	)
 
 
+## 按 max_finished_tasks 移除最旧终态记录，并同步删除任务索引。
+## [br]
+## @api private
+## [br]
 func _trim_finished_tasks() -> void:
 	var limit: int = maxi(max_finished_tasks, 0)
 	while _finished_tasks.size() > limit:
@@ -1065,6 +1355,10 @@ func _trim_finished_tasks() -> void:
 			var _removed_task: bool = _tasks.erase(removed.work_id)
 
 
+## 仅在预算为正且本帧已执行至少一个回调后比较经过秒数。
+## [br]
+## @api private
+## [br]
 func _is_apply_time_budget_exhausted(started_usec: int, applied_count: int) -> bool:
 	if max_apply_seconds_per_tick <= 0.0 or applied_count <= 0:
 		return false
@@ -1072,6 +1366,11 @@ func _is_apply_time_budget_exhausted(started_usec: int, applied_count: int) -> b
 	return elapsed_seconds >= max_apply_seconds_per_tick
 
 
+## 限深递归允许纯值、数学值、NodePath、packed 数组、Array 与 Dictionary。
+## 其他 Variant 类型或超过最大深度的容器返回 false。
+## [br]
+## @api private
+## [br]
 func _is_thread_payload_safe(value: Variant, depth: int = 0) -> bool:
 	if depth > _MAX_PAYLOAD_DEPTH:
 		return false
@@ -1096,20 +1395,34 @@ func _is_thread_payload_safe(value: Variant, depth: int = 0) -> bool:
 		TYPE_ARRAY:
 			var array: Array = GFVariantData.as_array(value)
 			for item: Variant in array:
-				if not _is_thread_payload_safe(item, depth + 1):
+				if not _is_thread_payload_safe(
+					item,
+					depth + 1
+				):
 					return false
 			return true
 		TYPE_DICTIONARY:
 			var dictionary: Dictionary = GFVariantData.as_dictionary(value)
 			for key: Variant in dictionary.keys():
-				if not _is_thread_payload_safe(key, depth + 1):
+				if not _is_thread_payload_safe(
+					key,
+					depth + 1
+				):
 					return false
-				if not _is_thread_payload_safe(dictionary[key], depth + 1):
+				if not _is_thread_payload_safe(
+					dictionary[key],
+					depth + 1
+				):
 					return false
 			return true
 	return false
 
 
+## 记录此任务已释放，再无有效消费者时向路径对应 Lease 请求取消。
+## 重复调用同一任务不会再次执行取消请求。
+## [br]
+## @api private
+## [br]
 func _release_resource_operation_for_task(task: GFBackgroundWorkTask, reason: StringName) -> void:
 	if task == null or task.resource_path.is_empty():
 		return
@@ -1130,6 +1443,10 @@ func _release_resource_operation_for_task(task: GFBackgroundWorkTask, reason: St
 		operation.cancel(reason)
 
 
+## 移除已取消的路径请求，取消其未结束任务并释放旧 Lease。
+## [br]
+## @api private
+## [br]
 func _retire_cancelled_resource_request(
 	path: String,
 	request: Dictionary,
@@ -1143,20 +1460,36 @@ func _retire_cancelled_resource_request(
 	operation.release()
 
 
+## 只要有非空、未请求取消且未结束的消费者任务就返回 true。
+## [br]
+## @api private
+## [br]
 func _resource_request_has_live_consumers(request: Dictionary) -> bool:
 	var tasks: Array = _get_resource_request_tasks(request)
 	for task_variant: Variant in tasks:
 		var task: GFBackgroundWorkTask = _as_task(task_variant)
-		if task != null and not task.cancel_requested and not task.is_finished():
+		if (
+			task != null
+			and not task.cancel_requested
+			and not task.is_finished()
+		):
 			return true
 	return false
 
 
+## 已配置 Broker 时调用 pump 推进其后台操作收敛。
+## [br]
+## @api private
+## [br]
 func _drain_cancelled_threaded_operations() -> void:
 	if _resource_broker != null:
 		_resource_broker.pump()
 
 
+## 构造未配置 Broker 时使用的 failed 状态、零进度和 ERR_UNCONFIGURED 结果。
+## [br]
+## @api private
+## [br]
 func _make_missing_resource_broker_result() -> Dictionary:
 	return {
 		"status": _RESOURCE_LEASE_SCRIPT.STATUS_FAILED,
@@ -1168,6 +1501,11 @@ func _make_missing_resource_broker_result() -> Dictionary:
 	}
 
 
+## 返回 Broker 调试快照并补充 configured、error 和 request_error 字段。
+## 未配置时返回明确的 ERR_UNCONFIGURED 状态字典。
+## [br]
+## @api private
+## [br]
 func _get_resource_broker_debug_snapshot() -> Dictionary:
 	if _resource_broker == null:
 		return {
@@ -1182,30 +1520,68 @@ func _get_resource_broker_debug_snapshot() -> Dictionary:
 	return snapshot
 
 
+## 任一类型提示为空或两者相同时视为兼容。
+## [br]
+## @api private
+## [br]
 func _type_hints_are_compatible(left: String, right: String) -> bool:
-	return left.is_empty() or right.is_empty() or left == right
+	return (
+		left.is_empty()
+		or right.is_empty()
+		or left == right
+	)
 
 
+## 从活动线程表中读取指定 ID 对应的字典条目。
+## [br]
+## @api private
+## [br]
 func _get_active_thread_entry(work_id: StringName) -> Dictionary:
 	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_active_thread_tasks, work_id))
 
 
+## 从线程条目的 task 字段取值并收窄为任务类型。
+## [br]
+## @api private
+## [br]
 func _get_thread_entry_task(entry: Dictionary) -> GFBackgroundWorkTask:
 	return _as_task(GFVariantData.get_option_value(entry, "task"))
 
 
+## 从线程条目的 thread 字段取值并收窄为 Thread 类型。
+## [br]
+## @api private
+## [br]
 func _get_thread_entry_thread(entry: Dictionary) -> Thread:
 	return _variant_to_thread(GFVariantData.get_option_value(entry, "thread"))
 
 
+## 从资源请求表中读取指定路径对应的字典记录。
+## [br]
+## @api private
+## [br]
 func _get_resource_request(path: String) -> Dictionary:
 	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_resource_requests, path))
 
 
+## 从资源请求记录中读取消费者任务数组，缺失时使用空数组。
+## [br]
+## @api private
+## [br]
 func _get_resource_request_tasks(request: Dictionary) -> Array:
-	return GFVariantData.as_array(GFVariantData.get_option_value(request, "tasks", []))
+	return GFVariantData.as_array(
+		GFVariantData.get_option_value(
+			request,
+			"tasks",
+			[]
+		)
+	)
 
 
+## 将请求记录的 operation 字段收窄为 Resource Lease；类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_resource_request_operation(request: Dictionary) -> _RESOURCE_LEASE_SCRIPT:
 	var value: Variant = GFVariantData.get_option_value(request, "operation")
 	if value is _RESOURCE_LEASE_SCRIPT:
@@ -1214,32 +1590,62 @@ func _get_resource_request_operation(request: Dictionary) -> _RESOURCE_LEASE_SCR
 	return null
 
 
+## 读取标准结果中的 result 字段，缺失时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_result_payload(result: Dictionary) -> Variant:
 	return GFVariantData.get_option_value(result, "result")
 
 
+## 优先读取失败结果的 result 字段，缺失时返回整个结果字典。
+## [br]
+## @api private
+## [br]
 func _get_failure_result_payload(result: Dictionary) -> Variant:
-	return GFVariantData.get_option_value(result, "result", result)
+	return GFVariantData.get_option_value(
+		result,
+		"result",
+		result
+	)
 
 
+## 按输入顺序收集数组中有效任务的工作 ID。
+## [br]
+## @api private
+## [br]
 func _task_ids(tasks: Array) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for task_variant: Variant in tasks:
 		var task: GFBackgroundWorkTask = _as_task(task_variant)
 		if task != null:
-			_append_packed_string(result, String(task.work_id))
+			_append_packed_string(
+				result,
+				String(task.work_id)
+			)
 	return result
 
 
+## 将活动线程表的键规范为非空 StringName 后收集其字符串形式。
+## [br]
+## @api private
+## [br]
 func _active_thread_task_ids() -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for work_id: Variant in _active_thread_tasks.keys():
 		var normalized_work_id: StringName = GFVariantData.to_string_name(work_id)
 		if normalized_work_id != &"":
-			_append_packed_string(result, String(normalized_work_id))
+			_append_packed_string(
+				result,
+				String(normalized_work_id)
+			)
 	return result
 
 
+## 仅当 Variant 是 GFBackgroundWorkTask 时返回其强类型引用。
+## [br]
+## @api private
+## [br]
 static func _as_task(value: Variant) -> GFBackgroundWorkTask:
 	if value is GFBackgroundWorkTask:
 		var task: GFBackgroundWorkTask = value
@@ -1247,6 +1653,10 @@ static func _as_task(value: Variant) -> GFBackgroundWorkTask:
 	return null
 
 
+## 仅当 Variant 是 Thread 时返回其强类型引用。
+## [br]
+## @api private
+## [br]
 static func _variant_to_thread(value: Variant) -> Thread:
 	if value is Thread:
 		var thread: Thread = value
@@ -1254,6 +1664,10 @@ static func _variant_to_thread(value: Variant) -> Thread:
 	return null
 
 
+## 仅当加载结果的 resource 字段为 Resource 时返回该值。
+## [br]
+## @api private
+## [br]
 static func _get_load_result_resource(load_result: Dictionary) -> Resource:
 	var value: Variant = GFVariantData.get_option_value(load_result, "resource")
 	if value is Resource:
@@ -1262,5 +1676,9 @@ static func _get_load_result_resource(load_result: Dictionary) -> Resource:
 	return null
 
 
+## 将字符串追加到调试快照使用的 PackedStringArray。
+## [br]
+## @api private
+## [br]
 static func _append_packed_string(target: PackedStringArray, value: String) -> void:
 	var _added: bool = target.append(value)

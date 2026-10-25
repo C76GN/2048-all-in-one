@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "project": {
     "id": "project_2048_all_in_one",
     "summary": "基于 GF Framework 的可扩展 2048 规则组合示例游戏，面向 Steam、移动端、Web 与微信小游戏，支持确定性回放、可组合方块、主题内容包和自定义棋盘。",
@@ -16,7 +16,7 @@
     ],
     "out_of_scope": [
       "在运行时主路径保留旧业务 schema、旧 API 或隐式降级兼容分支。",
-      "直接修改 res://addons/gf 或在 vendor 快照中携带项目补丁；通用框架改动先建 gf-framework issue，只在独立 gf-pr 工作区的非 main 分支实现，gf-pr 不代表授权创建 PR。稳定线只采用正式发布，开发兼容线只采用 GF 官方 main 上游门禁通过的精确 commit。",
+      "直接修改 res://addons/gf 或在 vendor 快照中携带项目补丁；通用框架改动先建 gf-framework issue，只在独立 gf-pr 工作区的非 main 分支实现，gf-pr 不代表授权创建 PR。项目统一在 main 维护，可采用正式发布或 GF 官方 main 上游门禁通过的精确开发 commit。",
       "当前阶段实现实时多人对局或由客户端直接裁决线上排行榜。",
       "产品化关卡、每日或今日挑战。",
       "交互式教学或教程流程。",
@@ -24,45 +24,6 @@
     ]
   },
   "framework": {
-    "required_packages": [
-      "gf.kernel",
-      "gf.standard.assets",
-      "gf.standard.audio",
-      "gf.standard.base",
-      "gf.standard.config",
-      "gf.standard.debug",
-      "gf.standard.deterministic",
-      "gf.standard.diagnostics",
-      "gf.standard.display",
-      "gf.standard.display.settings",
-      "gf.standard.input",
-      "gf.standard.platform",
-      "gf.standard.settings",
-      "gf.standard.settings.storage",
-      "gf.standard.spatial",
-      "gf.standard.spatial.canvas",
-      "gf.standard.state",
-      "gf.standard.state_machine",
-      "gf.standard.storage",
-      "gf.standard.ui",
-      "gf.standard.ui.navigation",
-      "gf.standard.ui.state",
-      "gf.extension.action_queue",
-      "gf.extension.asset_metadata",
-      "gf.extension.capability",
-      "gf.extension.content_package",
-      "gf.extension.domain",
-      "gf.extension.feedback",
-      "gf.extension.save",
-      "gf.extension.turn_based",
-      "gf.tool.ai_developer",
-      "gf.tool.project_layout"
-    ],
-    "optional_packages": [
-      "gf.standard.audio.editor",
-      "gf.tool.config_pipeline"
-    ],
-    "forbidden_packages": [],
     "adapter_boundaries": [
       {
         "id": "godot_local_platform_adapter",
@@ -126,6 +87,7 @@
         ],
         "acceptance": [
           "当前账号的 Feature-owned GFSaveSectionProvider 只注册到一个 GFSaveProfile；GFSaveProfileUtility 拥有 typed save/load/flush、generation 合并、有界重试与事务 apply，GameSaveGraphUtility 只保留项目账号路径、恢复策略和业务入口，业务 System 不直接写文件。",
+          "GFSaveProfileRequest.create 对 document/context/result metadata 做有界纯数据复制，构造失败不得作为 null 默认请求提交；运行时 Lease/Sink 由精确 Provider 私有表持有，GF context 只传 token 与身份标量，并在对应请求结算、transition 终态或 dispose 时释放。",
           "全局设置通过精确 GFSettingsStoreUtility alias 访问 GFStorage；GFSettingsUtility 拥有 activation、mutation admission、冻结保存、多目标 quiesce drain 与 dispose，项目只保留恢复、未来版本阻断和健康策略。payload 损坏可经同一 Store 覆写；GF 已提供绑定同一 Utility 原始 CORRUPT 读取的一次性 family-reset 授权，但项目尚未接入，私有结构损坏当前仍失败关闭：激活前阻止 READY，显式重载只恢复内存默认值并标记持久化失败、保留证据。后续只能消费 source-bound 授权和类型化 reset 终态，不得修改私有成员。",
           "项目只持有 GFStorage logical identity，不解析或管理 .gf-storage/v1 的私有 family 成员；Profile 删除必须使用 delete_file_request_async() 的 caller/physical 双终态，caller outcome-unknown 时继续持有账号协调锁与 logical identity，直到物理 completed 终态完成对账。",
           "大型 Section 采用 manifest-backed chunk Profiles：主 Profile 只保存严格 ChunkManifest，载荷按可信主身份派生到 A/B bank；单块不超过 128 KiB、单 Section 不超过 64 块或 8 MiB。inactive bank 不产生可见性，只有绑定的主 generation 已知持久化后才提交 Manifest；stage/main outcome-unknown 分别保留 exact Profile/scope fence 并通过 GF public snapshot 对账。",
@@ -332,12 +294,88 @@
         ],
         "acceptance": [
           "DeterministicHintQuery 在 GFExecutionBudget 或 cancellation 耗尽时返回稳定 reason 与已有有界结果，不得越过 deadline 继续计算；玩家可见方向只能由确定的步数预算决定，墙钟截止结果不得显示；test_deterministic_hint_query.gd 通过。",
-          "GameBoardController 只为最多 256 格的玩家可见窗口从 GFObjectPoolUtility 取得格子或方块节点；揭示前以单一 worker 完整预算预热 Tile 与 GridCell，重复 setup 只保留最新 generation，回收不得删除 GridModel 状态或释放仍由 Tween 拥有的节点。",
+          "GameBoardController 仅为最多 256 格的玩家可见窗口调用 GFObjectPoolUtility 异步 acquire 并持有 Lease；揭示前由单一 worker 以每批最多 16 个节点预热 Tile 与 GridCell。重复 setup 仅发布最新 generation，迟到成功立即释放；先停止所属 Tween，再归还 Lease，离场归还全部租约；不得直接删除池节点或影响 GridModel。",
           "精确矩阵的 P95 frame time 上限分别为桌面 16.667 ms、Web 20 ms、微信和普通移动 25 ms、低端移动 33.3 ms；真实输入到已绘制首反馈 P95 小于 50 ms。每项至少 120 个精确匹配样本；headless 经典 4x4 完整回合分阶段基准只阻止数量级回退，不得替代目标设备签字或以跳过规范模拟达标。"
         ],
         "notes": "执行预算仅可截断提示、诊断或装饰性工作，不截断权威移动；对象池只拥有表现节点，不拥有领域身份。"
       }
-    ]
+    ],
+    "package_presence": {
+      "required": [
+        "gf.kernel",
+        "gf.standard.assets",
+        "gf.standard.audio",
+        "gf.standard.base",
+        "gf.standard.config",
+        "gf.standard.debug",
+        "gf.standard.deterministic",
+        "gf.standard.diagnostics",
+        "gf.standard.display",
+        "gf.standard.display.settings",
+        "gf.standard.input",
+        "gf.standard.platform",
+        "gf.standard.settings",
+        "gf.standard.settings.storage",
+        "gf.standard.spatial",
+        "gf.standard.spatial.canvas",
+        "gf.standard.state",
+        "gf.standard.state_machine",
+        "gf.standard.storage",
+        "gf.standard.ui",
+        "gf.standard.ui.navigation",
+        "gf.standard.ui.state",
+        "gf.extension.action_queue",
+        "gf.extension.asset_metadata",
+        "gf.extension.capability",
+        "gf.extension.content_package",
+        "gf.extension.domain",
+        "gf.extension.feedback",
+        "gf.extension.save",
+        "gf.extension.turn_based",
+        "gf.tool.ai_developer",
+        "gf.tool.project_layout"
+      ],
+      "forbidden": []
+    },
+    "package_usage": {
+      "allowed": [
+        "gf.extension.action_queue",
+        "gf.extension.asset_metadata",
+        "gf.extension.capability",
+        "gf.extension.content_package",
+        "gf.extension.domain",
+        "gf.extension.feedback",
+        "gf.extension.save",
+        "gf.extension.turn_based",
+        "gf.kernel",
+        "gf.standard.assets",
+        "gf.standard.audio",
+        "gf.standard.audio.editor",
+        "gf.standard.base",
+        "gf.standard.config",
+        "gf.standard.debug",
+        "gf.standard.deterministic",
+        "gf.standard.diagnostics",
+        "gf.standard.display",
+        "gf.standard.display.settings",
+        "gf.standard.input",
+        "gf.standard.platform",
+        "gf.standard.settings",
+        "gf.standard.settings.storage",
+        "gf.standard.spatial",
+        "gf.standard.spatial.canvas",
+        "gf.standard.state",
+        "gf.standard.state_machine",
+        "gf.standard.storage",
+        "gf.standard.ui",
+        "gf.standard.ui.navigation",
+        "gf.standard.ui.state",
+        "gf.tool.ai_developer",
+        "gf.tool.config_pipeline",
+        "gf.tool.project_layout"
+      ],
+      "forbidden": []
+    }
   },
   "architecture": {
     "modules": [
@@ -873,7 +911,7 @@
     ],
     "global_rules": [
       "项目业务代码必须位于严格 Feature-Cohesive 目录，目录真相来源是 gf_project_profile.json。",
-      "项目代码不得直接修改 res://addons/gf；通用缺陷先进入 gf-framework GitHub issue，issue 是唯一协作与验收记录，不转为 PR；授权实现只在独立 gf-pr 工作区的非 main 分支完成并通过 GF 测试，gf-pr 仅表示隔离工作区；稳定线按正式发布更新，开发兼容线只同步 GF 官方 main 上游门禁通过的精确 source commit；两条线都必须完整更新 vendor lock 且不得携带项目补丁。",
+      "项目代码不得直接修改 res://addons/gf；通用缺陷先进入 gf-framework GitHub issue，issue 是唯一协作与验收记录，不转为 PR；授权实现只在独立 gf-pr 工作区的非 main 分支完成并通过 GF 测试，gf-pr 仅表示隔离工作区；项目统一在 main 维护，可采用正式发布或 GF 官方 main 上游门禁通过的精确 source commit；必须完整更新 vendor lock 且不得携带项目补丁。",
       "用户自有 gf 工作区只对本项目自动化与协作者只读，不限制用户本人继续维护；授权框架实现仅在独立 gf-pr 工作区的非 main 分支进行，gf-pr 不代表授权创建 GitHub PR。",
       "R1A 将 res://app 限定为唯一 Composition Root，每个非平台 Feature 是独立 architecture Module；Feature 不得依赖 Composition Root，跨 Module 依赖只能沿 allowed_dependencies 的无环方向并由 GF Composition Root 声明与注入。玩家运行时只有 app 启动链可以访问全局 Gf；verification Module 仅允许 GfToolArchitectureAccess 作为真实运行态验收 harness，其他工具不得直接解析 Gf 节点或动态转发任意成员。",
       "业务随机数使用 GFSeedUtility，共享时间使用 GFClock；回放、撤销和书签必须保持确定性。",
@@ -1084,7 +1122,7 @@
       "id": "exact_vendored_gf",
       "status": "accepted",
       "statement": "项目使用完整、精确哈希锁定的 GF vendor 快照。",
-      "rationale": "GF 11 使用完整 addon 快照且不再提供 Package Manager；vendor lock 为稳定发布和开发兼容快照提供可复现的官方仓库、渠道、ref、commit、Git tree、上游 CI 与内容哈希。",
+      "rationale": "GF 自 11 起使用完整 addon 快照且不再提供 Package Manager；vendor lock 为稳定发布和开发兼容快照提供可复现的官方仓库、渠道、ref、commit、Git tree、上游 CI 与内容哈希。",
       "evidence": [
         ".gf/vendor.lock.json",
         "tools/verify_gf_vendor.ps1",
@@ -1095,7 +1133,7 @@
       "id": "framework_changes_through_upstream",
       "status": "accepted",
       "statement": "项目主线不直接承载 GF 源码补丁，GF 官方协作只以 issue 为入口和交付记录。",
-      "rationale": "通用缺陷和能力必须先在 gf-framework 建 GitHub issue，并以 issue 作为唯一协作与验收记录；不得把 issue 转成 PR，也不得以 PR 代替问题记录。获授权的实现只在独立 gf-pr 工作区的非 main 分支完成；gf-pr 是隔离工作区名称，不代表授权创建 GitHub PR。稳定示例线采用正式发布；开发兼容线只采用 GF 官方 main 上游门禁通过的精确 source commit，并在失败时冻结上一绿色身份、完成项目误用排查和必要二分。",
+      "rationale": "通用缺陷和能力必须先在 gf-framework 建 GitHub issue，并以 issue 作为唯一协作与验收记录；不得把 issue 转成 PR，也不得以 PR 代替问题记录。获授权的实现只在独立 gf-pr 工作区的非 main 分支完成；gf-pr 是隔离工作区名称，不代表授权创建 GitHub PR。项目统一在 main 维护，可采用正式发布或 GF 官方 main 上游门禁通过的精确 source commit；失败时不得宣称候选可发布，必须完成项目误用排查、必要适配和二分。",
       "evidence": [
         "docs/ai_maintenance.md"
       ]
@@ -1289,7 +1327,7 @@
           "-ScriptPath",
           "res://tools/wechat_minigame_release_resource_closure.gd",
           "-ExpectedOutputPattern",
-          "\"ok\":true",
+          "WeChat release resource closure: PASS",
           "-TimeoutSeconds",
           "300"
         ],
@@ -1445,7 +1483,7 @@
     },
     {
       "id": "wechat_export_toolchain",
-      "question": "schema 5 / build identity 4 候选已通过隔离产物门禁，精确身份与包体见 docs/roadmap.md 和本机 export-report.json。同运行时代码已在微信模拟器进入主菜单，但官方 automator 读取与 evaluate 超时；Android/iOS 真机的启动、手势、帧时、首反馈、内存、音频、前后台和重启存档仍待验收。远程 CDN 包、平台 SDK capability 与 CI 发布环境尚未锁定。",
+      "question": "本轮 GF12 完整候选已重新生成并通过 schema 5 / build identity 4 的隔离产物门禁，身份与包体以 build/wechat_minigame_release_candidate/export-report.json 为准；真实 Web release export 也已通过。GF11 历史同运行时代码曾在微信模拟器进入主菜单，但官方 automator 读取与 evaluate 超时，不能替代本轮验收。本轮微信开发者工具及 Android/iOS 真机的启动、手势、帧时、首反馈、内存、音频、前后台和重启存档仍待验收。远程 CDN 包、平台 SDK capability 与 CI 发布环境尚未锁定。",
       "blocking": false
     }
   ]

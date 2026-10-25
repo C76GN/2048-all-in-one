@@ -70,6 +70,9 @@ signal level_lost(level_id: StringName)
 
 # --- 常量 ---
 
+## 关卡运行时清理回调共用的作用域 ID。
+## [br]
+## @api private
 const _LEVEL_CLEANUP_SCOPE_ID: StringName = &"level"
 
 
@@ -109,7 +112,14 @@ var fail_on_missing_level_data: bool = false
 
 # --- 私有变量 ---
 
+## 当前关卡启动时保存的数据覆盖副本。
+## [br]
+## @api private
 var _current_level_override: Dictionary = {}
+
+## 管理关卡运行时清理回调的作用域。
+## [br]
+## @api private
 var _runtime_cleanup_scope: GFRuntimeCleanupScope = GFRuntimeCleanupScope.new()
 
 
@@ -206,7 +216,7 @@ func get_catalog_levels(pack_id: StringName = &"") -> Array[GFLevelEntry]:
 func load_level_data(level_id: Variant) -> Dictionary:
 	var canonical_level_id: StringName = _to_level_id(level_id)
 	if canonical_level_id == &"":
-		push_error("[GFLevelUtility] load_level_data 失败：关卡 ID 为空。")
+		push_error("[GFLevelUtility][level_utility.empty_load_level_id] load_level_data failed: level ID is empty.")
 		return {}
 	var config_provider: GFConfigProvider = _get_config_provider()
 	if config_provider != null:
@@ -253,18 +263,21 @@ func load_level_data(level_id: Variant) -> Dictionary:
 func start_level(level_id: Variant, level_data_override: Dictionary = {}) -> Dictionary:
 	var canonical_level_id: StringName = _to_level_id(level_id)
 	if canonical_level_id == &"":
-		push_error("[GFLevelUtility] start_level 失败：关卡 ID 为空。")
+		push_error("[GFLevelUtility][level_utility.empty_start_level_id] start_level failed: level ID is empty.")
 		return {}
 	var next_override: Dictionary = level_data_override.duplicate(true)
-	var next_data: Dictionary = next_override.duplicate(true) if not next_override.is_empty() else load_level_data(canonical_level_id)
+	var next_data: Dictionary = (next_override.duplicate(true) if not next_override.is_empty() else load_level_data(canonical_level_id))
 	if fail_on_missing_level_data and next_data.is_empty():
-		push_error("[GFLevelUtility] 找不到关卡数据：%s" % String(canonical_level_id))
+		push_error("[GFLevelUtility][level_utility.missing_level_data] Level data was not found: %s." % String(canonical_level_id))
 		return {}
 
 	current_level_id = canonical_level_id
 	_current_level_override = next_override
 	current_level_data = next_data
-	level_started.emit(current_level_id, current_level_data.duplicate(true))
+	level_started.emit(
+		current_level_id,
+		current_level_data.duplicate(true)
+	)
 	return current_level_data.duplicate(true)
 
 
@@ -285,14 +298,17 @@ func restart_level(clear_runtime: bool = true) -> Dictionary:
 
 	var next_data: Dictionary = _resolve_level_data(current_level_id)
 	if fail_on_missing_level_data and next_data.is_empty():
-		push_error("[GFLevelUtility] 找不到关卡数据：%s" % GFVariantData.to_text(current_level_id))
+		push_error("[GFLevelUtility][level_utility.missing_level_data] Level data was not found: %s." % GFVariantData.to_text(current_level_id))
 		return {}
 
 	if clear_runtime:
 		clear_level_runtime()
 
 	current_level_data = next_data
-	level_restarted.emit(current_level_id, current_level_data.duplicate(true))
+	level_restarted.emit(
+		current_level_id,
+		current_level_data.duplicate(true)
+	)
 	return current_level_data.duplicate(true)
 
 
@@ -479,6 +495,9 @@ func is_level_unlocked(level_id: StringName) -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 从当前架构查找配置提供器并收窄为 GFConfigProvider。
+## [br]
+## @api private
 func _get_config_provider() -> GFConfigProvider:
 	var utility: Object = get_utility(GFConfigProvider)
 	if utility is GFConfigProvider:
@@ -486,6 +505,9 @@ func _get_config_provider() -> GFConfigProvider:
 	return null
 
 
+## 从当前架构查找关卡进度模型并收窄其类型。
+## [br]
+## @api private
 func _get_progress_model() -> GFLevelProgressModel:
 	var model: Object = get_model(GFLevelProgressModel)
 	if model is GFLevelProgressModel:
@@ -493,6 +515,9 @@ func _get_progress_model() -> GFLevelProgressModel:
 	return null
 
 
+## 优先返回启动时的数据覆盖，否则重新读取指定关卡数据。
+## [br]
+## @api private
 func _resolve_level_data(level_id: Variant) -> Dictionary:
 	if not _current_level_override.is_empty():
 		return _current_level_override.duplicate(true)
@@ -500,6 +525,9 @@ func _resolve_level_data(level_id: Variant) -> Dictionary:
 	return load_level_data(level_id)
 
 
+## 解锁目录条目声明的所有完成后续关卡。
+## [br]
+## @api private
 func _unlock_declared_next_levels(level_id: StringName, progress: GFLevelProgressModel) -> void:
 	if catalog == null or progress == null:
 		return
@@ -512,10 +540,16 @@ func _unlock_declared_next_levels(level_id: StringName, progress: GFLevelProgres
 		progress.unlock_level(next_level_id)
 
 
+## 将项目传入的关卡标识转换为 StringName。
+## [br]
+## @api private
 func _to_level_id(value: Variant) -> StringName:
 	return GFVariantData.to_string_name(value)
 
 
+## 将有效 Object Variant 收窄为 Object，否则返回 null。
+## [br]
+## @api private
 func _variant_to_object(value: Variant) -> Object:
 	if value is Object:
 		var object: Object = value

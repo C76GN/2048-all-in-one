@@ -82,27 +82,77 @@ const STATUS_REVERT_FAILED: StringName = &"revert_failed"
 ## @since 10.0.0
 const STATUS_ROLLBACK_FAILED: StringName = &"rollback_failed"
 
+## 事务条目中用于标记直接属性选择器的内部模式值。
+## [br]
+## @api private
 const _SELECTOR_DIRECT: StringName = &"direct"
+
+## 事务条目中用于标记 NodePath 索引属性选择器的内部模式值。
+## [br]
+## @api private
 const _SELECTOR_PATH: StringName = &"indexed_path"
-const _GF_OBJECT_PROPERTY_TOOLS_SCRIPT = preload(
-	"res://addons/gf/kernel/core/gf_object_property_tools.gd"
-)
-const _GF_VARIANT_ACCESS_SCRIPT = preload(
-	"res://addons/gf/kernel/core/gf_variant_access.gd"
-)
+
+## 检查属性声明并读写 Object 属性的工具脚本。
+## [br]
+## @api private
+const _GF_OBJECT_PROPERTY_TOOLS_SCRIPT = preload("res://addons/gf/kernel/core/gf_object_property_tools.gd")
+
+## 对 Variant 选项进行类型化访问、复制和值比较的工具脚本。
+## [br]
+## @api private
+const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
 
 
 # --- 私有变量 ---
 
+## configure 收到并规范复制后的变更输入。
+## [br]
+## @api private
 var _changes: Array[Dictionary] = []
+
+## 首次成功预检时保存的执行条目，用于后续重做和撤销定位相同属性。
+## [br]
+## @api private
 var _execution_entries: Array[Dictionary] = []
+
+## 首次成功执行前各条目的旧值，作为命令撤销目标。
+## [br]
+## @api private
 var _first_snapshots: Array = []
+
+## 是否在 configure 时请求复制新值中的 Resource。
+## [br]
+## @api private
 var _duplicate_resources: bool = false
+
+## 是否已捕获首次执行前快照并封存配置。
+## [br]
+## @api private
 var _has_first_snapshot: bool = false
+
+## 上次事务操作是否仍需显式恢复 attempt guard。
+## [br]
+## @api private
 var _recovery_required: bool = false
+
+## 阻止同一命令在事务执行或恢复期间再次进入操作。
+## [br]
+## @api private
 var _operation_in_progress: bool = false
+
+## 最近一次未完整补偿时需要写回的 attempt guard 值。
+## [br]
+## @api private
 var _pending_recovery_values: Array = []
+
+## 恢复 attempt guard 时是否按索引逆序写入。
+## [br]
+## @api private
 var _pending_recovery_reverse_order: bool = true
+
+## 最近一次预检、提交、撤销或恢复报告的深复制副本。
+## [br]
+## @api private
 var _last_transaction_report: Dictionary = {}
 
 
@@ -127,10 +177,7 @@ var _last_transaction_report: Dictionary = {}
 ## @schema options: Dictionary，可包含 command_name、metadata 和 duplicate_resources。
 ## [br]
 ## @return 当前命令。
-func configure(
-	changes: Array[Dictionary],
-	options: Dictionary = {}
-) -> GFEditorPropertyBatchCommand:
+func configure(changes: Array[Dictionary], options: Dictionary = {}) -> GFEditorPropertyBatchCommand:
 	if not _can_change_configuration("configure"):
 		return self
 	_duplicate_resources = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
@@ -224,20 +271,10 @@ func can_execute() -> bool:
 		_set_last_report(_make_unavailable_report(&"busy", "Property transaction is busy."))
 		return false
 	if is_executed():
-		_set_last_report(
-			_make_unavailable_report(
-				&"already_executed",
-				"Property transaction is already executed."
-			)
-		)
+		_set_last_report(_make_unavailable_report(&"already_executed", "Property transaction is already executed."))
 		return false
 	if _recovery_required:
-		_set_last_report(
-			_make_unavailable_report(
-				&"recovery_required",
-				"Property transaction must be recovered before execute."
-			)
-		)
+		_set_last_report(_make_unavailable_report(&"recovery_required", "Property transaction must be recovered before execute."))
 		return false
 	var report: Dictionary = _build_config_preflight()
 	_set_last_report(report)
@@ -282,10 +319,7 @@ func _do_it() -> Error:
 ## @return: 第一个有效属性目标。
 func _get_undo_context() -> Object:
 	for change: Dictionary in _changes:
-		var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			change,
-			"target"
-		)
+		var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "target")
 		if target_value is Object and is_instance_valid(target_value):
 			var target: Object = target_value
 			return target
@@ -303,10 +337,7 @@ func _get_undo_targets() -> Array[Object]:
 	var targets: Array[Object] = []
 	var seen_instance_ids: Dictionary = {}
 	for change: Dictionary in _changes:
-		var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			change,
-			"target"
-		)
+		var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "target")
 		if not target_value is Object or not is_instance_valid(target_value):
 			continue
 		var target: Object = target_value
@@ -333,21 +364,13 @@ func _undo_it() -> Error:
 	_operation_in_progress = true
 	if _recovery_required:
 		if is_executed():
-			_set_last_report(
-				_make_unavailable_report(
-					&"recover_before_revert",
-					"Recover the failed undo attempt before retrying revert."
-				)
-			)
+			_set_last_report(_make_unavailable_report(&"recover_before_revert", "Recover the failed undo attempt before retrying revert."))
 			_operation_in_progress = false
 			return ERR_UNAVAILABLE
 		var recovery_error: Error = _recover_pending_guard()
 		_operation_in_progress = false
 		return recovery_error
-	var preparation: Dictionary = _prepare_execution_values(
-		_first_snapshots,
-		&"revert"
-	)
+	var preparation: Dictionary = _prepare_execution_values(_first_snapshots, &"revert")
 	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(preparation, "ok"):
 		var failed_report: Dictionary = _copy_report(preparation)
 		failed_report["status"] = STATUS_REVERT_FAILED
@@ -369,6 +392,10 @@ func _undo_it() -> Error:
 
 # --- 私有/辅助方法 ---
 
+## 执行首次配置预检或重做值预检，首次通过后捕获旧值并封存配置，再提交事务。
+## 预检失败时保存报告并返回 ERR_INVALID_DATA。
+## [br]
+## @api private
 func _execute_transaction() -> Error:
 	var preparation: Dictionary
 	if _has_first_snapshot:
@@ -395,17 +422,16 @@ func _execute_transaction() -> Error:
 	)
 
 
+## 按保存的方向和目标值重新预检并恢复最近一次操作开始前的 attempt guard。
+## 恢复仍失败时保留恢复值与顺序，供后续再次显式调用 recover。
+## [br]
+## @api private
 func _recover_pending_guard() -> Error:
 	if not _recovery_required or _pending_recovery_values.is_empty():
 		return ERR_UNAVAILABLE
-	var desired_values: Array = _duplicate_value_array(
-		_pending_recovery_values
-	)
+	var desired_values: Array = _duplicate_value_array(_pending_recovery_values)
 	var recovery_reverse_order: bool = _pending_recovery_reverse_order
-	var preparation: Dictionary = _prepare_execution_values(
-		desired_values,
-		&"recovery"
-	)
+	var preparation: Dictionary = _prepare_execution_values(desired_values, &"recovery")
 	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(preparation, "ok"):
 		var failed_report: Dictionary = _copy_report(preparation)
 		failed_report["status"] = STATUS_ROLLBACK_FAILED
@@ -421,16 +447,17 @@ func _recover_pending_guard() -> Error:
 		recovery_reverse_order
 	)
 	if error != OK:
-		_set_pending_recovery(
-			desired_values,
-			recovery_reverse_order
-		)
+		_set_pending_recovery(desired_values, recovery_reverse_order)
 		var failure_report: Dictionary = get_transaction_report()
 		failure_report["recovery_required"] = true
 		_set_last_report(failure_report)
 	return error
 
 
+## 对全部配置变更执行零写入预检，并汇总无效项及目标属性选择器重叠问题。
+## 只有 issue 集合为空时报告 STATUS_READY。
+## [br]
+## @api private
 func _build_config_preflight() -> Dictionary:
 	var entries: Array[Dictionary] = []
 	var issues: Array[Dictionary] = []
@@ -450,18 +477,12 @@ func _build_config_preflight() -> Dictionary:
 			&"preflight"
 		)
 		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(prepared, "ok"):
-			var entry_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-				prepared,
-				"entry"
-			)
+			var entry_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(prepared, "entry")
 			if entry_value is Dictionary:
 				var entry: Dictionary = entry_value
 				entries.append(entry)
 		else:
-			var issue_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-				prepared,
-				"issue"
-			)
+			var issue_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(prepared, "issue")
 			if issue_value is Dictionary:
 				var issue: Dictionary = issue_value
 				issues.append(issue)
@@ -477,19 +498,17 @@ func _build_config_preflight() -> Dictionary:
 	)
 
 
+## 校验单条输入变更，要求有效 Object、new_value 和且仅一个属性选择器。
+## 委托属性工具做写入预检，并生成带 old/new 值、目标、metadata 和选择器信息的条目。
+## [br]
+## @api private
 func _prepare_configured_change(
 	change: Dictionary,
 	index: int,
 	phase: StringName
 ) -> Dictionary:
-	var metadata_value: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
-		change,
-		"metadata"
-	)
-	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		change,
-		"target"
-	)
+	var metadata_value: Dictionary = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(change, "metadata")
+	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "target")
 	if not (target_value is Object):
 		return _make_prepare_failure(
 			_make_issue(
@@ -535,10 +554,7 @@ func _prepare_configured_change(
 			)
 		)
 
-	var new_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		change,
-		"new_value"
-	)
+	var new_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "new_value")
 	var preparation: Dictionary
 	var entry: Dictionary = {
 		"index": index,
@@ -572,10 +588,7 @@ func _prepare_configured_change(
 		entry["root_property"] = property_name
 		entry["root_selector"] = true
 	else:
-		var raw_path: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			change,
-			"property_path"
-		)
+		var raw_path: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "property_path")
 		var property_path: NodePath = NodePath("")
 		if raw_path is NodePath:
 			property_path = raw_path
@@ -598,13 +611,9 @@ func _prepare_configured_change(
 		)
 		entry["selector_mode"] = _SELECTOR_PATH
 		entry["property_path"] = property_path
-		var selector_components: PackedStringArray = (
-			_make_property_selector_components(property_path)
-		)
+		var selector_components: PackedStringArray = _make_property_selector_components(property_path)
 		entry["selector_components"] = selector_components
-		entry["root_property"] = (
-			_GF_OBJECT_PROPERTY_TOOLS_SCRIPT.get_root_property_name(property_path)
-		)
+		entry["root_property"] = _GF_OBJECT_PROPERTY_TOOLS_SCRIPT.get_root_property_name(property_path)
 		entry["root_selector"] = selector_components.size() == 1
 
 	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(preparation, "ok"):
@@ -629,16 +638,14 @@ func _prepare_configured_change(
 		_GF_VARIANT_ACCESS_SCRIPT.get_option_value(preparation, "new_value"),
 		false
 	)
-	return {
-		"ok": true,
-		"entry": entry,
-	}
+	return { "ok": true, "entry": entry, }
 
 
-func _prepare_execution_values(
-	desired_values: Array,
-	phase: StringName
-) -> Dictionary:
+## 按已保存执行条目预检一组重做、撤销或恢复目标值。
+## 目标值数量与条目数不一致时返回 snapshot_mismatch issue。
+## [br]
+## @api private
+func _prepare_execution_values(desired_values: Array, phase: StringName) -> Dictionary:
 	var entries: Array[Dictionary] = []
 	var issues: Array[Dictionary] = []
 	if desired_values.size() != _execution_entries.size():
@@ -658,18 +665,12 @@ func _prepare_execution_values(
 				phase
 			)
 			if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(prepared, "ok"):
-				var entry_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-					prepared,
-					"entry"
-				)
+				var entry_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(prepared, "entry")
 				if entry_value is Dictionary:
 					var entry: Dictionary = entry_value
 					entries.append(entry)
 			else:
-				var issue_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-					prepared,
-					"issue"
-				)
+				var issue_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(prepared, "issue")
 				if issue_value is Dictionary:
 					var issue: Dictionary = issue_value
 					issues.append(issue)
@@ -684,15 +685,16 @@ func _prepare_execution_values(
 	)
 
 
+## 对保存的单条执行模板重新验证目标和原选择器，并构造当前 old/new 值的执行条目。
+## 预检失败时保留 phase、原索引及条目上下文生成 issue。
+## [br]
+## @api private
 func _prepare_execution_entry(
 	template: Dictionary,
 	desired_value: Variant,
 	phase: StringName
 ) -> Dictionary:
-	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		template,
-		"target"
-	)
+	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(template, "target")
 	var index: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
 		template,
 		"index",
@@ -720,25 +722,16 @@ func _prepare_execution_entry(
 			)
 		)
 
-	var selector_mode: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-		template,
-		"selector_mode"
-	)
+	var selector_mode: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(template, "selector_mode")
 	var preparation: Dictionary
 	if selector_mode == _SELECTOR_DIRECT:
 		preparation = _GF_OBJECT_PROPERTY_TOOLS_SCRIPT.prepare_direct_property_write(
 			target,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				template,
-				"property_name"
-			),
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(template, "property_name"),
 			desired_value
 		)
 	else:
-		var property_path_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			template,
-			"property_path"
-		)
+		var property_path_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(template, "property_path")
 		if not (property_path_value is NodePath):
 			return _make_prepare_failure(
 				_make_issue(
@@ -779,12 +772,13 @@ func _prepare_execution_entry(
 		false
 	)
 	entry["status"] = STATUS_READY
-	return {
-		"ok": true,
-		"entry": entry,
-	}
+	return { "ok": true, "entry": entry, }
 
 
+## 按指定顺序写入目标值，跳过相等值，并验证所有目标的最终状态。
+## 任一写入或状态核对失败时按相反方向恢复 attempt guard；补偿仍失败则保存显式恢复状态。
+## [br]
+## @api private
 func _run_transition(
 	entries: Array[Dictionary],
 	success_status: StringName,
@@ -814,10 +808,16 @@ func _run_transition(
 	var attempted_count: int = 0
 	var changed_count: int = 0
 	var unchanged_count: int = 0
-	var order: Array[int] = _make_index_order(entries.size(), reverse_order)
+	var order: Array[int] = _make_index_order(
+		entries.size(),
+		reverse_order
+	)
 	for entry_index: int in order:
 		var entry: Dictionary = entries[entry_index]
-		if _values_equal(attempt_guard[entry_index], desired_values[entry_index]):
+		if _values_equal(
+			attempt_guard[entry_index],
+			desired_values[entry_index]
+		):
 			report_entries[entry_index]["status"] = &"unchanged"
 			unchanged_count += 1
 			continue
@@ -830,7 +830,11 @@ func _run_transition(
 			report_entries[entry_index]["status"] = &"failed"
 			issues.append(
 				_make_issue(
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(entry, "index", -1),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						entry,
+						"index",
+						-1
+					),
 					&"property_write_failed",
 					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 						write_result,
@@ -842,9 +846,7 @@ func _run_transition(
 				)
 			)
 			break
-		report_entries[entry_index]["status"] = (
-			&"reverted" if phase == &"revert" else &"applied"
-		)
+		report_entries[entry_index]["status"] = (&"reverted" if phase == &"revert" else &"applied")
 		changed_count += 1
 
 	if issues.is_empty():
@@ -864,10 +866,7 @@ func _run_transition(
 		)
 		var rollback_issues: Array[Dictionary] = _get_report_issues(rollback)
 		issues.append_array(rollback_issues)
-		var rolled_back: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			rollback,
-			"ok"
-		)
+		var rolled_back: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(rollback, "ok")
 		if rolled_back:
 			if recovery_before:
 				_recovery_required = true
@@ -875,18 +874,17 @@ func _run_transition(
 				_clear_pending_recovery()
 			for entry_index: int in range(report_entries.size()):
 				if (
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-						report_entries[entry_index],
-						"status"
+					(
+						_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
+							report_entries[entry_index],
+							"status"
+						)
 					)
 					in [&"applied", &"reverted"]
 				):
 					report_entries[entry_index]["status"] = &"rolled_back"
 		else:
-			_set_pending_recovery(
-				attempt_guard,
-				not reverse_order
-			)
+			_set_pending_recovery(attempt_guard, not reverse_order)
 		_set_last_report(
 			_make_report(
 				false,
@@ -899,10 +897,7 @@ func _run_transition(
 					"applied_count": 0,
 					"unchanged_count": unchanged_count,
 					"attempted_count": attempted_count,
-					"rollback_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-						rollback,
-						"rollback_count"
-					),
+					"rollback_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(rollback, "rollback_count"),
 					"rolled_back": rolled_back,
 					"recovery_required": _recovery_required,
 				}
@@ -932,6 +927,10 @@ func _run_transition(
 	return OK
 
 
+## 按指定顺序逐项读取并恢复 attempt guard，只写入当前值不同的属性。
+## 最后重新读取全部条目；读取、写入或恢复后状态不符都会进入返回 issues。
+## [br]
+## @api private
 func _restore_attempt_guard(
 	entries: Array[Dictionary],
 	attempt_guard: Array,
@@ -939,14 +938,21 @@ func _restore_attempt_guard(
 ) -> Dictionary:
 	var issues: Array[Dictionary] = []
 	var rollback_count: int = 0
-	var order: Array[int] = _make_index_order(entries.size(), reverse_order)
+	var order: Array[int] = _make_index_order(
+		entries.size(),
+		reverse_order
+	)
 	for entry_index: int in order:
 		var entry: Dictionary = entries[entry_index]
 		var read_result: Dictionary = _read_entry(entry)
 		if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(read_result, "ok"):
 			issues.append(
 				_make_issue(
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(entry, "index", -1),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						entry,
+						"index",
+						-1
+					),
 					&"rollback_read_failed",
 					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 						read_result,
@@ -970,7 +976,11 @@ func _restore_attempt_guard(
 		if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(write_result, "ok"):
 			issues.append(
 				_make_issue(
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(entry, "index", -1),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						entry,
+						"index",
+						-1
+					),
 					&"rollback_write_failed",
 					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 						write_result,
@@ -998,6 +1008,10 @@ func _restore_attempt_guard(
 	}
 
 
+## 读取每个条目并报告无法读取或与对应 expected value 不相等的状态。
+## 值不符的 issue 同时带有 actual_value 和 expected_value。
+## [br]
+## @api private
 func _collect_state_issues(
 	entries: Array[Dictionary],
 	expected_values: Array,
@@ -1011,7 +1025,11 @@ func _collect_state_issues(
 		if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(read_result, "ok"):
 			issues.append(
 				_make_issue(
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(entry, "index", -1),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						entry,
+						"index",
+						-1
+					),
 					kind,
 					_GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 						read_result,
@@ -1023,14 +1041,18 @@ func _collect_state_issues(
 				)
 			)
 			continue
-		var actual_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			read_result,
-			"value"
-		)
-		if _values_equal(actual_value, expected_values[entry_index]):
+		var actual_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(read_result, "value")
+		if _values_equal(
+			actual_value,
+			expected_values[entry_index]
+		):
 			continue
 		var issue: Dictionary = _make_issue(
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(entry, "index", -1),
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				entry,
+				"index",
+				-1
+			),
 			kind,
 			"Property state does not match the transaction expectation.",
 			phase,
@@ -1045,46 +1067,26 @@ func _collect_state_issues(
 	return issues
 
 
+## 检查目标仍有效后，按条目模式写直接属性或 NodePath 属性。
+## 写入值先经 `_duplicate_value` 处理；目标或保存路径无效时返回失败字典。
+## [br]
+## @api private
 func _write_entry(entry: Dictionary, value: Variant) -> Dictionary:
-	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		entry,
-		"target"
-	)
+	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "target")
 	if not (target_value is Object):
-		return {
-			"ok": false,
-			"error": "Property transaction target is invalid.",
-		}
+		return { "ok": false, "error": "Property transaction target is invalid.", }
 	var target: Object = target_value
 	if not is_instance_valid(target):
-		return {
-			"ok": false,
-			"error": "Property transaction target is no longer valid.",
-		}
-	if (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-			entry,
-			"selector_mode"
-		)
-		== _SELECTOR_DIRECT
-	):
+		return { "ok": false, "error": "Property transaction target is no longer valid.", }
+	if ((_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(entry, "selector_mode")) == _SELECTOR_DIRECT):
 		return _GF_OBJECT_PROPERTY_TOOLS_SCRIPT.write_direct_property(
 			target,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				entry,
-				"property_name"
-			),
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(entry, "property_name"),
 			_duplicate_value(value, false)
 		)
-	var property_path_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		entry,
-		"property_path"
-	)
+	var property_path_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "property_path")
 	if not (property_path_value is NodePath):
-		return {
-			"ok": false,
-			"error": "Stored indexed property path is invalid.",
-		}
+		return { "ok": false, "error": "Stored indexed property path is invalid.", }
 	var property_path: NodePath = property_path_value
 	return _GF_OBJECT_PROPERTY_TOOLS_SCRIPT.write_property(
 		target,
@@ -1093,56 +1095,25 @@ func _write_entry(entry: Dictionary, value: Variant) -> Dictionary:
 	)
 
 
+## 检查目标和选择器仍有效后读取直接属性或 NodePath 属性。
+## indexed path 以临时 RefCounted 标记区分缺失值，并将成功结果包装为 value 字段。
+## [br]
+## @api private
 func _read_entry(entry: Dictionary) -> Dictionary:
-	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		entry,
-		"target"
-	)
+	var target_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "target")
 	if not (target_value is Object):
-		return {
-			"ok": false,
-			"error": "Property transaction target is invalid.",
-		}
+		return { "ok": false, "error": "Property transaction target is invalid.", }
 	var target: Object = target_value
 	if not is_instance_valid(target):
-		return {
-			"ok": false,
-			"error": "Property transaction target is no longer valid.",
-		}
-	if (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-			entry,
-			"selector_mode"
-		)
-		== _SELECTOR_DIRECT
-	):
-		var property_name: StringName = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				entry,
-				"property_name"
-			)
-		)
-		if not _GF_OBJECT_PROPERTY_TOOLS_SCRIPT.has_property(
-			target,
-			property_name
-		):
-			return {
-				"ok": false,
-				"error": "Direct property is no longer available.",
-			}
-		return {
-			"ok": true,
-			"value": target.get(property_name),
-		}
-	var property_path_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		entry,
-		"property_path"
-	)
+		return { "ok": false, "error": "Property transaction target is no longer valid.", }
+	if ((_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(entry, "selector_mode")) == _SELECTOR_DIRECT):
+		var property_name: StringName = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(entry, "property_name")
+		if not (_GF_OBJECT_PROPERTY_TOOLS_SCRIPT.has_property(target, property_name)):
+			return { "ok": false, "error": "Direct property is no longer available.", }
+		return { "ok": true, "value": target.get(property_name), }
+	var property_path_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "property_path")
 	if not (property_path_value is NodePath):
-		return {
-			"ok": false,
-			"error": "Stored indexed property path is invalid.",
-		}
+		return { "ok": false, "error": "Stored indexed property path is invalid.", }
 	var property_path: NodePath = property_path_value
 	var missing_marker: RefCounted = RefCounted.new()
 	var value: Variant = _GF_OBJECT_PROPERTY_TOOLS_SCRIPT.read_property(
@@ -1151,16 +1122,13 @@ func _read_entry(entry: Dictionary) -> Dictionary:
 		missing_marker
 	)
 	if is_same(value, missing_marker):
-		return {
-			"ok": false,
-			"error": "Indexed property path is no longer available.",
-		}
-	return {
-		"ok": true,
-		"value": value,
-	}
+		return { "ok": false, "error": "Indexed property path is no longer available.", }
+	return { "ok": true, "value": value, }
 
 
+## 保存首次执行条目副本及其 old_value 顺序快照，并标记快照已建立。
+## [br]
+## @api private
 func _capture_first_snapshot(entries: Array[Dictionary]) -> void:
 	_execution_entries = _copy_dictionary_array(entries)
 	_first_snapshots.clear()
@@ -1174,6 +1142,9 @@ func _capture_first_snapshot(entries: Array[Dictionary]) -> void:
 	_has_first_snapshot = true
 
 
+## 按首次执行条目顺序复制 new_value，供重做前重新预检。
+## [br]
+## @api private
 func _get_execution_new_values() -> Array:
 	var values: Array = []
 	for entry: Dictionary in _execution_entries:
@@ -1186,18 +1157,27 @@ func _get_execution_new_values() -> Array:
 	return values
 
 
+## 复制待恢复值、记录恢复顺序，并设置需要显式恢复的状态标志。
+## [br]
+## @api private
 func _set_pending_recovery(values: Array, reverse_order: bool) -> void:
 	_pending_recovery_values = _duplicate_value_array(values)
 	_pending_recovery_reverse_order = reverse_order
 	_recovery_required = true
 
 
+## 清空待恢复值，将方向复位为逆序并清除恢复必需标志。
+## [br]
+## @api private
 func _clear_pending_recovery() -> void:
 	_pending_recovery_values.clear()
 	_pending_recovery_reverse_order = true
 	_recovery_required = false
 
 
+## 逐项复制数组中的 Variant 值，Resource 不请求专门复制。
+## [br]
+## @api private
 func _duplicate_value_array(values: Array) -> Array:
 	var result: Array = []
 	for value: Variant in values:
@@ -1205,10 +1185,10 @@ func _duplicate_value_array(values: Array) -> Array:
 	return result
 
 
-func _append_overlap_issues(
-	entries: Array[Dictionary],
-	issues: Array[Dictionary]
-) -> void:
+## 对每个条目检查此前条目，发现首个重叠选择器时为后项追加一个预检 issue。
+## [br]
+## @api private
+func _append_overlap_issues(entries: Array[Dictionary], issues: Array[Dictionary]) -> void:
 	for right_index: int in range(entries.size()):
 		var right: Dictionary = entries[right_index]
 		for left_index: int in range(right_index):
@@ -1217,7 +1197,11 @@ func _append_overlap_issues(
 				continue
 			issues.append(
 				_make_issue(
-					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(right, "index", -1),
+					_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+						right,
+						"index",
+						-1
+					),
 					&"overlapping_selector",
 					"Property transaction selectors overlap on the same target.",
 					&"preflight",
@@ -1227,46 +1211,24 @@ func _append_overlap_issues(
 			break
 
 
+## 仅当两个选择器指向同一对象和根属性，且整根属性或路径分量前缀相交时返回 true。
+## [br]
+## @api private
 func _selectors_overlap(left: Dictionary, right: Dictionary) -> bool:
-	var left_target: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		left,
-		"target"
-	)
-	var right_target: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		right,
-		"target"
-	)
+	var left_target: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(left, "target")
+	var right_target: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(right, "target")
 	if not (left_target is Object) or not (right_target is Object):
 		return false
 	var left_object: Object = left_target
 	var right_object: Object = right_target
 	if left_object.get_instance_id() != right_object.get_instance_id():
 		return false
-	if (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(left, "root_property")
-		!= _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-			right,
-			"root_property"
-		)
-	):
+	if (_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(left, "root_property") != (_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(right, "root_property"))):
 		return false
-	if (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(left, "root_selector")
-		or _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(right, "root_selector")
-	):
+	if (_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(left, "root_selector") or _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(right, "root_selector")):
 		return true
-	var left_components: PackedStringArray = (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(
-			left,
-			"selector_components"
-		)
-	)
-	var right_components: PackedStringArray = (
-		_GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(
-			right,
-			"selector_components"
-		)
-	)
+	var left_components: PackedStringArray = _GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(left, "selector_components")
+	var right_components: PackedStringArray = _GF_VARIANT_ACCESS_SCRIPT.get_option_packed_string_array(right, "selector_components")
 	if left_components.is_empty() or right_components.is_empty():
 		return false
 	var shared_component_count: int = mini(
@@ -1279,63 +1241,52 @@ func _selectors_overlap(left: Dictionary, right: Dictionary) -> bool:
 	return true
 
 
-func _make_property_selector_components(
-	property_path: NodePath
-) -> PackedStringArray:
+## 按 NodePath 顺序将首个 name 和全部 subname 转为属性选择器分量。
+## [br]
+## @api private
+func _make_property_selector_components(property_path: NodePath) -> PackedStringArray:
 	var components: PackedStringArray = PackedStringArray()
 	if property_path.get_name_count() > 0:
-		var _append_root_name: bool = components.append(
-			String(property_path.get_name(0))
-		)
+		var _append_root_name: bool = components.append(String(property_path.get_name(0)))
 	for subname_index: int in range(property_path.get_subname_count()):
-		var _append_subname: bool = components.append(
-			String(property_path.get_subname(subname_index))
-		)
+		var _append_subname: bool = components.append(String(property_path.get_subname(subname_index)))
 	return components
 
 
+## 复制配置中的 target、选择器和 metadata，并按 duplicate_resources 选项复制 new_value。
+## 未提供的字段不会写入输出条目。
+## [br]
+## @api private
 func _copy_configured_changes(changes: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for change: Dictionary in changes:
 		var copied: Dictionary = {}
 		if _has_option_key(change, &"target"):
-			copied["target"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-				change,
-				"target"
-			)
+			copied["target"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "target")
 		if _has_option_key(change, &"property_name"):
-			copied["property_name"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-				change,
-				"property_name"
-			)
+			copied["property_name"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "property_name")
 		if _has_option_key(change, &"property_path"):
-			copied["property_path"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-				change,
-				"property_path"
-			)
+			copied["property_path"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "property_path")
 		if _has_option_key(change, &"new_value"):
 			copied["new_value"] = _duplicate_value(
-				_GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-					change,
-					"new_value"
-				),
+				_GF_VARIANT_ACCESS_SCRIPT.get_option_value(change, "new_value"),
 				_duplicate_resources
 			)
-		copied["metadata"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
-			change,
-			"metadata"
-		).duplicate(true)
+		copied["metadata"] = (_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(change, "metadata").duplicate(true))
 		result.append(copied)
 	return result
 
 
+## 将单条预检 issue 包装为失败结果，供配置项与执行项预检共享处理路径。
+## [br]
+## @api private
 func _make_prepare_failure(issue: Dictionary) -> Dictionary:
-	return {
-		"ok": false,
-		"issue": issue,
-	}
+	return { "ok": false, "issue": issue, }
 
 
+## 组装带索引、阶段、目标和深复制 metadata 的 issue，并附上存在的属性选择器。
+## [br]
+## @api private
 func _make_issue(
 	index: int,
 	kind: StringName,
@@ -1349,26 +1300,19 @@ func _make_issue(
 		"message": message,
 		"phase": phase,
 		"target": _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "target"),
-		"metadata": _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(
-			entry,
-			"metadata"
-		).duplicate(true),
+		"metadata": (_GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(entry, "metadata").duplicate(true)),
 	}
 	if _has_option_key(entry, &"property_name"):
-		issue["property_name"] = (
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(
-				entry,
-				"property_name"
-			)
-		)
+		issue["property_name"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_string_name(entry, "property_name")
 	if _has_option_key(entry, &"property_path"):
-		issue["property_path"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-			entry,
-			"property_path"
-		)
+		issue["property_path"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(entry, "property_path")
 	return issue
 
 
+## 为忙碌、已执行或待恢复等不可用状态生成 preflight 失败报告。
+## 报告包含 ERR_UNAVAILABLE 和当前 recovery_required 标志。
+## [br]
+## @api private
 func _make_unavailable_report(kind: StringName, message: String) -> Dictionary:
 	return _make_report(
 		false,
@@ -1376,13 +1320,22 @@ func _make_unavailable_report(kind: StringName, message: String) -> Dictionary:
 		&"preflight",
 		ERR_UNAVAILABLE,
 		[],
-		[_make_issue(-1, kind, message, &"preflight")],
-		{
-			"recovery_required": _recovery_required,
-		}
+		[
+			_make_issue(
+				-1,
+				kind,
+				message,
+				&"preflight"
+			),
+		],
+		{ "recovery_required": _recovery_required, }
 	)
 
 
+## 汇总事务状态、计数、首个失败索引、条目、issues 和 metadata。
+## entries 与 issues 深复制；requested_count 默认取当前配置变更数。
+## [br]
+## @api private
 func _make_report(
 	ok: bool,
 	status: StringName,
@@ -1402,28 +1355,13 @@ func _make_report(
 			"requested_count",
 			_changes.size()
 		),
-		"applied_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			details,
-			"applied_count"
-		),
-		"unchanged_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			details,
-			"unchanged_count"
-		),
-		"attempted_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			details,
-			"attempted_count"
-		),
-		"rollback_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
-			details,
-			"rollback_count"
-		),
+		"applied_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(details, "applied_count"),
+		"unchanged_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(details, "unchanged_count"),
+		"attempted_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(details, "attempted_count"),
+		"rollback_count": _GF_VARIANT_ACCESS_SCRIPT.get_option_int(details, "rollback_count"),
 		"failed_count": _count_failed_indices(issues),
 		"failed_index": _get_first_failed_index(issues),
-		"rolled_back": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
-			details,
-			"rolled_back"
-		),
+		"rolled_back": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(details, "rolled_back"),
 		"recovery_required": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
 			details,
 			"recovery_required",
@@ -1435,6 +1373,9 @@ func _make_report(
 	}
 
 
+## 统计 issues 中不同 index 的数量，同一索引的多条诊断只计一次。
+## [br]
+## @api private
 func _count_failed_indices(issues: Array[Dictionary]) -> int:
 	var failed_indices: Dictionary = {}
 	for issue: Dictionary in issues:
@@ -1447,18 +1388,25 @@ func _count_failed_indices(issues: Array[Dictionary]) -> int:
 	return failed_indices.size()
 
 
+## 返回首条 issue 的 index；issue 数组为空时返回 -1。
+## [br]
+## @api private
 func _get_first_failed_index(issues: Array[Dictionary]) -> int:
 	if issues.is_empty():
 		return -1
-	return _GF_VARIANT_ACCESS_SCRIPT.get_option_int(issues[0], "index", -1)
+	return _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+		issues[0],
+		"index",
+		-1
+	)
 
 
+## 从报告 entries 数组中筛出字典项并返回其原引用；类型不符时返回空数组。
+## [br]
+## @api private
 func _get_report_entries(report: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var entries_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		report,
-		"entries"
-	)
+	var entries_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(report, "entries")
 	if not (entries_value is Array):
 		return result
 	var entries: Array = entries_value
@@ -1469,12 +1417,12 @@ func _get_report_entries(report: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+## 从报告 issues 数组中筛出字典项并返回其原引用；类型不符时返回空数组。
+## [br]
+## @api private
 func _get_report_issues(report: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var issues_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(
-		report,
-		"issues"
-	)
+	var issues_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(report, "issues")
 	if not (issues_value is Array):
 		return result
 	var issues: Array = issues_value
@@ -1485,10 +1433,17 @@ func _get_report_issues(report: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+## 根据 reverse_order 生成从零起始的升序或降序索引数组。
+## [br]
+## @api private
 func _make_index_order(count: int, reverse_order: bool) -> Array[int]:
 	var result: Array[int] = []
 	if reverse_order:
-		for index: int in range(count - 1, -1, -1):
+		for index: int in range(
+			count - 1,
+			-1,
+			-1
+		):
 			result.append(index)
 	else:
 		for index: int in range(count):
@@ -1496,6 +1451,9 @@ func _make_index_order(count: int, reverse_order: bool) -> Array[int]:
 	return result
 
 
+## 深复制字典数组中的每个元素。
+## [br]
+## @api private
 func _copy_dictionary_array(values: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for value: Dictionary in values:
@@ -1503,14 +1461,23 @@ func _copy_dictionary_array(values: Array[Dictionary]) -> Array[Dictionary]:
 	return result
 
 
+## 深复制事务报告字典。
+## [br]
+## @api private
 func _copy_report(report: Dictionary) -> Dictionary:
 	return report.duplicate(true)
 
 
+## 将最近报告保存为深复制，隔离后续对传入字典的修改。
+## [br]
+## @api private
 func _set_last_report(report: Dictionary) -> void:
 	_last_transaction_report = _copy_report(report)
 
 
+## 深复制 Variant；仅在参数为 true 时额外请求复制 Resource。
+## [br]
+## @api private
 func _duplicate_value(value: Variant, duplicate_resources: bool) -> Variant:
 	return _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
 		value,
@@ -1519,16 +1486,20 @@ func _duplicate_value(value: Variant, duplicate_resources: bool) -> Variant:
 	)
 
 
+## 使用 Variant 工具比较值，并启用 StringName 与 String 匹配。
+## [br]
+## @api private
 func _values_equal(left: Variant, right: Variant) -> bool:
 	return _GF_VARIANT_ACCESS_SCRIPT.values_equal(
 		left,
 		right,
-		{
-			"match_string_names": true,
-		}
+		{ "match_string_names": true, }
 	)
 
 
+## 检查字典中是否存在原键；StringName 与 String 键还会互查文本等价形式。
+## [br]
+## @api private
 func _has_option_key(options: Dictionary, key: Variant) -> bool:
 	if options.has(key):
 		return true

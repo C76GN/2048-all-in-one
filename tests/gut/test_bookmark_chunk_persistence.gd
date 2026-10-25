@@ -246,7 +246,7 @@ func test_wrapper_requires_first_save_lease_then_claims_and_reuses_manifest() ->
 		return
 	var operation: GFSaveSectionSnapshotOperation = provider.begin_save_snapshot({
 		ManifestBackedSaveSectionProvider.SAVE_LEASES_CONTEXT_KEY: {
-			&"bookmarks": lease,
+			&"bookmarks": provider.retain_save_context(lease),
 		},
 	})
 	assert_not_null(operation)
@@ -368,7 +368,7 @@ func test_wrapper_load_decodes_strictly_and_rollback_restores_business_catalog()
 	assert_true(chunks.is_empty())
 	var load_context: Dictionary = {
 		ManifestBackedSaveSectionProvider.LOAD_LEASES_CONTEXT_KEY: {
-			&"bookmarks": materialization,
+			&"bookmarks": provider.retain_load_context(materialization),
 		},
 		ManifestBackedSaveSectionProvider.LOAD_MAIN_PROFILE_ID_CONTEXT_KEY: (
 			_MAIN_PROFILE_ID
@@ -377,6 +377,7 @@ func test_wrapper_load_decodes_strictly_and_rollback_restores_business_catalog()
 			_PROFILE_FILE_NAME
 		),
 	}
+	assert_not_null(GFSaveProfileRequest.create({}, load_context, {}), "物化上下文必须只包含有界纯数据。")
 	var previous: GFSaveSection = provider.capture_section(load_context)
 	assert_not_null(previous)
 	if previous == null:

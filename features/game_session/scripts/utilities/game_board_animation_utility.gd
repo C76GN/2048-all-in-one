@@ -135,12 +135,22 @@ func enqueue(action: Object) -> bool:
 
 
 func is_busy() -> bool:
+	return (
+		is_animation_queue_busy()
+		or (is_instance_valid(_board) and _board.is_preparing_visuals())
+	)
+
+
+## 仅查询 Tween/Action 队列，供棋盘自己的异步节点同步避免自阻塞。
+func is_animation_queue_busy() -> bool:
 	return is_instance_valid(_board_queue) and _board_queue.is_processing
 
 
 ## 清空棋盘视觉队列。
 ## @param stop_current: 是否同时取消当前视觉动作。
 func clear(stop_current: bool = true) -> void:
+	if stop_current and is_instance_valid(_board):
+		_board.cancel_pending_visual_preparation()
 	if is_instance_valid(_board_queue):
 		if stop_current and is_instance_valid(_performance_trace_utility):
 			_performance_trace_utility.cancel_presentation(&"queue_cleared")

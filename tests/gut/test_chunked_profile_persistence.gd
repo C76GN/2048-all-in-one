@@ -352,10 +352,12 @@ class FakeChunkProfileExecutor extends ChunkProfileExecutor:
 	##
 	## @param profile_id: 本次保存的逻辑 Profile ID。
 	## @param request: 核心构造的一次性 GF Profile request。
+	## @param _lease: 核心冻结的 chunk 载荷 Lease，本测试替身不领取载荷。
 	## @return 同步或受测试控制的 GF Profile operation。
 	func save_profile(
 		profile_id: StringName,
-		request: GFSaveProfileRequest
+		request: GFSaveProfileRequest,
+		_lease: ChunkProfileSaveLease
 	) -> GFSaveProfileOperation:
 		all_requests_were_non_null = all_requests_were_non_null and request != null
 		calls.append(profile_id)

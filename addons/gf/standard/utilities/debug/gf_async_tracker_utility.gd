@@ -98,9 +98,28 @@ var max_snapshot_entries: int = DEFAULT_MAX_SNAPSHOT_ENTRIES:
 
 # --- 私有变量 ---
 
+## 按 tracking_id 保存异步句柄及其采集元数据。
+## [br]
+## @api private
+## [br]
 var _records: Dictionary = {}
+
+## 下次登记异步句柄时使用的递增 ID。
+## [br]
+## @api private
+## [br]
 var _next_tracking_id: int = 1
+
+## 是否有记录状态变化尚待消费。
+## [br]
+## @api private
+## [br]
 var _dirty: bool = false
+
+## 正在刷新快照 Provider 的 tracking_id 集合，用于阻止同一记录重入刷新。
+## [br]
+## @api private
+## [br]
 var _refreshing_tracking_ids: Dictionary = {}
 
 
@@ -203,7 +222,11 @@ func untrack_handle(handle: Object) -> int:
 	var removed_count: int = 0
 	for tracking_id: int in _records.keys():
 		var record: Dictionary = GFVariantData.as_dictionary(_records[tracking_id])
-		if GFVariantData.get_option_int(record, "handle_instance_id", -1) != handle.get_instance_id():
+		if GFVariantData.get_option_int(
+			record,
+			"handle_instance_id",
+			-1
+		) != handle.get_instance_id():
 			continue
 		if untrack_id(tracking_id):
 			removed_count += 1
@@ -319,18 +342,15 @@ func refresh_snapshot(tracking_id: int) -> Dictionary:
 	var truncated: bool = entry_count > bounded_snapshot.size()
 	record["snapshot"] = GFReportValueCodec.to_report_dictionary(
 		bounded_snapshot,
-		GFReportValueCodec.make_redaction_options(GFReportValueCodec.REDACTION_PROFILE_DEBUG, {
-			"max_depth": 8,
-			"max_string_length": 2048,
-		})
+		GFReportValueCodec.make_redaction_options(
+			GFReportValueCodec.REDACTION_PROFILE_DEBUG,
+			{ "max_depth": 8, "max_string_length": 2048, }
+		)
 	)
 	record["snapshot_entry_count"] = entry_count
 	record["snapshot_truncated"] = truncated
 	record["snapshot_stale"] = false
-	record["snapshot_attempted_msec"] = GFVariantData.get_option_int(
-		report,
-		"attempted_msec"
-	)
+	record["snapshot_attempted_msec"] = GFVariantData.get_option_int(report, "attempted_msec")
 	record["snapshot_refreshed_msec"] = Time.get_ticks_msec()
 	record["snapshot_error"] = ""
 	_records[tracking_id] = record
@@ -363,11 +383,10 @@ func refresh_snapshots(max_provider_calls: int = DEFAULT_MAX_PROVIDER_CALLS) -> 
 	var refreshed_count: int = 0
 	var failed_count: int = 0
 	for tracking_id: int in tracking_ids:
+		if not _records.has(tracking_id):
+			continue
 		var record: Dictionary = GFVariantData.as_dictionary(_records[tracking_id])
-		var provider_ref: Dictionary = GFVariantData.get_option_dictionary(
-			record,
-			"snapshot_provider_ref"
-		)
+		var provider_ref: Dictionary = GFVariantData.get_option_dictionary(record, "snapshot_provider_ref")
 		if provider_ref.is_empty():
 			continue
 		if not _resolve_snapshot_provider(record).is_valid():
@@ -445,13 +464,24 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 将内部追踪记录整理为公开快照字段，并省略空的可选内容。
+## [br]
+## @api private
+## [br]
 func _record_to_snapshot(record: Dictionary, is_valid_record: bool) -> Dictionary:
-	var created_msec: int = GFVariantData.get_option_int(record, "created_msec", Time.get_ticks_msec())
+	var created_msec: int = GFVariantData.get_option_int(
+		record,
+		"created_msec",
+		Time.get_ticks_msec()
+	)
 	var result: Dictionary = {
 		"tracking_id": GFVariantData.get_option_int(record, "tracking_id"),
 		"label": GFVariantData.get_option_string_name(record, "label"),
 		"valid": is_valid_record,
-		"age_msec": maxi(Time.get_ticks_msec() - created_msec, 0),
+		"age_msec": maxi(
+			Time.get_ticks_msec() - created_msec,
+			0
+		),
 		"handle_instance_id": GFVariantData.get_option_int(record, "handle_instance_id"),
 		"metadata": GFVariantData.get_option_dictionary(record, "metadata"),
 	}
@@ -466,10 +496,7 @@ func _record_to_snapshot(record: Dictionary, is_valid_record: bool) -> Dictionar
 	result["snapshot_entry_count"] = GFVariantData.get_option_int(record, "snapshot_entry_count")
 	result["snapshot_truncated"] = GFVariantData.get_option_bool(record, "snapshot_truncated")
 	result["snapshot_stale"] = GFVariantData.get_option_bool(record, "snapshot_stale")
-	result["snapshot_attempted_msec"] = GFVariantData.get_option_int(
-		record,
-		"snapshot_attempted_msec"
-	)
+	result["snapshot_attempted_msec"] = GFVariantData.get_option_int(record, "snapshot_attempted_msec")
 	result["snapshot_refreshed_msec"] = GFVariantData.get_option_int(record, "snapshot_refreshed_msec")
 	var snapshot_error: String = GFVariantData.get_option_string(record, "snapshot_error")
 	if not snapshot_error.is_empty():
@@ -477,6 +504,10 @@ func _record_to_snapshot(record: Dictionary, is_valid_record: bool) -> Dictionar
 	return result
 
 
+## 将一次快照刷新失败写回记录，并在报告中注明旧快照是否仍可用。
+## [br]
+## @api private
+## [br]
 func _record_snapshot_refresh_failure(
 	tracking_id: int,
 	record: Dictionary,
@@ -488,10 +519,7 @@ func _record_snapshot_refresh_failure(
 		"attempted_msec",
 		Time.get_ticks_msec()
 	)
-	var stale: bool = (
-		GFVariantData.get_option_int(record, "snapshot_refreshed_msec") > 0
-		or not GFVariantData.get_option_dictionary(record, "snapshot").is_empty()
-	)
+	var stale: bool = (GFVariantData.get_option_int(record, "snapshot_refreshed_msec") > 0 or not GFVariantData.get_option_dictionary(record, "snapshot").is_empty())
 	record["snapshot_stale"] = stale
 	record["snapshot_attempted_msec"] = attempted_msec
 	record["snapshot_error"] = error
@@ -502,6 +530,10 @@ func _record_snapshot_refresh_failure(
 	return report
 
 
+## 按 max_snapshot_entries 截取 Provider 快照；上限不大于零时返回空字典。
+## [br]
+## @api private
+## [br]
 func _make_bounded_snapshot(snapshot: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	if max_snapshot_entries <= 0:
@@ -515,6 +547,10 @@ func _make_bounded_snapshot(snapshot: Dictionary) -> Dictionary:
 	return result
 
 
+## 统计句柄仍有效且关联快照 Provider 可调用的记录数。
+## [br]
+## @api private
+## [br]
 func _count_refreshable_records() -> int:
 	var count: int = 0
 	for record_value: Variant in _records.values():
@@ -524,26 +560,40 @@ func _count_refreshable_records() -> int:
 	return count
 
 
+## 将静态 Callable 或对象方法编码为可恢复的 Provider 引用字段。
+## [br]
+## @api private
+## [br]
 func _make_snapshot_provider_ref(snapshot_provider: Callable) -> Dictionary:
 	if not snapshot_provider.is_valid():
 		return {}
 	var target: Object = snapshot_provider.get_object()
 	if target == null:
-		return {
-			"callable": snapshot_provider,
-		}
+		return { "callable": snapshot_provider, }
 	return {
 		"target_ref": weakref(target),
 		"target_instance_id": target.get_instance_id(),
 		"method": snapshot_provider.get_method(),
+		"bound_arguments": snapshot_provider.get_bound_arguments(),
+		"unbound_argument_count": snapshot_provider.get_unbound_arguments_count(),
 	}
 
 
+## 从记录中的 Callable 或弱引用字段恢复快照 Provider；目标失效时返回空 Callable。
+## [br]
+## @api private
+## [br]
 func _resolve_snapshot_provider(record: Dictionary) -> Callable:
 	var provider_ref: Dictionary = GFVariantData.get_option_dictionary(record, "snapshot_provider_ref")
 	if provider_ref.is_empty():
 		return Callable()
-	var static_callable: Callable = _variant_to_callable(GFVariantData.get_option_value(provider_ref, "callable", Callable()))
+	var static_callable: Callable = _variant_to_callable(
+		GFVariantData.get_option_value(
+			provider_ref,
+			"callable",
+			Callable()
+		)
+	)
 	if static_callable.is_valid():
 		return static_callable
 	var target: Object = _weak_ref_to_object(_variant_to_weak_ref(GFVariantData.get_option_value(provider_ref, "target_ref")))
@@ -552,13 +602,28 @@ func _resolve_snapshot_provider(record: Dictionary) -> Callable:
 	var method_name: StringName = GFVariantData.get_option_string_name(provider_ref, "method")
 	if method_name == &"":
 		return Callable()
-	return Callable(target, method_name)
+	var provider: Callable = Callable(target, method_name)
+	var bound_arguments: Array = GFVariantData.get_option_array(provider_ref, "bound_arguments")
+	if not bound_arguments.is_empty():
+		provider = provider.bindv(bound_arguments)
+	var unbound_count: int = GFVariantData.get_option_int(provider_ref, "unbound_argument_count")
+	if unbound_count > 0:
+		provider = provider.unbind(unbound_count)
+	return provider
 
 
+## 检查记录保存的句柄弱引用是否仍指向对象。
+## [br]
+## @api private
+## [br]
 func _record_handle_is_valid(record: Dictionary) -> bool:
 	return _weak_ref_to_object(_variant_to_weak_ref(GFVariantData.get_option_value(record, "handle_ref"))) != null
 
 
+## 统计当前记录中句柄对象已经失效的条目数。
+## [br]
+## @api private
+## [br]
 func _get_invalid_count() -> int:
 	var invalid_count: int = 0
 	for record_value: Variant in _records.values():
@@ -568,6 +633,10 @@ func _get_invalid_count() -> int:
 	return invalid_count
 
 
+## 采集当前调用栈并按 max_stack_trace_chars 截断文本。
+## [br]
+## @api private
+## [br]
 func _capture_stack_trace() -> String:
 	if max_stack_trace_chars <= 0:
 		return ""
@@ -578,13 +647,27 @@ func _capture_stack_trace() -> String:
 		var source: String = GFVariantData.get_option_string(entry, "source")
 		var function_name: String = GFVariantData.get_option_string(entry, "function")
 		var line_number: int = GFVariantData.get_option_int(entry, "line")
-		var line_text: String = "%s:%d %s" % [source, line_number, function_name]
-		text = line_text if text.is_empty() else "%s\n%s" % [text, line_text]
+		var line_text: String = (
+			"%s:%d %s"
+			% [
+				source,
+				line_number,
+				function_name,
+			]
+		)
+		text = line_text if text.is_empty() else (
+			"%s\n%s"
+			% [text, line_text]
+		)
 		if text.length() >= max_stack_trace_chars:
 			return text.substr(0, max_stack_trace_chars)
 	return text
 
 
+## 仅当 Variant 实际为 Callable 时返回其值，否则返回空 Callable。
+## [br]
+## @api private
+## [br]
 func _variant_to_callable(value: Variant) -> Callable:
 	if value is Callable:
 		var callback: Callable = value
@@ -592,6 +675,10 @@ func _variant_to_callable(value: Variant) -> Callable:
 	return Callable()
 
 
+## 仅当 Variant 实际为 WeakRef 时返回其值，否则返回 null。
+## [br]
+## @api private
+## [br]
 func _variant_to_weak_ref(value: Variant) -> WeakRef:
 	if value is WeakRef:
 		var weak_ref: WeakRef = value
@@ -599,6 +686,10 @@ func _variant_to_weak_ref(value: Variant) -> WeakRef:
 	return null
 
 
+## 解析弱引用中的对象；引用为空、已失效或目标不是 Object 时返回 null。
+## [br]
+## @api private
+## [br]
 func _weak_ref_to_object(weak_ref: WeakRef) -> Object:
 	if weak_ref == null:
 		return null

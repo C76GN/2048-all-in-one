@@ -1,3 +1,5 @@
+@tool
+
 ## GFConfigRangeValidationRule: 数值范围校验规则。
 ##
 ## 用于声明字段数值上下限。上下限可以单独启用，比较方式可选择是否包含边界。
@@ -79,6 +81,8 @@ func _get_default_rule_id() -> StringName:
 ## [br]
 ## @api protected
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param value: 待校验值。
 ## [br]
 ## @param context: 校验上下文。
@@ -90,32 +94,88 @@ func _get_default_rule_id() -> StringName:
 ## @schema context: Dictionary，可包含 table_name、row_key、field、source、line 和 column 字段。
 ## [br]
 ## @schema report: GFConfigValidationReport 兼容 Dictionary，会被当前规则修改。
-func _validate_value(value: Variant, context: Dictionary, report: Dictionary) -> void:
+func _validate_value(
+	value: Variant,
+	context: Dictionary,
+	report: Dictionary
+) -> void:
 	if typeof(value) != TYPE_INT and typeof(value) != TYPE_FLOAT:
-		_add_issue(report, _make_issue_context(context, value, "int or float"), "range_invalid_type", "范围校验只支持 int 或 float。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				"int or float"
+			),
+			"range_invalid_type",
+			"范围校验只支持 int 或 float。"
+		)
 		return
 
 	var number: float = GFVariantData.to_float(value)
 	if is_nan(number) or is_inf(number):
-		_add_issue(report, _make_issue_context(context, value, "finite_number"), "range_invalid_number", "数值必须是有限数字。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				"finite_number"
+			),
+			"range_invalid_number",
+			"数值必须是有限数字。"
+		)
 		return
 	if has_minimum and not _passes_minimum(number):
-		_add_issue(report, _make_issue_context(context, value, _describe_range()), "range_below_minimum", "数值小于允许范围。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				_describe_range()
+			),
+			"range_below_minimum",
+			"数值小于允许范围。"
+		)
 	if has_maximum and not _passes_maximum(number):
-		_add_issue(report, _make_issue_context(context, value, _describe_range()), "range_above_maximum", "数值大于允许范围。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				_describe_range()
+			),
+			"range_above_maximum",
+			"数值大于允许范围。"
+		)
 
 
 # --- 私有/辅助方法 ---
 
+## 按 minimum 与 inclusive_minimum 判断数值是否通过下界。
+## [br]
+## @api private
+## [br]
 func _passes_minimum(value: float) -> bool:
 	return value >= minimum if inclusive_minimum else value > minimum
 
 
+## 按 maximum 与 inclusive_maximum 判断数值是否通过上界。
+## [br]
+## @api private
+## [br]
 func _passes_maximum(value: float) -> bool:
 	return value <= maximum if inclusive_maximum else value < maximum
 
 
-func _make_issue_context(context: Dictionary, value: Variant, expected_value: Variant) -> Dictionary:
+## 复制诊断上下文并附加实际值和期望范围。
+## [br]
+## @api private
+## [br]
+func _make_issue_context(
+	context: Dictionary,
+	value: Variant,
+	expected_value: Variant
+) -> Dictionary:
 	var issue_context: Dictionary = context.duplicate(true)
 	issue_context["value"] = GFVariantData.duplicate_variant(value)
 	issue_context["actual_value"] = GFVariantData.duplicate_variant(value)
@@ -123,12 +183,22 @@ func _make_issue_context(context: Dictionary, value: Variant, expected_value: Va
 	return issue_context
 
 
+## 将已配置的上下界及其包含关系格式化为范围描述。
+## [br]
+## @api private
+## [br]
 func _describe_range() -> String:
 	var parts: PackedStringArray = PackedStringArray()
 	if has_minimum:
 		var minimum_prefix: String = ">=" if inclusive_minimum else ">"
-		var _minimum_appended: bool = parts.append("%s %s" % [minimum_prefix, str(minimum)])
+		var _minimum_appended: bool = parts.append(
+			"%s %s"
+			% [minimum_prefix, str(minimum)]
+		)
 	if has_maximum:
 		var maximum_prefix: String = "<=" if inclusive_maximum else "<"
-		var _maximum_appended: bool = parts.append("%s %s" % [maximum_prefix, str(maximum)])
+		var _maximum_appended: bool = parts.append(
+			"%s %s"
+			% [maximum_prefix, str(maximum)]
+		)
 	return " and ".join(parts) if not parts.is_empty() else "number"

@@ -48,7 +48,7 @@ GF 没有与“四向、带空洞、连续 lane”完全同义的通用类型。
 - 鼠标中键拖动、滚轮缩放、原生触控板手势和双指触摸由 `GFSpatialCanvas2D` 自己的输入策略和内部 `GFPointerGestureUtility` 统一归一化；控制器不再创建第二套通用手势状态机。世界/画布/屏幕坐标由同一个 `GFSpatialCanvas2D` 换算，运行时连接由 `GFSignalUtility` 管理。
 - 单指短滑只负责棋盘移动，并通过由 game_session 拥有的 `GFVirtualInputSource` 写入玩法抽象动作；它不直接调用命令。双指序列一旦成立，本轮触摸只负责画布平移/缩放，不再回落成单指移动。
 - 由 game_session 拥有的 `GameplayResponsiveLayoutController` 在桌面、紧凑横屏和竖屏间调整棋盘留白；HUD 始终是由 GF 安全区保护的全屏覆盖层，摘要、通知和回合字幕共用屏幕边缘反馈轨。横屏按棋盘实际世界包围盒宽高比动态求解右侧 fit inset，并在几何变化时重算；竖屏则把反馈轨放在棋盘与触控区之间。瞬时文本和操作栏不得进入棋盘矩形外扩 50px 的动态包络。继承布局的左右栏在所有玩法断点都关闭。
-- `BoardTopology.get_cells_in_rect()` 使用行区间缓存与二分边界查询可见活跃单元；由 game_session 拥有的 `GameBoardController` 在揭示前按单帧预算把最多 256 个当前窗口格子与方块完整预热到 `GFObjectPoolUtility`，重复 setup 只保留最新请求且不并发启动第二个预热 worker。完整模型不受裁剪影响；由 themes 拥有的 tile 表现不再保留整块底板，因此缩放过小或实验拓扑超过 256 个可见格时暂时隐藏逐格 Control，未来若需要轮廓必须使用独立低成本 silhouette，而不能恢复密集底板。
+- `BoardTopology.get_cells_in_rect()` 使用行区间缓存与二分边界查询可见活跃单元；由 game_session 拥有的 `GameBoardController` 在揭示前通过分批 `prewarm()` 与异步 `acquire()` 准备最多 256 个当前窗口格子与方块，持有每次借用的 `GFObjectPoolLease` 并在归还或离场时释放，重复 setup 只保留最新请求且不并发启动第二个预热 worker。完整模型不受裁剪影响；由 themes 拥有的 tile 表现不再保留整块底板，因此缩放过小或实验拓扑超过 256 个可见格时暂时隐藏逐格 Control，未来若需要轮廓必须使用独立低成本 silhouette，而不能恢复密集底板。
 - 原 3x3 至 8x8 模式选择通过 `scalable_square_board_template.tres` 生成矩形拓扑。
 - 调试扩建仅支持矩形正方形；它不是玩家棋盘编辑器。
 - `board_editor` 已提供画笔、橡皮、矩形与十字预设、位置规范化、连通分量提示、局部 GF 撤销历史和玩家模板目录；撤销/重做通过 feature 自有 GF 输入上下文消费，控件与草稿信号由 `GFSignalUtility` 管理。

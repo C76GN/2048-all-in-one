@@ -65,6 +65,9 @@ signal maximum_reached(current_value: float)
 
 # --- 常量 ---
 
+## 为数值槽的输入、运算结果和状态配置提供有限浮点数检查。
+## [br]
+## @api private
 const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/gf_combat_finite_math.gd")
 
 
@@ -140,15 +143,30 @@ var validation_callback: Callable = Callable()
 
 # --- 私有变量 ---
 
+## 存储通过有限性检查的下限；读取 min_value 时使用。
+## [br]
+## @api private
 var _min_value: float = 0.0
+
+## 存储通过有限性检查的上限；读取 max_value 时使用。
+## [br]
+## @api private
 var _max_value: float = 100.0
+
+## 存储通过有限性检查的当前值；读取 current_value 时使用。
+## [br]
+## @api private
 var _current_value: float = 100.0
 
 
 # --- Godot 生命周期方法 ---
 
 func _ready() -> void:
-	_current_value = clampf(_current_value, minf(_min_value, _max_value), maxf(_min_value, _max_value))
+	_current_value = clampf(
+		_current_value,
+		minf(_min_value, _max_value),
+		maxf(_min_value, _max_value)
+	)
 
 
 # --- 公共方法 ---
@@ -157,12 +175,18 @@ func _ready() -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param p_min_value: 数值下限。
 ## [br]
 ## @param p_max_value: 数值上限。
 ## [br]
 ## @param p_current_value: 当前数值。
-func configure(p_min_value: float, p_max_value: float, p_current_value: float) -> void:
+func configure(
+	p_min_value: float,
+	p_max_value: float,
+	p_current_value: float
+) -> void:
 	if (
 		not _GF_COMBAT_FINITE_MATH.is_finite_float(p_min_value)
 		or not _GF_COMBAT_FINITE_MATH.is_finite_float(p_max_value)
@@ -183,7 +207,11 @@ func set_value(value: float) -> void:
 	if not _GF_COMBAT_FINITE_MATH.is_finite_float(value):
 		return
 	var previous_value: float = current_value
-	current_value = clampf(value, minf(min_value, max_value), maxf(min_value, max_value))
+	current_value = clampf(
+		value,
+		minf(min_value, max_value),
+		maxf(min_value, max_value)
+	)
 	if is_equal_approx(previous_value, current_value):
 		return
 
@@ -199,10 +227,7 @@ func set_value(value: float) -> void:
 ## [br]
 ## @param p_max_value: 数值上限。
 func set_bounds(p_min_value: float, p_max_value: float) -> void:
-	if (
-		not _GF_COMBAT_FINITE_MATH.is_finite_float(p_min_value)
-		or not _GF_COMBAT_FINITE_MATH.is_finite_float(p_max_value)
-	):
+	if (not _GF_COMBAT_FINITE_MATH.is_finite_float(p_min_value) or not _GF_COMBAT_FINITE_MATH.is_finite_float(p_max_value)):
 		return
 	_min_value = p_min_value
 	_max_value = p_max_value
@@ -219,7 +244,11 @@ func get_ratio() -> float:
 	var high: float = maxf(min_value, max_value)
 	if is_equal_approx(high, low):
 		return 0.0
-	return clampf((current_value - low) / (high - low), 0.0, 1.0)
+	return clampf(
+		(current_value - low) / (high - low),
+		0.0,
+		1.0
+	)
 
 
 ## 检查动作类别是否可被当前数值槽接收。
@@ -273,7 +302,12 @@ func clear_modifiers() -> void:
 ## @return: 应用结果；前后值只描述本动作提交，不包含观察信号触发的后续嵌套修改。
 func apply_action(action: GFCombatAction) -> GFCombatActionResult:
 	if action == null:
-		var null_result: GFCombatActionResult = GFCombatActionResult.make_failure(&"null_action", null, current_value, metadata)
+		var null_result: GFCombatActionResult = GFCombatActionResult.make_failure(
+			&"null_action",
+			null,
+			current_value,
+			metadata
+		)
 		action_rejected.emit(null_result)
 		return null_result
 	if not action.is_numeric_state_valid():
@@ -287,7 +321,12 @@ func apply_action(action: GFCombatAction) -> GFCombatActionResult:
 		return numeric_result
 
 	if not can_receive_action_kind(action.action_kind):
-		var kind_result: GFCombatActionResult = GFCombatActionResult.make_failure(&"unaccepted_kind", action, current_value, metadata)
+		var kind_result: GFCombatActionResult = GFCombatActionResult.make_failure(
+			&"unaccepted_kind",
+			action,
+			current_value,
+			metadata
+		)
 		action_rejected.emit(kind_result)
 		return kind_result
 
@@ -304,10 +343,18 @@ func apply_action(action: GFCombatAction) -> GFCombatActionResult:
 		action_rejected.emit(modifier_result)
 		return modifier_result
 	var validation_report: Dictionary = _validate_action(final_action)
-	if not GFVariantData.get_option_bool(validation_report, "ok", true):
+	if not GFVariantData.get_option_bool(
+		validation_report,
+		"ok",
+		true
+	):
 		var rejected_metadata: Dictionary = _get_report_metadata(validation_report)
 		var rejected_result: GFCombatActionResult = GFCombatActionResult.make_failure(
-			GFVariantData.get_option_string_name(validation_report, "reason", &"rejected"),
+			GFVariantData.get_option_string_name(
+				validation_report,
+				"reason",
+				&"rejected"
+			),
 			action,
 			current_value,
 			rejected_metadata
@@ -349,6 +396,9 @@ func apply_action(action: GFCombatAction) -> GFCombatActionResult:
 
 # --- 私有/辅助方法 ---
 
+## 从原动作副本开始，按 modifiers 顺序应用每个非空修正器。
+## [br]
+## @api private
 func _apply_modifiers(action: GFCombatAction) -> GFCombatAction:
 	var result: GFCombatAction = action.duplicate_action()
 	for modifier: GFCombatActionModifier in modifiers:
@@ -358,19 +408,31 @@ func _apply_modifiers(action: GFCombatAction) -> GFCombatAction:
 	return result
 
 
+## 创建默认接受报告，发出动作副本供信号监听者校验，再将有效 callback 返回值合并到报告。
+## [br]
+## @api private
 func _validate_action(action: GFCombatAction) -> Dictionary:
 	var report: Dictionary = {
 		"ok": true,
 		"reason": &"accepted",
 		"metadata": metadata.duplicate(true),
 	}
-	action_validating.emit(action.duplicate_action(), report)
+	action_validating.emit(
+		action.duplicate_action(),
+		report
+	)
 	if validation_callback.is_valid():
-		var callback_result: Variant = validation_callback.call(action.duplicate_action(), report.duplicate(true))
+		var callback_result: Variant = validation_callback.call(
+			action.duplicate_action(),
+			report.duplicate(true)
+		)
 		_merge_validation_result(report, callback_result)
 	return report
 
 
+## 将 bool 或 Dictionary 校验结果并入报告；非这两种类型时不改动报告。
+## [br]
+## @api private
 func _merge_validation_result(report: Dictionary, value: Variant) -> void:
 	if value is bool:
 		report["ok"] = GFVariantData.to_bool(value)
@@ -393,6 +455,9 @@ func _merge_validation_result(report: Dictionary, value: Variant) -> void:
 		report["metadata"] = report_metadata
 
 
+## 按动作的 ADD、SET 或默认减法操作计算未夹取的新数值。
+## [br]
+## @api private
 func _calculate_next_value(action: GFCombatAction) -> float:
 	match action.operation:
 		GFCombatAction.Operation.ADD:
@@ -403,10 +468,16 @@ func _calculate_next_value(action: GFCombatAction) -> float:
 			return current_value - action.amount
 
 
+## 从校验报告读取 metadata 字典。
+## [br]
+## @api private
 func _get_report_metadata(report: Dictionary) -> Dictionary:
 	return GFVariantData.get_option_dictionary(report, "metadata")
 
 
+## 当前值近似等于排序后的下限或上限时发出对应信号；两端相等时两种信号都可触发。
+## [br]
+## @api private
 func _emit_bound_signals() -> void:
 	var low: float = minf(min_value, max_value)
 	var high: float = maxf(min_value, max_value)

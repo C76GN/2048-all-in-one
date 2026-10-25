@@ -81,14 +81,34 @@ func get_event_rich_text(input_event: InputEvent, options: Dictionary = {}) -> S
 	if icon == null or icon.resource_path.is_empty():
 		return ""
 
-	var size: int = GFVariantData.get_option_int(options, "icon_size", icon_size)
+	var size: int = GFVariantData.get_option_int(
+		options,
+		"icon_size",
+		icon_size
+	)
 	var escaped_path: String = _escape_bbcode(icon.resource_path)
 	if size > 0:
-		return "[img=%d]%s[/img]" % [size, escaped_path]
+		return (
+			"[img=%d]%s[/img]"
+			% [size, escaped_path]
+		)
 	return "[img]%s[/img]" % escaped_path
 
 
 # --- 私有/辅助方法 ---
 
+## 把方括号分别替换为 RichTextLabel 的 [lb] 与 [rb] 转义标记。
+## [br]
+## @api private
+## [br]
 func _escape_bbcode(text: String) -> String:
-	return text.replace("[", "[lb]").replace("]", "[rb]")
+	var result: String = ""
+	for character: String in text:
+		match character:
+			"[":
+				result += "[lb]"
+			"]":
+				result += "[rb]"
+			_:
+				result += character
+	return result

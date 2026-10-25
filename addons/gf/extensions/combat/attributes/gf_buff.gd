@@ -26,6 +26,7 @@ enum StackMode {
 	IGNORE,
 }
 
+
 ## 重复添加同 ID Buff 时的持续时间刷新策略。
 ## [br]
 ## @api public
@@ -78,6 +79,9 @@ const REMOVAL_REASON_ENTITY_UNREGISTERED: StringName = &"entity_unregistered"
 ## @since 6.0.0
 const REMOVAL_REASON_DISPOSED: StringName = &"disposed"
 
+## 提供 update 对时间状态进行失败关闭前共用的有限数值检查。
+## [br]
+## @api private
 const _GF_COMBAT_FINITE_MATH = preload("res://addons/gf/extensions/combat/core/gf_combat_finite_math.gd")
 
 
@@ -181,7 +185,14 @@ var removal_reason: StringName = &""
 
 # --- 私有变量 ---
 
+## 累积周期 Tick 的剩余间隔；随状态快照保存，并在单次 Tick 预算耗尽时限制积压量。
+## [br]
+## @api private
 var _tick_accumulator: float = 0.0
+
+## 记录 Buff 是否处于内置 tag/modifier 应用态，供重复应用、移除、层数刷新和快照恢复决定清理或补挂。
+## [br]
+## @api private
 var _effects_applied: bool = false
 
 
@@ -191,12 +202,18 @@ var _effects_applied: bool = false
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param p_id: Buff 标识。
 ## [br]
 ## @param p_duration: Buff 持续时间（秒）。
 ## [br]
 ## @param p_owner: Buff 所属对象。
-func setup(p_id: StringName, p_duration: float, p_owner: Object) -> void:
+func setup(
+	p_id: StringName,
+	p_duration: float,
+	p_owner: Object
+) -> void:
 	id = p_id
 	duration = p_duration
 	time_left = duration
@@ -224,14 +241,27 @@ func get_apply_report(context: Dictionary = {}) -> Dictionary:
 		if check == null:
 			continue
 		var check_report: Dictionary = check.can_apply(_make_lifecycle_context(&"apply_check", context))
-		if GFVariantData.get_option_bool(check_report, "ok", true):
+		if GFVariantData.get_option_bool(
+			check_report,
+			"ok",
+			true
+		):
 			var report_metadata: Dictionary = GFVariantData.get_option_dictionary(report, "metadata")
 			var check_metadata: Dictionary = GFVariantData.get_option_dictionary(check_report, "metadata")
-			var _metadata_merge: Dictionary = GFVariantData.merge_dictionary(report_metadata, check_metadata, true, true)
+			var _metadata_merge: Dictionary = GFVariantData.merge_dictionary(
+				report_metadata,
+				check_metadata,
+				true,
+				true
+			)
 			report["metadata"] = report_metadata
 			continue
 
-		var failed_reason: StringName = GFVariantData.get_option_string_name(check_report, "reason", &"buff_check_failed")
+		var failed_reason: StringName = GFVariantData.get_option_string_name(
+			check_report,
+			"reason",
+			&"buff_check_failed"
+		)
 		report["ok"] = false
 		report["reason"] = failed_reason
 		report["failed_check_id"] = GFVariantData.get_option_string_name(check_report, "check_id")
@@ -267,7 +297,11 @@ func on_apply() -> Dictionary:
 	_effects_applied = true
 	var reports: Array[Dictionary] = _run_apply_effects()
 	var report: Dictionary = _make_lifecycle_report(&"apply", reports)
-	if not GFVariantData.get_option_bool(report, "ok", false):
+	if not GFVariantData.get_option_bool(
+		report,
+		"ok",
+		false
+	):
 		_remove_effects()
 		_effects_applied = false
 	return report
@@ -283,7 +317,10 @@ func on_apply() -> Dictionary:
 ## [br]
 ## @schema return: Dictionary with ok, reason, event, buff_id, changed, failed_effect_id, metadata, and effect_reports.
 func on_remove() -> Dictionary:
-	var reports: Array[Dictionary] = _run_effects(&"remove", { "reason": removal_reason })
+	var reports: Array[Dictionary] = _run_effects(
+		&"remove",
+		{ "reason": removal_reason }
+	)
 	if _effects_applied:
 		_remove_effects()
 		_effects_applied = false
@@ -303,20 +340,45 @@ func on_remove() -> Dictionary:
 ## @schema return: Dictionary with ok, reason, event, buff_id, changed, failed_effect_id, metadata, and effect_reports.
 func on_refresh(p_new_duration: float) -> Dictionary:
 	if stack_mode == StackMode.IGNORE:
-		return _make_lifecycle_report(&"refresh", [], false)
+		return _make_lifecycle_report(
+			&"refresh",
+			[],
+			false
+		)
 
 	var previous_duration: float = duration
 	var previous_time_left: float = time_left
 	var previous_stacks: int = stacks
 	_apply_refresh_duration(p_new_duration)
 	if stack_mode == StackMode.ADD_STACK and max_stacks > 1:
-		stacks = mini(stacks + 1, max_stacks)
-	var stack_delta: int = maxi(0, stacks - previous_stacks)
+		stacks = mini(
+			stacks + 1,
+			max_stacks
+		)
+	var stack_delta: int = maxi(
+		0,
+		stacks - previous_stacks
+	)
 	if _effects_applied and stack_delta > 0:
 		_apply_effects(stack_delta)
-	var reports: Array[Dictionary] = _run_effects(&"refresh", { "refresh_duration": p_new_duration })
-	var report: Dictionary = _make_lifecycle_report(&"refresh", reports, _refresh_changed(previous_duration, previous_time_left, previous_stacks))
-	if not GFVariantData.get_option_bool(report, "ok", false):
+	var reports: Array[Dictionary] = _run_effects(
+		&"refresh",
+		{ "refresh_duration": p_new_duration }
+	)
+	var report: Dictionary = _make_lifecycle_report(
+		&"refresh",
+		reports,
+		_refresh_changed(
+			previous_duration,
+			previous_time_left,
+			previous_stacks
+		)
+	)
+	if not GFVariantData.get_option_bool(
+		report,
+		"ok",
+		false
+	):
 		if _effects_applied and stack_delta > 0:
 			_remove_effects(stack_delta)
 		duration = previous_duration
@@ -339,7 +401,11 @@ func on_refresh(p_new_duration: float) -> Dictionary:
 ## @schema return: Dictionary with ok, reason, event, buff_id, changed, failed_effect_id, metadata, and effect_reports.
 func refresh_from(source_buff: GFBuff) -> Dictionary:
 	if source_buff == null:
-		return _make_lifecycle_report(&"refresh", [], false)
+		return _make_lifecycle_report(
+			&"refresh",
+			[],
+			false
+		)
 	return on_refresh(source_buff.duration)
 
 
@@ -349,7 +415,10 @@ func refresh_from(source_buff: GFBuff) -> Dictionary:
 ## [br]
 ## @param _p_delta: 帧间隔。
 func on_tick(_p_delta: float) -> void:
-	var _reports: Array[Dictionary] = _run_effects(&"tick", { "delta": _p_delta })
+	var _reports: Array[Dictionary] = _run_effects(
+		&"tick",
+		{ "delta": _p_delta }
+	)
 
 
 ## 内部状态更新流程。
@@ -441,27 +510,87 @@ func restore_state_snapshot(snapshot: Dictionary, owner_override: Object = null)
 		_remove_effects()
 		_effects_applied = false
 
-	id = GFVariantData.get_option_string_name(snapshot, "id", id)
-	duration = GFVariantData.get_option_float(snapshot, "duration", duration)
-	time_left = GFVariantData.get_option_float(snapshot, "time_left", time_left)
-	stacks = maxi(GFVariantData.get_option_int(snapshot, "stacks", stacks), 1)
-	max_stacks = maxi(GFVariantData.get_option_int(snapshot, "max_stacks", max_stacks), 1)
-	stack_mode = _int_to_stack_mode(GFVariantData.get_option_int(snapshot, "stack_mode", stack_mode))
-	duration_refresh_policy = _int_to_duration_refresh_policy(
-		GFVariantData.get_option_int(snapshot, "duration_refresh_policy", duration_refresh_policy)
+	id = GFVariantData.get_option_string_name(
+		snapshot,
+		"id",
+		id
 	)
-	tick_interval_seconds = GFVariantData.get_option_float(snapshot, "tick_interval_seconds", tick_interval_seconds)
+	duration = GFVariantData.get_option_float(
+		snapshot,
+		"duration",
+		duration
+	)
+	time_left = GFVariantData.get_option_float(
+		snapshot,
+		"time_left",
+		time_left
+	)
+	stacks = maxi(
+		GFVariantData.get_option_int(
+			snapshot,
+			"stacks",
+			stacks
+		),
+		1
+	)
+	max_stacks = maxi(
+		GFVariantData.get_option_int(
+			snapshot,
+			"max_stacks",
+			max_stacks
+		),
+		1
+	)
+	stack_mode = _int_to_stack_mode(
+		GFVariantData.get_option_int(
+			snapshot,
+			"stack_mode",
+			stack_mode
+		)
+	)
+	duration_refresh_policy = _int_to_duration_refresh_policy(
+		GFVariantData.get_option_int(
+			snapshot,
+			"duration_refresh_policy",
+			duration_refresh_policy
+		)
+	)
+	tick_interval_seconds = GFVariantData.get_option_float(
+		snapshot,
+		"tick_interval_seconds",
+		tick_interval_seconds
+	)
 	max_periodic_ticks_per_update = GFVariantData.get_option_int(
 		snapshot,
 		"max_periodic_ticks_per_update",
 		max_periodic_ticks_per_update
 	)
-	remove_on_expire = GFVariantData.get_option_bool(snapshot, "remove_on_expire", remove_on_expire)
-	_tick_accumulator = GFVariantData.get_option_float(snapshot, "tick_accumulator", _tick_accumulator)
-	removal_reason = GFVariantData.get_option_string_name(snapshot, "removal_reason", removal_reason)
-	tags = GFVariantData.get_option_string_name_array(snapshot, "tags", tags)
+	remove_on_expire = GFVariantData.get_option_bool(
+		snapshot,
+		"remove_on_expire",
+		remove_on_expire
+	)
+	_tick_accumulator = GFVariantData.get_option_float(
+		snapshot,
+		"tick_accumulator",
+		_tick_accumulator
+	)
+	removal_reason = GFVariantData.get_option_string_name(
+		snapshot,
+		"removal_reason",
+		removal_reason
+	)
+	tags = GFVariantData.get_option_string_name_array(
+		snapshot,
+		"tags",
+		tags
+	)
 	modifiers = _dictionaries_to_modifiers(GFVariantData.get_option_array(snapshot, "modifiers"))
-	metadata = GFVariantData.get_option_dictionary(snapshot, "metadata", metadata)
+	metadata = GFVariantData.get_option_dictionary(
+		snapshot,
+		"metadata",
+		metadata
+	)
 	if owner_override != null:
 		owner = owner_override
 	_restore_effect_state_snapshots(GFVariantData.get_option_array(snapshot, "effect_states"))
@@ -472,10 +601,18 @@ func restore_state_snapshot(snapshot: Dictionary, owner_override: Object = null)
 
 # --- 私有/辅助方法 ---
 
+## 建立默认成功的应用检查报告，并将 context.metadata 合并到 Buff 元数据副本。
+## [br]
+## @api private
 func _make_apply_report(context: Dictionary) -> Dictionary:
 	var report_metadata: Dictionary = metadata.duplicate(true)
 	var context_metadata: Dictionary = GFVariantData.get_option_dictionary(context, "metadata")
-	var _metadata_merge: Dictionary = GFVariantData.merge_dictionary(report_metadata, context_metadata, true, true)
+	var _metadata_merge: Dictionary = GFVariantData.merge_dictionary(
+		report_metadata,
+		context_metadata,
+		true,
+		true
+	)
 	return {
 		"ok": true,
 		"reason": &"",
@@ -486,6 +623,9 @@ func _make_apply_report(context: Dictionary) -> Dictionary:
 	}
 
 
+## 汇总生命周期事件所需的 Buff、owner、时长、层数和元数据，再合并事件专属字段。
+## [br]
+## @api private
 func _make_lifecycle_context(event_name: StringName, extra: Dictionary = {}) -> Dictionary:
 	var context: Dictionary = {
 		"buff": self,
@@ -497,10 +637,18 @@ func _make_lifecycle_context(event_name: StringName, extra: Dictionary = {}) -> 
 		"duration": duration,
 		"metadata": metadata.duplicate(true),
 	}
-	var _extra_merge: Dictionary = GFVariantData.merge_dictionary(context, extra, true, true)
+	var _extra_merge: Dictionary = GFVariantData.merge_dictionary(
+		context,
+		extra,
+		true,
+		true
+	)
 	return context
 
 
+## 按列表顺序应用非空效果；遇到首个失败报告时逆序移除此前成功的效果并停止。
+## [br]
+## @api private
 func _run_apply_effects() -> Array[Dictionary]:
 	var reports: Array[Dictionary] = []
 	var context: Dictionary = _make_lifecycle_context(&"apply")
@@ -510,7 +658,11 @@ func _run_apply_effects() -> Array[Dictionary]:
 			continue
 		var report: Dictionary = effect.apply(context)
 		reports.append(report)
-		if GFVariantData.get_option_bool(report, "ok", true):
+		if GFVariantData.get_option_bool(
+			report,
+			"ok",
+			true
+		):
 			applied_effects.append(effect)
 			continue
 
@@ -519,6 +671,9 @@ func _run_apply_effects() -> Array[Dictionary]:
 	return reports
 
 
+## 按事件名调用每个非空效果对应的生命周期方法；未知事件记录为默认成功报告。
+## [br]
+## @api private
 func _run_effects(event_name: StringName, extra: Dictionary = {}) -> Array[Dictionary]:
 	var reports: Array[Dictionary] = []
 	var context: Dictionary = _make_lifecycle_context(event_name, extra)
@@ -541,21 +696,35 @@ func _run_effects(event_name: StringName, extra: Dictionary = {}) -> Array[Dicti
 	return reports
 
 
+## 用失败原因和 apply 回滚标记，按成功应用列表的逆序调用 remove；清理报告不参与返回值。
+## [br]
+## @api private
 func _rollback_applied_effects(applied_effects: Array[GFBuffEffect], failed_report: Dictionary) -> void:
 	if applied_effects.is_empty():
 		return
-	var reason: StringName = GFVariantData.get_option_string_name(failed_report, "reason", &"apply_failed")
-	var rollback_context: Dictionary = _make_lifecycle_context(&"remove", {
-		"reason": reason,
-		"rollback_event": &"apply",
-	})
-	for effect_index: int in range(applied_effects.size() - 1, -1, -1):
+	var reason: StringName = GFVariantData.get_option_string_name(
+		failed_report,
+		"reason",
+		&"apply_failed"
+	)
+	var rollback_context: Dictionary = _make_lifecycle_context(
+		&"remove",
+		{ "reason": reason, "rollback_event": &"apply", }
+	)
+	for effect_index: int in range(
+		applied_effects.size() - 1,
+		-1,
+		-1
+	):
 		var effect: GFBuffEffect = applied_effects[effect_index]
 		if effect == null:
 			continue
 		var _rollback_report: Dictionary = effect.remove(rollback_context)
 
 
+## 汇总生命周期事件和效果报告；首个失败项决定结果原因与 failed_effect_id。
+## [br]
+## @api private
 func _make_lifecycle_report(
 	event_name: StringName,
 	effect_reports: Array[Dictionary],
@@ -572,16 +741,31 @@ func _make_lifecycle_report(
 		"effect_reports": effect_reports.duplicate(true),
 	}
 	for effect_report: Dictionary in effect_reports:
-		if GFVariantData.get_option_bool(effect_report, "ok", true):
+		if GFVariantData.get_option_bool(
+			effect_report,
+			"ok",
+			true
+		):
 			continue
 		result["ok"] = false
-		result["reason"] = GFVariantData.get_option_string_name(effect_report, "reason", &"buff_effect_failed")
+		result["reason"] = GFVariantData.get_option_string_name(
+			effect_report,
+			"reason",
+			&"buff_effect_failed"
+		)
 		result["failed_effect_id"] = GFVariantData.get_option_string_name(effect_report, "effect_id")
 		return result
 	return result
 
 
-func _refresh_changed(previous_duration: float, previous_time_left: float, previous_stacks: int) -> bool:
+## 比较刷新前后的总时长、剩余时长和层数，判断运行状态是否变化。
+## [br]
+## @api private
+func _refresh_changed(
+	previous_duration: float,
+	previous_time_left: float,
+	previous_stacks: int
+) -> bool:
 	if duration != previous_duration:
 		return true
 	if time_left != previous_time_left:
@@ -589,6 +773,9 @@ func _refresh_changed(previous_duration: float, previous_time_left: float, previ
 	return stacks != previous_stacks
 
 
+## 将非空 modifier 按原列表顺序转换为字典，跳过空项。
+## [br]
+## @api private
 func _modifiers_to_dictionaries() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for modifier: GFModifier in modifiers:
@@ -598,6 +785,9 @@ func _modifiers_to_dictionaries() -> Array[Dictionary]:
 	return result
 
 
+## 将数组中的字典项通过 GFModifier.from_dictionary 恢复为 modifier，跳过其他值。
+## [br]
+## @api private
 func _dictionaries_to_modifiers(entries: Array) -> Array[GFModifier]:
 	var result: Array[GFModifier] = []
 	for entry_value: Variant in entries:
@@ -608,26 +798,38 @@ func _dictionaries_to_modifiers(entries: Array) -> Array[GFModifier]:
 	return result
 
 
+## 为每个非空效果记录其列表索引、effect_id 和状态快照。
+## [br]
+## @api private
 func _get_effect_state_snapshots() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for effect_index: int in range(effects.size()):
 		var effect: GFBuffEffect = effects[effect_index]
 		if effect == null:
 			continue
-		result.append({
-			"index": effect_index,
-			"effect_id": effect.effect_id,
-			"state": effect.get_state_snapshot(),
-		})
+		result.append(
+			{
+				"index": effect_index,
+				"effect_id": effect.effect_id,
+				"state": effect.get_state_snapshot(),
+			}
+		)
 	return result
 
 
+## 按快照索引恢复当前 effects 列表中的对象；忽略非字典、越界索引和空效果，不按 effect_id 匹配。
+## [br]
+## @api private
 func _restore_effect_state_snapshots(effect_states: Array) -> void:
 	for state_value: Variant in effect_states:
 		if not state_value is Dictionary:
 			continue
 		var state_entry: Dictionary = state_value
-		var effect_index: int = GFVariantData.get_option_int(state_entry, "index", -1)
+		var effect_index: int = GFVariantData.get_option_int(
+			state_entry,
+			"index",
+			-1
+		)
 		if effect_index < 0 or effect_index >= effects.size():
 			continue
 		var effect: GFBuffEffect = effects[effect_index]
@@ -636,8 +838,15 @@ func _restore_effect_state_snapshots(effect_states: Array) -> void:
 		effect.restore_state_snapshot(GFVariantData.get_option_dictionary(state_entry, "state"))
 
 
+## 将快照整数限制到 StackMode 范围，并把未显式映射的值归为 ADD_STACK。
+## [br]
+## @api private
 func _int_to_stack_mode(value: int) -> StackMode:
-	match clampi(value, StackMode.REFRESH_ONLY, StackMode.IGNORE):
+	match clampi(
+		value,
+		StackMode.REFRESH_ONLY,
+		StackMode.IGNORE
+	):
 		StackMode.REFRESH_ONLY:
 			return StackMode.REFRESH_ONLY
 		StackMode.IGNORE:
@@ -646,8 +855,15 @@ func _int_to_stack_mode(value: int) -> StackMode:
 			return StackMode.ADD_STACK
 
 
+## 将快照整数限制到持续时间策略范围，并把未显式映射的值归为 RESET_TO_NEW_DURATION。
+## [br]
+## @api private
 func _int_to_duration_refresh_policy(value: int) -> DurationRefreshPolicy:
-	match clampi(value, DurationRefreshPolicy.KEEP_CURRENT, DurationRefreshPolicy.KEEP_LONGER_REMAINING):
+	match clampi(
+		value,
+		DurationRefreshPolicy.KEEP_CURRENT,
+		DurationRefreshPolicy.KEEP_LONGER_REMAINING
+	):
 		DurationRefreshPolicy.KEEP_CURRENT:
 			return DurationRefreshPolicy.KEEP_CURRENT
 		DurationRefreshPolicy.EXTEND_BY_NEW_DURATION:
@@ -657,6 +873,10 @@ func _int_to_duration_refresh_policy(value: int) -> DurationRefreshPolicy:
 		_:
 			return DurationRefreshPolicy.RESET_TO_NEW_DURATION
 
+
+## 根据刷新策略保持当前时间、追加新时长、取较长时长，或将总时长和剩余时长重置为新值。
+## [br]
+## @api private
 func _apply_refresh_duration(p_new_duration: float) -> void:
 	match duration_refresh_policy:
 		DurationRefreshPolicy.KEEP_CURRENT:
@@ -670,6 +890,9 @@ func _apply_refresh_duration(p_new_duration: float) -> void:
 			time_left = p_new_duration
 
 
+## 更新总时长并追加非负的新时长；当前剩余时长或新时长为 -1 时将两者设为永久。
+## [br]
+## @api private
 func _extend_duration(p_new_duration: float) -> void:
 	duration = p_new_duration
 	if time_left == -1.0 or p_new_duration == -1.0:
@@ -680,6 +903,9 @@ func _extend_duration(p_new_duration: float) -> void:
 	time_left += maxf(0.0, p_new_duration)
 
 
+## 保留总时长和剩余时长各自较大值；当前剩余时长或新时长为 -1 时设为永久。
+## [br]
+## @api private
 func _keep_longer_duration(p_new_duration: float) -> void:
 	if time_left == -1.0 or p_new_duration == -1.0:
 		duration = -1.0
@@ -690,6 +916,9 @@ func _keep_longer_duration(p_new_duration: float) -> void:
 	time_left = maxf(time_left, p_new_duration)
 
 
+## 累积帧时长并按间隔触发周期 Tick；超出单次预算时最多保留一个间隔的积压。
+## [br]
+## @api private
 func _update_periodic_tick(p_delta: float) -> void:
 	if tick_interval_seconds <= 0.0:
 		on_tick(p_delta)
@@ -698,15 +927,28 @@ func _update_periodic_tick(p_delta: float) -> void:
 	_tick_accumulator += p_delta
 	var tick_budget: int = max_periodic_ticks_per_update
 	var tick_count: int = 0
-	while _tick_accumulator >= tick_interval_seconds and (tick_budget <= 0 or tick_count < tick_budget):
+	while (
+		_tick_accumulator >= tick_interval_seconds
+		and (
+			tick_budget <= 0
+			or tick_count < tick_budget
+		)
+	):
 		_tick_accumulator -= tick_interval_seconds
 		on_tick(tick_interval_seconds)
 		tick_count += 1
-	if tick_budget > 0 and tick_count >= tick_budget and _tick_accumulator >= tick_interval_seconds:
+	if (
+		tick_budget > 0
+		and tick_count >= tick_budget
+		and _tick_accumulator >= tick_interval_seconds
+	):
 		_tick_accumulator = minf(_tick_accumulator, tick_interval_seconds)
 
 
 # 应用 Buff 携带的所有效果。
+## 将标签和属性 modifier 按指定数量挂到有效 owner；默认数量取至少一层的当前 stacks。
+## [br]
+## @api private
 func _apply_effects(count: int = -1) -> void:
 	var effect_count: int = _get_effect_stack_count(count)
 	var valid_owner: Object = _get_valid_owner()
@@ -731,6 +973,9 @@ func _apply_effects(count: int = -1) -> void:
 
 
 # 移除 Buff 携带的所有效果。
+## 从有效 owner 移除指定层数对应的标签和属性 modifier；默认数量取至少一层的当前 stacks。
+## [br]
+## @api private
 func _remove_effects(count: int = -1) -> void:
 	var effect_count: int = _get_effect_stack_count(count)
 	var valid_owner: Object = _get_valid_owner()
@@ -754,18 +999,27 @@ func _remove_effects(count: int = -1) -> void:
 					attribute.remove_modifier(mod)
 
 
+## 使用正数显式数量；否则返回当前 stacks 与 1 中的较大值。
+## [br]
+## @api private
 func _get_effect_stack_count(count: int) -> int:
 	if count > 0:
 		return count
 	return maxi(1, stacks)
 
 
+## 将空引用或已释放的 owner 归一为 null，其余情况返回原对象。
+## [br]
+## @api private
 func _get_valid_owner() -> Object:
 	if owner == null or not is_instance_valid(owner):
 		return null
 	return owner
 
 
+## 将动态 owner 方法结果收窄为 GFTagComponent，类型不符时返回 null。
+## [br]
+## @api private
 func _get_tag_component_value(value: Variant) -> GFTagComponent:
 	if value is GFTagComponent:
 		var tag_component: GFTagComponent = value
@@ -773,6 +1027,9 @@ func _get_tag_component_value(value: Variant) -> GFTagComponent:
 	return null
 
 
+## 将动态 owner 方法结果收窄为 GFModifiedAttribute，类型不符时返回 null。
+## [br]
+## @api private
 func _get_modified_attribute_value(value: Variant) -> GFModifiedAttribute:
 	if value is GFModifiedAttribute:
 		var attribute: GFModifiedAttribute = value

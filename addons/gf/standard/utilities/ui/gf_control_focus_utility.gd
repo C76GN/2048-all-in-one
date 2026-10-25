@@ -63,10 +63,26 @@ static func collect_focusable_controls(root: Node, options: Dictionary = {}) -> 
 	if root == null:
 		return result
 
-	var include_root: bool = GFVariantData.get_option_bool(options, "include_root", true)
-	var include_internal: bool = GFVariantData.get_option_bool(options, "include_internal", false)
-	var max_depth: int = GFVariantData.get_option_int(options, "max_depth", -1)
-	var limit: int = GFVariantData.get_option_int(options, "limit", -1)
+	var include_root: bool = GFVariantData.get_option_bool(
+		options,
+		"include_root",
+		true
+	)
+	var include_internal: bool = GFVariantData.get_option_bool(
+		options,
+		"include_internal",
+		false
+	)
+	var max_depth: int = GFVariantData.get_option_int(
+		options,
+		"max_depth",
+		-1
+	)
+	var limit: int = GFVariantData.get_option_int(
+		options,
+		"limit",
+		-1
+	)
 	var nodes: Array[Node] = GFNodeTreeOps.collect_descendants(
 		root,
 		"Control",
@@ -80,7 +96,7 @@ static func collect_focusable_controls(root: Node, options: Dictionary = {}) -> 
 			break
 		if node is Control:
 			var control: Control = node
-			if _is_focusable_control(control, options):
+			if is_focusable_control_for_framework(control, options):
 				result.append(control)
 	return result
 
@@ -101,7 +117,10 @@ static func collect_focusable_controls(root: Node, options: Dictionary = {}) -> 
 ## [br]
 ## @schema return: Dictionary，包含 ok、control_count、wired_count、wrap、axis、wire_tab_order、wire_directional_neighbors、entries 和 issues。
 static func apply_focus_order_from_root(root: Node, options: Dictionary = {}) -> Dictionary:
-	return apply_focus_order(collect_focusable_controls(root, options), options)
+	return apply_focus_order(
+		collect_focusable_controls(root, options),
+		options
+	)
 
 
 ## 按显式数组顺序写入 Control 焦点顺序。
@@ -123,29 +142,69 @@ static func apply_focus_order(controls: Array[Control], options: Dictionary = {}
 	var ordered_controls: Array[Control] = _normalize_controls(controls, options)
 	var issues: Array[Dictionary] = []
 	var entries: Array[Dictionary] = []
-	var wrap_enabled: bool = GFVariantData.get_option_bool(options, "wrap", true)
-	var raw_axis: StringName = GFVariantData.get_option_string_name(options, "axis", AXIS_BOTH)
+	var wrap_enabled: bool = GFVariantData.get_option_bool(
+		options,
+		"wrap",
+		true
+	)
+	var raw_axis: StringName = GFVariantData.get_option_string_name(
+		options,
+		"axis",
+		AXIS_BOTH
+	)
 	var axis: StringName = _normalize_axis(raw_axis)
-	var wire_tab_order: bool = GFVariantData.get_option_bool(options, "wire_tab_order", true)
-	var wire_directional_neighbors: bool = GFVariantData.get_option_bool(options, "wire_directional_neighbors", true)
+	var wire_tab_order: bool = GFVariantData.get_option_bool(
+		options,
+		"wire_tab_order",
+		true
+	)
+	var wire_directional_neighbors: bool = GFVariantData.get_option_bool(
+		options,
+		"wire_directional_neighbors",
+		true
+	)
 	var preserve_unwired_directional_neighbors: bool = GFVariantData.get_option_bool(
 		options,
 		"preserve_unwired_directional_neighbors",
 		false
 	)
 	if axis != raw_axis:
-		issues.append(_make_issue(
-			&"invalid_axis",
-			"未知焦点方向轴，已回退为 both。",
-			-1
-		))
+		issues.append(
+			_make_issue(
+				&"invalid_axis",
+				"未知焦点方向轴，已回退为 both。",
+				-1
+			)
+		)
 
 	for control_index: int in range(ordered_controls.size()):
 		var control: Control = ordered_controls[control_index]
-		var previous_control: Control = _get_order_neighbor(ordered_controls, control_index, -1, wrap_enabled)
-		var next_control: Control = _get_order_neighbor(ordered_controls, control_index, 1, wrap_enabled)
-		var previous_path: NodePath = _get_relative_focus_path(control, previous_control, control_index, &"previous", issues)
-		var next_path: NodePath = _get_relative_focus_path(control, next_control, control_index, &"next", issues)
+		var previous_control: Control = _get_order_neighbor(
+			ordered_controls,
+			control_index,
+			-1,
+			wrap_enabled
+		)
+		var next_control: Control = _get_order_neighbor(
+			ordered_controls,
+			control_index,
+			1,
+			wrap_enabled
+		)
+		var previous_path: NodePath = _get_relative_focus_path(
+			control,
+			previous_control,
+			control_index,
+			&"previous",
+			issues
+		)
+		var next_path: NodePath = _get_relative_focus_path(
+			control,
+			next_control,
+			control_index,
+			&"next",
+			issues
+		)
 
 		if wire_tab_order:
 			control.focus_previous = previous_path
@@ -159,13 +218,15 @@ static func apply_focus_order(controls: Array[Control], options: Dictionary = {}
 				preserve_unwired_directional_neighbors
 			)
 
-		entries.append({
-			"index": control_index,
-			"name": String(control.name),
-			"path": _get_node_path_text(control),
-			"previous": _get_node_path_text(previous_control),
-			"next": _get_node_path_text(next_control),
-		})
+		entries.append(
+			{
+				"index": control_index,
+				"name": String(control.name),
+				"path": _get_node_path_text(control),
+				"previous": _get_node_path_text(previous_control),
+				"next": _get_node_path_text(next_control),
+			}
+		)
 
 	return {
 		"ok": issues.is_empty(),
@@ -205,16 +266,25 @@ static func get_next_focus_control(
 	var ordered_controls: Array[Control] = _normalize_controls(controls, {})
 	if ordered_controls.is_empty():
 		return null
+	if (
+		step == 0
+		and current != null
+		and controls.has(current)
+	):
+		return current if is_focusable_control_for_framework(current) else null
 
 	var current_index: int = ordered_controls.find(current)
 	if current_index < 0:
 		return ordered_controls[0] if step >= 0 else ordered_controls[ordered_controls.size() - 1]
-	if step == 0:
-		return current if _is_focusable_control(current, {}) else null
 
 	var target_index: int = current_index + step
 	if wrap_enabled:
-		return ordered_controls[_wrap_index(target_index, ordered_controls.size())]
+		return ordered_controls[
+			_wrap_index(
+				target_index,
+				ordered_controls.size()
+			)
+		]
 	if target_index < 0 or target_index >= ordered_controls.size():
 		return null
 	return ordered_controls[target_index]
@@ -241,14 +311,57 @@ static func grab_next_focus(
 	step: int = 1,
 	wrap_enabled: bool = true
 ) -> Control:
-	var target: Control = get_next_focus_control(controls, current, step, wrap_enabled)
+	var target: Control = get_next_focus_control(
+		controls,
+		current,
+		step,
+		wrap_enabled
+	)
 	if target != null:
 		target.grab_focus()
 	return target
 
 
+# --- 框架内部方法 ---
+
+## 统一焦点顺序收集与 UI 自动聚焦的控件资格；实际聚焦方另行检查入树和释放状态。
+## [br]
+## @api framework_internal
+## [br]
+## @layer standard/utilities/ui
+## [br]
+## @param control: 待检查控件。
+## [br]
+## @param options: 隐藏和禁用控件的显式收集选项。
+## [br]
+## @schema options: Dictionary，include_hidden: bool 和 include_disabled: bool 均默认 false。
+## [br]
+## @return 控件符合焦点资格时返回 true。
+static func is_focusable_control_for_framework(control: Control, options: Dictionary = {}) -> bool:
+	if control == null or not is_instance_valid(control):
+		return false
+	if control.get_focus_mode_with_override() == Control.FOCUS_NONE:
+		return false
+	if not GFVariantData.get_option_bool(
+		options,
+		"include_hidden",
+		false
+	) and not _is_visible_for_focus(control):
+		return false
+	if not GFVariantData.get_option_bool(
+		options,
+		"include_disabled",
+		false
+	) and _is_disabled_for_focus(control):
+		return false
+	return true
+
+
 # --- 私有/辅助方法 ---
 
+## 按原始顺序过滤无效、重复或不符合焦点资格的控件。
+## [br]
+## @api private
 static func _normalize_controls(controls: Array[Control], options: Dictionary) -> Array[Control]:
 	var result: Array[Control] = []
 	for control: Control in controls:
@@ -256,30 +369,24 @@ static func _normalize_controls(controls: Array[Control], options: Dictionary) -
 			continue
 		if result.has(control):
 			continue
-		if not _is_focusable_control(control, options):
+		if not is_focusable_control_for_framework(control, options):
 			continue
 		result.append(control)
 	return result
 
 
-static func _is_focusable_control(control: Control, options: Dictionary) -> bool:
-	if control == null or not is_instance_valid(control):
-		return false
-	if control.focus_mode == Control.FOCUS_NONE:
-		return false
-	if not GFVariantData.get_option_bool(options, "include_hidden", false) and not _is_visible_for_focus(control):
-		return false
-	if not GFVariantData.get_option_bool(options, "include_disabled", false) and _is_disabled_for_focus(control):
-		return false
-	return true
-
-
+## 在树内使用全局可见性，在树外使用控件自身的 visible 属性。
+## [br]
+## @api private
 static func _is_visible_for_focus(control: Control) -> bool:
 	if control.is_inside_tree():
 		return control.is_visible_in_tree()
 	return control.visible
 
 
+## 仅将 BaseButton.disabled 视为禁用状态，其他 Control 不作禁用过滤。
+## [br]
+## @api private
 static func _is_disabled_for_focus(control: Control) -> bool:
 	if control is BaseButton:
 		var button: BaseButton = control
@@ -287,6 +394,9 @@ static func _is_disabled_for_focus(control: Control) -> bool:
 	return false
 
 
+## 保留四种受支持方向轴；未知值回退为双向焦点邻居。
+## [br]
+## @api private
 static func _normalize_axis(axis: StringName) -> StringName:
 	match axis:
 		AXIS_NONE, AXIS_HORIZONTAL, AXIS_VERTICAL, AXIS_BOTH:
@@ -294,6 +404,9 @@ static func _normalize_axis(axis: StringName) -> StringName:
 	return AXIS_BOTH
 
 
+## 根据数组位置与循环选项取得前一项或后一项；单控件序列没有邻居。
+## [br]
+## @api private
 static func _get_order_neighbor(
 	controls: Array[Control],
 	index: int,
@@ -305,12 +418,20 @@ static func _get_order_neighbor(
 
 	var neighbor_index: int = index + offset
 	if wrap_enabled:
-		return controls[_wrap_index(neighbor_index, controls.size())]
+		return controls[
+			_wrap_index(
+				neighbor_index,
+				controls.size()
+			)
+		]
 	if neighbor_index < 0 or neighbor_index >= controls.size():
 		return null
 	return controls[neighbor_index]
 
 
+## 将任意索引折回有效范围；空范围返回 0。
+## [br]
+## @api private
 static func _wrap_index(index: int, size: int) -> int:
 	if size <= 0:
 		return 0
@@ -320,6 +441,9 @@ static func _wrap_index(index: int, size: int) -> int:
 	return wrapped_index
 
 
+## 生成源控件到目标控件的相对路径；无目标时返回空路径，共同祖先缺失时记录 issue。
+## [br]
+## @api private
 static func _get_relative_focus_path(
 	source: Control,
 	target: Control,
@@ -330,16 +454,21 @@ static func _get_relative_focus_path(
 	if source == null or target == null:
 		return NodePath("")
 	if not _has_common_ancestor(source, target):
-		issues.append(_make_issue(
-			&"no_common_ancestor",
-			"控件之间没有共同祖先，无法写入相对焦点路径。",
-			source_index,
-			slot
-		))
+		issues.append(
+			_make_issue(
+				&"no_common_ancestor",
+				"控件之间没有共同祖先，无法写入相对焦点路径。",
+				source_index,
+				slot
+			)
+		)
 		return NodePath("")
 	return source.get_path_to(target)
 
 
+## 按 axis 写入方向邻居；未选方向会清空，除非要求保留原值。
+## [br]
+## @api private
 static func _apply_directional_focus_paths(
 	control: Control,
 	previous_path: NodePath,
@@ -361,6 +490,9 @@ static func _apply_directional_focus_paths(
 		control.focus_neighbor_right = NodePath("")
 
 
+## 检查两个节点的父链是否存在同一个祖先节点。
+## [br]
+## @api private
 static func _has_common_ancestor(a: Node, b: Node) -> bool:
 	var a_current: Node = a
 	while a_current != null:
@@ -373,6 +505,9 @@ static func _has_common_ancestor(a: Node, b: Node) -> bool:
 	return false
 
 
+## 返回节点路径文本；树外根节点使用自身名称，失效节点返回空字符串。
+## [br]
+## @api private
 static func _get_node_path_text(node: Node) -> String:
 	if node == null or not is_instance_valid(node):
 		return ""
@@ -381,6 +516,9 @@ static func _get_node_path_text(node: Node) -> String:
 	return String(node.get_path()) if node.get_parent() != null else String(node.name)
 
 
+## 统一构造包含代码、消息、控件索引和可选方向槽位的问题记录。
+## [br]
+## @api private
 static func _make_issue(
 	code: StringName,
 	message: String,

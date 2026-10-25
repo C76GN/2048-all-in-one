@@ -6,6 +6,9 @@ extends RefCounted
 
 # --- 常量 ---
 
+## Capability Utility 脚本资源。
+## [br]
+## @api private
 const _CAPABILITY_UTILITY_SCRIPT = preload("res://addons/gf/extensions/capability/core/gf_capability_utility.gd")
 
 
@@ -81,7 +84,11 @@ static func get_utility(architecture_ref: WeakRef, utility_type: Script) -> Obje
 ## @param capability_type: 要查询、添加或移除的能力脚本类型。
 ## [br]
 ## @return: 能力实例；不存在时返回 null。
-static func get_capability(receiver: Object, architecture_ref: WeakRef, capability_type: Script) -> Object:
+static func get_capability(
+	receiver: Object,
+	architecture_ref: WeakRef,
+	capability_type: Script
+) -> Object:
 	if receiver == null:
 		return null
 
@@ -110,6 +117,9 @@ static func get_architecture_or_null(architecture_ref: WeakRef) -> GFArchitectur
 
 # --- 私有/辅助方法 ---
 
+## 从当前架构获取并收窄 Capability Utility。
+## [br]
+## @api private
 static func _get_capability_utility(architecture_ref: WeakRef) -> GFCapabilityUtility:
 	var utility: Object = get_utility(architecture_ref, _CAPABILITY_UTILITY_SCRIPT)
 	if utility is GFCapabilityUtility:

@@ -14,6 +14,9 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 读取可选 ProjectSettings 注册参数的 Variant 辅助脚本。
+## [br]
+## @api private
 const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_variant_access.gd")
 
 
@@ -43,7 +46,7 @@ static func ensure_setting(
 ) -> bool:
 	var normalized_name: String = setting_name.strip_edges()
 	if normalized_name.is_empty():
-		push_error("[GFProjectSettingsTools] setting_name 不能为空。")
+		push_error("[GFProjectSettingsTools][project_settings_tools.setting_name_empty] setting_name must not be empty.")
 		return false
 
 	var wrote_default: bool = false
@@ -51,13 +54,25 @@ static func ensure_setting(
 		ProjectSettings.set_setting(normalized_name, default_value)
 		ProjectSettings.set_initial_value(normalized_name, default_value)
 		wrote_default = true
-	elif _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "update_initial_value", false):
+	elif _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"update_initial_value",
+		false
+	):
 		ProjectSettings.set_initial_value(normalized_name, default_value)
 
-	if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "register_property_info", true):
+	if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+		options,
+		"register_property_info",
+		true
+	):
 		register_property_info(
 			normalized_name,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "type", typeof(default_value)),
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+				options,
+				"type",
+				typeof(default_value)
+			),
 			options
 		)
 	return wrote_default
@@ -83,17 +98,26 @@ static func register_property_info(
 ) -> void:
 	var normalized_name: String = setting_name.strip_edges()
 	if normalized_name.is_empty():
-		push_error("[GFProjectSettingsTools] setting_name 不能为空。")
+		push_error("[GFProjectSettingsTools][project_settings_tools.setting_name_empty] setting_name must not be empty.")
 		return
 
 	if value_type != TYPE_NIL:
-		var property_info: Dictionary = {
-			"name": normalized_name,
-			"type": value_type,
-		}
-		var hint: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "hint", PROPERTY_HINT_NONE)
-		var hint_string: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "hint_string", "")
-		var usage: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(options, "usage", -1)
+		var property_info: Dictionary = { "name": normalized_name, "type": value_type, }
+		var hint: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			options,
+			"hint",
+			PROPERTY_HINT_NONE
+		)
+		var hint_string: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
+			options,
+			"hint_string",
+			""
+		)
+		var usage: int = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(
+			options,
+			"usage",
+			-1
+		)
 		if hint != PROPERTY_HINT_NONE:
 			property_info["hint"] = hint
 		if not hint_string.is_empty():
@@ -105,15 +129,27 @@ static func register_property_info(
 	if options.has("basic"):
 		ProjectSettings.set_as_basic(
 			normalized_name,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "basic", false)
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				options,
+				"basic",
+				false
+			)
 		)
 	if options.has("restart_if_changed"):
 		ProjectSettings.set_restart_if_changed(
 			normalized_name,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "restart_if_changed", false)
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				options,
+				"restart_if_changed",
+				false
+			)
 		)
 	if options.has("internal"):
 		ProjectSettings.set_as_internal(
 			normalized_name,
-			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(options, "internal", false)
+			_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
+				options,
+				"internal",
+				false
+			)
 		)

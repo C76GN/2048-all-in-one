@@ -29,9 +29,28 @@ signal grace_window_expired(window_id: StringName, player_index: int)
 
 # --- 私有变量 ---
 
+## 按作用域键保存动作缓冲剩余秒数。
+## [br]
+## @api private
+## [br]
 var _action_buffers: Dictionary = {}
+
+## 按作用域键保存宽容窗口剩余秒数。
+## [br]
+## @api private
+## [br]
 var _grace_windows: Dictionary = {}
+
+## 与宽容窗口键对应的原始窗口标识，用于到期信号。
+## [br]
+## @api private
+## [br]
 var _grace_window_ids: Dictionary = {}
+
+## 与宽容窗口键对应的玩家索引，用于到期信号。
+## [br]
+## @api private
+## [br]
 var _grace_window_player_indices: Dictionary = {}
 
 
@@ -76,17 +95,32 @@ func tick(delta: float) -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param action_id: 动作标识。
 ## [br]
 ## @param duration: 缓冲持续时间（秒）。
 ## [br]
 ## @param player_index: 玩家索引；小于 0 时使用全局缓冲。
-func buffer_action(action_id: StringName, duration: float, player_index: int = -1) -> void:
-	if action_id == &"" or is_nan(duration) or is_inf(duration) or duration <= 0.0:
+func buffer_action(
+	action_id: StringName,
+	duration: float,
+	player_index: int = -1
+) -> void:
+	if (
+		action_id == &""
+		or is_nan(duration)
+		or is_inf(duration)
+		or duration <= 0.0
+	):
 		return
 
 	var key: String = _make_scoped_key(action_id, player_index)
-	var current: float = GFVariantData.get_option_float(_action_buffers, key, 0.0)
+	var current: float = GFVariantData.get_option_float(
+		_action_buffers,
+		key,
+		0.0
+	)
 	_action_buffers[key] = maxf(current, duration)
 
 
@@ -136,14 +170,25 @@ func clear_buffered_action(action_id: StringName, player_index: int = -1) -> voi
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param window_id: 窗口标识。
 ## [br]
 ## @param duration: 宽容窗口持续时间（秒）。
 ## [br]
 ## @param player_index: 玩家索引；小于 0 时使用全局窗口。
-func start_grace_window(window_id: StringName, duration: float, player_index: int = -1) -> void:
+func start_grace_window(
+	window_id: StringName,
+	duration: float,
+	player_index: int = -1
+) -> void:
 	var key: String = _make_scoped_key(window_id, player_index)
-	if window_id == &"" or is_nan(duration) or is_inf(duration) or duration <= 0.0:
+	if (
+		window_id == &""
+		or is_nan(duration)
+		or is_inf(duration)
+		or duration <= 0.0
+	):
 		_erase_grace_window_key(key)
 		return
 	_grace_windows[key] = duration
@@ -183,10 +228,22 @@ func cancel_grace_window(window_id: StringName, player_index: int = -1) -> void:
 ## [br]
 ## @param player_index: 玩家索引。
 func clear_player(player_index: int) -> void:
-	_clear_keys_with_prefix(_action_buffers, _make_scope_prefix(player_index))
-	_clear_keys_with_prefix(_grace_windows, _make_scope_prefix(player_index))
-	_clear_keys_with_prefix(_grace_window_ids, _make_scope_prefix(player_index))
-	_clear_keys_with_prefix(_grace_window_player_indices, _make_scope_prefix(player_index))
+	_clear_keys_with_prefix(
+		_action_buffers,
+		_make_scope_prefix(player_index)
+	)
+	_clear_keys_with_prefix(
+		_grace_windows,
+		_make_scope_prefix(player_index)
+	)
+	_clear_keys_with_prefix(
+		_grace_window_ids,
+		_make_scope_prefix(player_index)
+	)
+	_clear_keys_with_prefix(
+		_grace_window_player_indices,
+		_make_scope_prefix(player_index)
+	)
 
 
 ## 清除所有缓冲和宽容窗口状态。
@@ -207,14 +264,15 @@ func clear_all() -> void:
 ## [br]
 ## @schema return: Dictionary，包含按 scoped action 或 window id 索引的 action_buffers 与 grace_windows 计时器快照。
 func get_debug_snapshot() -> Dictionary:
-	return {
-		"action_buffers": _duplicate_timer_snapshot(_action_buffers),
-		"grace_windows": _duplicate_timer_snapshot(_grace_windows),
-	}
+	return { "action_buffers": _duplicate_timer_snapshot(_action_buffers), "grace_windows": _duplicate_timer_snapshot(_grace_windows), }
 
 
 # --- 私有/辅助方法 ---
 
+## 递减通用计时字典；非有限值和倒计时归零的键会在遍历后删除。
+## [br]
+## @api private
+## [br]
 func _tick_timers(timers: Dictionary, delta: float) -> void:
 	if timers.is_empty() or delta <= 0.0:
 		return
@@ -234,6 +292,10 @@ func _tick_timers(timers: Dictionary, delta: float) -> void:
 		var _erase_result_201: Variant = timers.erase(key)
 
 
+## 递减宽容窗口计时；无效或到期窗口归零后进入到期处理队列。
+## [br]
+## @api private
+## [br]
 func _tick_grace_windows(delta: float) -> void:
 	if _grace_windows.is_empty() or delta <= 0.0:
 		return
@@ -254,32 +316,59 @@ func _tick_grace_windows(delta: float) -> void:
 		_emit_grace_window_expired(key)
 
 
+## 若窗口仍存在且已到期，先读取其标识和玩家索引并清除关联状态，再发出到期信号。
+## [br]
+## @api private
+## [br]
 func _emit_grace_window_expired(key: String) -> void:
 	if not _grace_windows.has(key) or GFVariantData.to_float(_grace_windows[key]) > 0.0:
 		return
 
 	var window_id: StringName = GFVariantData.get_option_string_name(_grace_window_ids, key)
-	var player_index: int = GFVariantData.get_option_int(_grace_window_player_indices, key, -1)
+	var player_index: int = GFVariantData.get_option_int(
+		_grace_window_player_indices,
+		key,
+		-1
+	)
 	_erase_grace_window_key(key)
 	grace_window_expired.emit(window_id, player_index)
 
 
+## 从剩余时间、窗口标识和玩家索引三个字典中移除同一作用域键。
+## [br]
+## @api private
+## [br]
 func _erase_grace_window_key(key: String) -> void:
 	var _erase_result: Variant = _grace_windows.erase(key)
 	var _id_erase_result: Variant = _grace_window_ids.erase(key)
 	var _player_erase_result: Variant = _grace_window_player_indices.erase(key)
 
 
+## 将作用域前缀和 ID 组合为缓冲或窗口字典使用的键。
+## [br]
+## @api private
+## [br]
 func _make_scoped_key(id: StringName, player_index: int) -> String:
-	return "%s/%s" % [_make_scope_prefix(player_index), String(id)]
+	return (
+		"%s/%s"
+		% [_make_scope_prefix(player_index), String(id)]
+	)
 
 
+## 为非负玩家索引生成玩家前缀；负索引统一使用全局前缀。
+## [br]
+## @api private
+## [br]
 func _make_scope_prefix(player_index: int) -> String:
 	if player_index >= 0:
 		return "player:%d" % player_index
 	return "global"
 
 
+## 删除所有以给定前缀和分隔符开头的计时字典键。
+## [br]
+## @api private
+## [br]
 func _clear_keys_with_prefix(timers: Dictionary, prefix: String) -> void:
 	var keys_to_remove: Array[String] = []
 	for key: String in timers.keys():
@@ -290,6 +379,10 @@ func _clear_keys_with_prefix(timers: Dictionary, prefix: String) -> void:
 		var _erase_result_221: Variant = timers.erase(key)
 
 
+## 创建计时器快照字典，并把每个值转换为 float。
+## [br]
+## @api private
+## [br]
 func _duplicate_timer_snapshot(timers: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	for key: String in timers.keys():

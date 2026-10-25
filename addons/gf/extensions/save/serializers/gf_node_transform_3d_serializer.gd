@@ -13,6 +13,10 @@ extends GFNodeSerializer
 
 # --- 常量 ---
 
+## gather/apply 共用的 Node3D 变换字段及其编码类型清单。
+## [br]
+## @api private
+## [br]
 const _PROPERTY_SPECS: Array[Dictionary] = [
 	{ "key": "position", "kind": &"vector3" },
 	{ "key": "rotation", "kind": &"vector3" },
@@ -65,6 +69,8 @@ func gather(node: Node, _context: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param node: 目标节点。
 ## [br]
 ## @param payload: Node3D transform 载荷。
@@ -78,19 +84,34 @@ func gather(node: Node, _context: Dictionary = {}) -> Dictionary:
 ## @schema _context: Dictionary，调用方附加上下文；当前实现不读取。
 ## [br]
 ## @schema return: Dictionary，包含 ok: bool 与 error: String。
-func apply(node: Node, payload: Dictionary, _context: Dictionary = {}) -> Dictionary:
+func apply(
+	node: Node,
+	payload: Dictionary,
+	_context: Dictionary = {}
+) -> Dictionary:
 	var node_3d: Node3D = _get_node_3d(node)
 	if node_3d == null:
 		return make_result(false, "Node is not Node3D.")
 
-	var errors: Array[String] = _apply_property_specs(node_3d, payload, _PROPERTY_SPECS)
+	var errors: Array[String] = _apply_property_specs(
+		node_3d,
+		payload,
+		_PROPERTY_SPECS
+	)
 	if not errors.is_empty():
-		return make_result(false, "; ".join(errors))
+		return make_result(
+			false,
+			"; ".join(errors)
+		)
 	return make_result(true)
 
 
 # --- 私有/辅助方法 ---
 
+## 将 Node3D 类型节点返回为强类型引用。
+## [br]
+## @api private
+## [br]
 func _get_node_3d(node: Node) -> Node3D:
 	if node is Node3D:
 		var node_3d: Node3D = node

@@ -114,13 +114,11 @@ func test_failed_draft_undo_keeps_command_history_cursor() -> void:
 
 
 func test_board_editor_context_owns_isolated_gf_command_history() -> void:
-	var parent_architecture: GFArchitecture = GFArchitecture.new()
+	var parent_context: GFNodeContext = _make_scoped_test_context()
+	var parent_architecture: GFArchitecture = parent_context.get_architecture()
 	var global_history: GFCommandHistoryUtility = GFCommandHistoryUtility.new()
 	await parent_architecture.register_utility(GFCommandHistoryUtility, global_history)
-	await parent_architecture.init()
-	var parent_context: TestArchitectureContext = TestArchitectureContext.new()
-	parent_context.test_architecture = parent_architecture
-	add_child_autoqfree(parent_context)
+	assert_same(await parent_context.initialize_context(), parent_architecture)
 	var editor_context: BoardEditorContext = BoardEditorContext.new()
 	parent_context.add_child(editor_context)
 	var scoped_architecture: GFArchitecture = await editor_context.wait_until_ready()
@@ -135,7 +133,7 @@ func test_board_editor_context_owns_isolated_gf_command_history() -> void:
 	parent_context.remove_child(editor_context)
 	editor_context.free()
 	assert_false(is_instance_valid(editor_context), "编辑器离树后应释放 scoped Context 节点。")
-	parent_architecture.dispose()
+	await _close_scoped_test_context(parent_context)
 
 
 func test_custom_board_schema_requires_uuid_owned_topology_identity() -> void:
@@ -195,20 +193,19 @@ func test_custom_board_catalog_rejects_duplicate_ids_atomically() -> void:
 
 
 func test_board_editor_scene_initializes_with_injected_topology_context() -> void:
-	var architecture: GFArchitecture = GFArchitecture.new()
+	var context: GFNodeContext = _make_scoped_test_context()
+	var architecture: GFArchitecture = context.get_architecture()
 	await architecture.register_utility(GFPlatformRuntime, GFPlatformRuntime.new())
 	await architecture.register_utility(GamePlatformUtility, GamePlatformUtility.new())
 	await architecture.register_utility(GFInputMappingUtility, GFInputMappingUtility.new())
 	await architecture.register_utility(GFSignalUtility, GFSignalUtility.new())
 	await architecture.register_utility(GFViewportUtility, GFViewportUtility.new())
-	await architecture.init()
-	var context: TestArchitectureContext = TestArchitectureContext.new()
-	context.test_architecture = architecture
-	add_child_autoqfree(context)
+	assert_same(await context.initialize_context(), architecture)
 	var panel_node: Node = _BOARD_EDITOR_SCENE.instantiate()
 	assert_true(panel_node is BoardEditorDialog, "棋盘编辑器场景根节点应使用强类型控制器。")
 	if not panel_node is BoardEditorDialog:
-		architecture.dispose()
+		panel_node.free()
+		await _close_scoped_test_context(context)
 		return
 	var panel: BoardEditorDialog = panel_node
 	panel.configure(_make_template(), BoardTopology.create_rectangle(Vector2i(4, 4)))
@@ -332,7 +329,7 @@ func test_board_editor_scene_initializes_with_injected_topology_context() -> voi
 
 	context.remove_child(panel)
 	panel.free()
-	architecture.dispose()
+	await _close_scoped_test_context(context)
 	await get_tree().process_frame
 
 
@@ -608,6 +605,20 @@ func test_editor_viewport_keeps_mouse_strokes_and_delegates_navigation_to_gf_pol
 
 # --- 私有/辅助方法 ---
 
+func _make_scoped_test_context() -> GFNodeContext:
+	var context: GFNodeContext = GFNodeContext.new()
+	context.scope_mode = GFNodeContext.ScopeMode.SCOPED
+	context.auto_init = false
+	context.process_scoped_ticks = false
+	add_child_autoqfree(context)
+	return context
+
+
+func _close_scoped_test_context(context: GFNodeContext) -> void:
+	var result: GFContextCloseResult = await context.close_async()
+	assert_true(result.is_closed(), "测试父 Context 必须完成真实生命周期关闭。")
+
+
 func _make_touch_event(
 	pointer_id: int,
 	pressed: bool,
@@ -642,20 +653,18 @@ func _assert_board_editor_initial_focus(
 	expected_focus_name: StringName,
 	exercise_late_repair: bool = false
 ) -> void:
-	var architecture: GFArchitecture = GFArchitecture.new()
+	var context: GFNodeContext = _make_scoped_test_context()
+	var architecture: GFArchitecture = context.get_architecture()
 	await architecture.register_utility(GFPlatformRuntime, GFPlatformRuntime.new())
 	await architecture.register_utility(GamePlatformUtility, GamePlatformUtility.new())
 	await architecture.register_utility(GFInputMappingUtility, GFInputMappingUtility.new())
 	await architecture.register_utility(GFSignalUtility, GFSignalUtility.new())
 	await architecture.register_utility(GFViewportUtility, GFViewportUtility.new())
-	await architecture.init()
-	var context: TestArchitectureContext = TestArchitectureContext.new()
-	context.test_architecture = architecture
-	add_child_autoqfree(context)
+	assert_same(await context.initialize_context(), architecture)
 	var panel: BoardEditorDialog = _BOARD_EDITOR_SCENE.instantiate() as BoardEditorDialog
 	assert_not_null(panel)
 	if panel == null:
-		architecture.dispose()
+		await _close_scoped_test_context(context)
 		return
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	panel.size = viewport_size
@@ -703,7 +712,7 @@ func _assert_board_editor_initial_focus(
 
 	context.remove_child(panel)
 	panel.free()
-	architecture.dispose()
+	await _close_scoped_test_context(context)
 	await get_tree().process_frame
 
 

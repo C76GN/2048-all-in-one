@@ -22,7 +22,7 @@ extends Resource
 @export var section_id: StringName = &"":
 	set(value):
 		if _definition_locked and value != section_id:
-			push_error("[GFSaveSectionProvider] 已注册的 section_id 不可修改。")
+			push_error("[GFSaveSectionProvider][save_section_provider.registered_section_id_read_only] A registered section_id cannot be modified.")
 			return
 		section_id = value
 
@@ -34,7 +34,7 @@ extends Resource
 @export_range(1, 2_147_483_647, 1) var schema_version: int = 1:
 	set(value):
 		if _definition_locked and value != schema_version:
-			push_error("[GFSaveSectionProvider] 已注册的 schema_version 不可修改。")
+			push_error("[GFSaveSectionProvider][save_section_provider.registered_schema_version_read_only] A registered schema_version cannot be modified.")
 			return
 		schema_version = value
 
@@ -46,7 +46,7 @@ extends Resource
 @export var save_enabled: bool = true:
 	set(value):
 		if _definition_locked and value != save_enabled:
-			push_error("[GFSaveSectionProvider] 已注册的 save_enabled 不可修改。")
+			push_error("[GFSaveSectionProvider][save_section_provider.registered_save_enabled_read_only] A registered save_enabled cannot be modified.")
 			return
 		save_enabled = value
 
@@ -58,7 +58,7 @@ extends Resource
 @export var load_enabled: bool = true:
 	set(value):
 		if _definition_locked and value != load_enabled:
-			push_error("[GFSaveSectionProvider] 已注册的 load_enabled 不可修改。")
+			push_error("[GFSaveSectionProvider][save_section_provider.registered_load_enabled_read_only] A registered load_enabled cannot be modified.")
 			return
 		load_enabled = value
 
@@ -70,13 +70,17 @@ extends Resource
 @export var required_on_load: bool = true:
 	set(value):
 		if _definition_locked and value != required_on_load:
-			push_error("[GFSaveSectionProvider] 已注册的 required_on_load 不可修改。")
+			push_error("[GFSaveSectionProvider][save_section_provider.registered_required_on_load_read_only] A registered required_on_load cannot be modified.")
 			return
 		required_on_load = value
 
 
 # --- 私有变量 ---
 
+## 标记影响 section 身份和能力的导出定义是否已锁定。
+## [br]
+## @api private
+## [br]
 var _definition_locked: bool = false
 
 
@@ -92,14 +96,14 @@ var _definition_locked: bool = false
 ## [br]
 ## @schema return: GFValidationReportDictionary-compatible report with issues, counts, summary, and next_actions.
 func validate_provider() -> Dictionary:
-	var report: Dictionary = {"issues": []}
+	var report: Dictionary = { "issues": [] }
 	if section_id == &"" or String(section_id) != String(section_id).strip_edges():
 		var _id_issue: Variant = GFValidationReportDictionary.append_issue(
 			report,
 			"error",
 			&"invalid_section_id",
 			"Section provider id must be non-empty and trimmed.",
-			{"path": "section_id"}
+			{ "path": "section_id" }
 		)
 	if schema_version <= 0:
 		var _version_issue: Variant = GFValidationReportDictionary.append_issue(
@@ -107,7 +111,7 @@ func validate_provider() -> Dictionary:
 			"error",
 			&"invalid_section_version",
 			"Section provider schema version must be positive.",
-			{"path": "schema_version", "value": schema_version}
+			{ "path": "schema_version", "value": schema_version }
 		)
 	if not save_enabled and not load_enabled:
 		var _capability_issue: Variant = GFValidationReportDictionary.append_issue(
@@ -115,7 +119,7 @@ func validate_provider() -> Dictionary:
 			"error",
 			&"provider_disabled",
 			"Section provider must support save, load, or both.",
-			{"path": "save_enabled"}
+			{ "path": "save_enabled" }
 		)
 	if required_on_load and not load_enabled:
 		var _required_issue: Variant = GFValidationReportDictionary.append_issue(
@@ -123,19 +127,23 @@ func validate_provider() -> Dictionary:
 			"error",
 			&"required_provider_not_loadable",
 			"A required section provider must support load.",
-			{"path": "required_on_load"}
+			{ "path": "required_on_load" }
 		)
-	return GFValidationReportDictionary.finalize_report(report, "Save section provider", {
-		"include_issue_count": true,
-		"next_actions": {
-			"invalid_section_id": "Assign a non-empty trimmed section id owned by one module.",
-			"invalid_section_version": "Use a positive current section version.",
-			"provider_disabled": "Enable save, load, or both.",
-			"required_provider_not_loadable": "Enable load or make the section optional.",
-		},
-		"fallback_action": "Review the first section provider issue.",
-		"no_action": "Save section provider is valid.",
-	})
+	return GFValidationReportDictionary.finalize_report(
+		report,
+		"Save section provider",
+		{
+			"include_issue_count": true,
+			"next_actions": {
+				"invalid_section_id": "Assign a non-empty trimmed section id owned by one module.",
+				"invalid_section_version": "Use a positive current section version.",
+				"provider_disabled": "Enable save, load, or both.",
+				"required_provider_not_loadable": "Enable load or make the section optional.",
+			},
+			"fallback_action": "Review the first section provider issue.",
+			"no_action": "Save section provider is valid.",
+		}
+	)
 
 
 ## 开始主线程协作式保存快照。
@@ -152,9 +160,7 @@ func validate_provider() -> Dictionary:
 ## @schema context: Dictionary with caller-defined ephemeral operation data.
 ## [br]
 ## @return 已绑定 Operation；创建失败时返回 null。
-func begin_save_snapshot(
-	context: Dictionary = {}
-) -> GFSaveSectionSnapshotOperation:
+func begin_save_snapshot(context: Dictionary = {}) -> GFSaveSectionSnapshotOperation:
 	if not save_enabled:
 		return null
 	var operation: GFSaveSectionSnapshotOperation = _begin_save_snapshot(context)
@@ -200,7 +206,10 @@ func capture_section(context: Dictionary = {}) -> GFSaveSection:
 func apply_section(section: GFSaveSection, context: Dictionary = {}) -> Error:
 	if not load_enabled or not _matches_section(section):
 		return ERR_INVALID_DATA
-	return _apply_section(section.duplicate_section(), context)
+	return _apply_section(
+		section.duplicate_section(),
+		context
+	)
 
 
 ## 使用应用前快照恢复当前 provider。
@@ -219,7 +228,10 @@ func apply_section(section: GFSaveSection, context: Dictionary = {}) -> Error:
 func rollback_section(previous_section: GFSaveSection, context: Dictionary = {}) -> Error:
 	if not load_enabled or not _matches_section(previous_section):
 		return ERR_INVALID_DATA
-	return _rollback_section(previous_section.duplicate_section(), context)
+	return _rollback_section(
+		previous_section.duplicate_section(),
+		context
+	)
 
 
 ## 创建带当前 provider 身份的 section。
@@ -238,7 +250,12 @@ func rollback_section(previous_section: GFSaveSection, context: Dictionary = {})
 ## [br]
 ## @return 新 section。
 func make_section(payload: Variant, metadata: Dictionary = {}) -> GFSaveSection:
-	return GFSaveSection.new().configure(section_id, schema_version, payload, metadata)
+	return GFSaveSection.new().configure(
+		section_id,
+		schema_version,
+		payload,
+		metadata
+	)
 
 
 ## 接管纯数据并创建一次性 Snapshot。
@@ -259,10 +276,7 @@ func make_section(payload: Variant, metadata: Dictionary = {}) -> GFSaveSection:
 ## @schema metadata: Dictionary with provider-defined persisted metadata.
 ## [br]
 ## @return 可用 Snapshot。
-func make_snapshot(
-	payload: Variant,
-	metadata: Dictionary = {}
-) -> GFSaveSectionSnapshot:
+func make_snapshot(payload: Variant, metadata: Dictionary = {}) -> GFSaveSectionSnapshot:
 	return GFSaveSectionSnapshot.take_ownership(
 		section_id,
 		schema_version,
@@ -289,13 +303,8 @@ func make_snapshot(
 ## @schema metadata: Dictionary with provider-defined persisted metadata.
 ## [br]
 ## @return 已完成 Operation。
-func make_completed_snapshot(
-	payload: Variant,
-	metadata: Dictionary = {}
-) -> GFSaveSectionSnapshotOperation:
-	return GFSaveSectionSnapshotOperation.completed(
-		make_snapshot(payload, metadata)
-	)
+func make_completed_snapshot(payload: Variant, metadata: Dictionary = {}) -> GFSaveSectionSnapshotOperation:
+	return GFSaveSectionSnapshotOperation.completed(make_snapshot(payload, metadata))
 
 
 # --- 可重写钩子 / 虚方法 ---
@@ -311,9 +320,7 @@ func make_completed_snapshot(
 ## @schema _context: Dictionary with caller-defined ephemeral operation data.
 ## [br]
 ## @return 自定义 Operation，或通过 `make_completed_snapshot()` 创建的小型 Operation。
-func _begin_save_snapshot(
-	_context: Dictionary = {}
-) -> GFSaveSectionSnapshotOperation:
+func _begin_save_snapshot(_context: Dictionary = {}) -> GFSaveSectionSnapshotOperation:
 	return null
 
 
@@ -380,7 +387,11 @@ func _rollback_section(previous_section: GFSaveSection, context: Dictionary = {}
 ## [br]
 ## @return Provider 合法且已锁定时返回 true。
 func lock_definition_for_framework() -> bool:
-	if not GFVariantData.get_option_bool(validate_provider(), "ok", false):
+	if not GFVariantData.get_option_bool(
+		validate_provider(),
+		"ok",
+		false
+	):
 		return false
 	_definition_locked = true
 	return true
@@ -388,19 +399,36 @@ func lock_definition_for_framework() -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 验证 section 身份与内容后返回其副本。
+## [br]
+## @api private
+## [br]
 func _normalize_section(section: GFSaveSection) -> GFSaveSection:
 	if section == null:
 		return null
 	if section.get_section_id() != section_id or section.get_schema_version() != schema_version:
 		return null
-	if not GFVariantData.get_option_bool(section.validate_section(), "ok", false):
+	if not GFVariantData.get_option_bool(
+		section.validate_section(),
+		"ok",
+		false
+	):
 		return null
 	return section.duplicate_section()
 
+
+## 检查 section 非空、身份与版本匹配且自身校验通过。
+## [br]
+## @api private
+## [br]
 func _matches_section(section: GFSaveSection) -> bool:
 	return (
 		section != null
 		and section.get_section_id() == section_id
 		and section.get_schema_version() == schema_version
-		and GFVariantData.get_option_bool(section.validate_section(), "ok", false)
+		and GFVariantData.get_option_bool(
+			section.validate_section(),
+			"ok",
+			false
+		)
 	)

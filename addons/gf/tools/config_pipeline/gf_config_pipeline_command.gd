@@ -15,9 +15,33 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 构建但不导出的命令操作名。
+## [br]
+## @api private
+## [br]
 const _OPERATION_BUILD: StringName = &"build"
+
+## 默认 Profile 导出操作名。
+## [br]
+## @api private
+## [br]
 const _OPERATION_EXPORT: StringName = &"export"
+
+## 加载 Profile 并报告状态的操作名。
+## [br]
+## @api private
+## [br]
 const _OPERATION_LOAD: StringName = &"load"
+
+## 完整校验并报告生效结构和实际来源，不导出产物。
+## [br]
+## @api private
+const _OPERATION_INSPECT: StringName = &"inspect"
+
+## 未指定 operation 时使用导出操作。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_OPERATION: StringName = _OPERATION_EXPORT
 
 
@@ -33,7 +57,7 @@ const _DEFAULT_OPERATION: StringName = _OPERATION_EXPORT
 ## [br]
 ## @param base_options: 调用方直接注入的默认选项，命令行参数会覆盖同名字段。
 ## [br]
-## @schema base_options: Dictionary，可包含 GFConfigPipelineRunner 选项，以及 output_path、access_output_path、access_class_name、access_provider_accessor、dry_run、changed_only、manifest_path、write_manifest、manifest_options、max_freshness_file_bytes、max_freshness_total_bytes 和 max_freshness_entries；三个非空产物路径都必须位于 res:// 或 user://，各产物 options 可包含 allow_parent_output_path、allow_gf_source_output 和 allow_unowned_overwrite。
+## @schema base_options: Dictionary，可包含 GFConfigPipelineRunner 选项，以及 max_validation_cells、max_source_file_bytes、max_xlsx_file_bytes、output_path、access_output_path、access_class_name、access_provider_accessor、dry_run、changed_only、manifest_path、write_manifest、manifest_options、max_freshness_file_bytes、max_freshness_total_bytes 和 max_freshness_entries；三个非空产物路径都必须位于 res:// 或 user://，各产物 options 可包含 allow_parent_output_path、allow_gf_source_output 和 allow_unowned_overwrite。
 ## [br]
 ## @return: 命令报告。
 ## [br]
@@ -43,13 +67,25 @@ func run(arguments: PackedStringArray = PackedStringArray(), base_options: Dicti
 	if not GFVariantData.get_option_bool(parse_result, "success"):
 		return _make_command_result(
 			false,
-			GFVariantData.get_option_int(parse_result, "exit_code", 2),
-			GFVariantData.get_option_string_name(parse_result, "operation", _DEFAULT_OPERATION),
+			GFVariantData.get_option_int(
+				parse_result,
+				"exit_code",
+				2
+			),
+			GFVariantData.get_option_string_name(
+				parse_result,
+				"operation",
+				_DEFAULT_OPERATION
+			),
 			GFVariantData.get_option_string(parse_result, "profile_path"),
 			GFVariantData.get_option_dictionary(parse_result, "options"),
 			{},
 			GFVariantData.get_option_bool(parse_result, "json_report"),
-			GFVariantData.get_option_bool(parse_result, "pretty_output", true),
+			GFVariantData.get_option_bool(
+				parse_result,
+				"pretty_output",
+				true
+			),
 			GFVariantData.get_option_bool(parse_result, "usage_requested"),
 			GFVariantData.get_option_bool(parse_result, "strict"),
 			GFVariantData.get_option_string(parse_result, "error")
@@ -59,25 +95,46 @@ func run(arguments: PackedStringArray = PackedStringArray(), base_options: Dicti
 		return _make_command_result(
 			true,
 			0,
-			GFVariantData.get_option_string_name(parse_result, "operation", _DEFAULT_OPERATION),
+			GFVariantData.get_option_string_name(
+				parse_result,
+				"operation",
+				_DEFAULT_OPERATION
+			),
 			GFVariantData.get_option_string(parse_result, "profile_path"),
 			GFVariantData.get_option_dictionary(parse_result, "options"),
 			{},
 			GFVariantData.get_option_bool(parse_result, "json_report"),
-			GFVariantData.get_option_bool(parse_result, "pretty_output", true),
+			GFVariantData.get_option_bool(
+				parse_result,
+				"pretty_output",
+				true
+			),
 			true,
 			GFVariantData.get_option_bool(parse_result, "strict"),
 			""
 		)
 
-	var operation: StringName = GFVariantData.get_option_string_name(parse_result, "operation", _DEFAULT_OPERATION)
+	var operation: StringName = GFVariantData.get_option_string_name(
+		parse_result,
+		"operation",
+		_DEFAULT_OPERATION
+	)
 	var profile_path: String = GFVariantData.get_option_string(parse_result, "profile_path")
 	var options: Dictionary = GFVariantData.get_option_dictionary(parse_result, "options").duplicate(true)
 	var runner: GFConfigPipelineRunner = GFConfigPipelineRunner.new()
-	var runner_result: Dictionary = _run_operation(runner, operation, profile_path, options)
+	var runner_result: Dictionary = _run_operation(
+		runner,
+		operation,
+		profile_path,
+		options
+	)
 	var command_success: bool = GFVariantData.get_option_bool(runner_result, "success")
 	var command_error: String = GFVariantData.get_option_string(runner_result, "error")
-	if command_success and GFVariantData.get_option_bool(parse_result, "strict") and _runner_result_has_warnings(runner_result):
+	if (
+		command_success
+		and GFVariantData.get_option_bool(parse_result, "strict")
+		and _runner_result_has_warnings(runner_result)
+	):
 		command_success = false
 		command_error = "严格模式下导表报告存在 warning。"
 
@@ -89,7 +146,11 @@ func run(arguments: PackedStringArray = PackedStringArray(), base_options: Dicti
 		options,
 		runner_result,
 		GFVariantData.get_option_bool(parse_result, "json_report"),
-		GFVariantData.get_option_bool(parse_result, "pretty_output", true),
+		GFVariantData.get_option_bool(
+			parse_result,
+			"pretty_output",
+			true
+		),
 		false,
 		GFVariantData.get_option_bool(parse_result, "strict"),
 		command_error
@@ -139,7 +200,8 @@ func get_usage() -> String:
 	_append_line(lines, "")
 	_append_line(lines, "Options:")
 	_append_line(lines, "  --profile <path>             GFConfigPipelineProfile resource path.")
-	_append_line(lines, "  --operation <export|build|load>")
+	_append_line(lines, "  --operation <export|build|load|inspect>")
+	_append_line(lines, "  inspect validates all inputs and reports effective schemas without writing artifacts.")
 	_append_line(lines, "  --output <res://|user://>    Override profile output URI.")
 	_append_line(lines, "  --access-output <URI>        Override profile access output URI.")
 	_append_line(lines, "  --class-name <name>          Override generated access class_name.")
@@ -149,6 +211,8 @@ func get_usage() -> String:
 	_append_line(lines, "  --manifest <URI>             Override res:// or user:// manifest URI.")
 	_append_line(lines, "  --write-manifest             Write a manifest after export even without --changed-only.")
 	_append_line(lines, "  --strict                     Treat validation warnings as command failure.")
+	_append_line(lines, "  --max-validation-cells <n>    Bound cumulative parsed cells before validation (non-negative).")
+	_append_line(lines, "  --max-source-bytes <n>        Bound each source read, including XLSX (non-negative).")
 	_append_line(lines, "  --json                       Print JSON report.")
 	_append_line(lines, "  --compact                    Print compact JSON when --json is enabled.")
 	_append_line(lines, "  --help                       Print this help.")
@@ -157,6 +221,9 @@ func get_usage() -> String:
 
 # --- 私有/辅助方法 ---
 
+## 复制基础选项后从左到右处理参数和别名，重复赋值以后者为准；未知参数、缺值和不支持操作立即失败，help 只免除 profile 必填检查。
+## [br]
+## @api private
 func _parse_arguments(arguments: PackedStringArray, base_options: Dictionary) -> Dictionary:
 	var profile_path: String = ""
 	var operation: StringName = _DEFAULT_OPERATION
@@ -208,52 +275,188 @@ func _parse_arguments(arguments: PackedStringArray, base_options: Dictionary) ->
 			continue
 
 		var value_result: Dictionary = {}
+		if option_name in ["--max-validation-cells", "--max-source-bytes"]:
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
+			var budget_text: String = GFVariantData.get_option_string(value_result, "value")
+			if (
+				not GFVariantData.get_option_bool(value_result, "success")
+				or not budget_text.is_valid_int()
+				or budget_text.to_int() < 0
+			):
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					"%s 需要非负整数。" % option_name
+				)
+			if option_name == "--max-validation-cells":
+				options["max_validation_cells"] = budget_text.to_int()
+			else:
+				options["max_source_file_bytes"] = budget_text.to_int()
+				options["max_xlsx_file_bytes"] = budget_text.to_int()
+			index = GFVariantData.get_option_int(value_result, "next_index")
+			continue
 		if option_name == "--profile" or option_name == "-p":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			profile_path = GFVariantData.get_option_string(value_result, "value")
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
 		if option_name == "--operation" or option_name == "-o":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			operation = StringName(GFVariantData.get_option_string(value_result, "value").to_lower())
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
 		if option_name == "--output":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			options["output_path"] = GFVariantData.get_option_string(value_result, "value")
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
 		if option_name == "--access-output":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			options["access_output_path"] = GFVariantData.get_option_string(value_result, "value")
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
 		if option_name == "--class-name":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			options["access_class_name"] = GFVariantData.get_option_string(value_result, "value")
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
 		if option_name == "--provider-accessor":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			options["access_provider_accessor"] = GFVariantData.get_option_string(value_result, "value")
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
 		if option_name == "--manifest":
-			value_result = _read_option_value(arguments, index, option_name, inline_value, has_inline_value)
+			value_result = _read_option_value(
+				arguments,
+				index,
+				option_name,
+				inline_value,
+				has_inline_value
+			)
 			if not GFVariantData.get_option_bool(value_result, "success"):
-				return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, GFVariantData.get_option_string(value_result, "error"))
+				return _make_parse_failure(
+					operation,
+					profile_path,
+					options,
+					json_report,
+					pretty_output,
+					usage_requested,
+					strict,
+					GFVariantData.get_option_string(value_result, "error")
+				)
 			options["manifest_path"] = GFVariantData.get_option_string(value_result, "value")
 			index = GFVariantData.get_option_int(value_result, "next_index")
 			continue
@@ -270,9 +473,27 @@ func _parse_arguments(arguments: PackedStringArray, base_options: Dictionary) ->
 		)
 
 	if not usage_requested and profile_path.is_empty():
-		return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, "缺少 --profile 参数。")
+		return _make_parse_failure(
+			operation,
+			profile_path,
+			options,
+			json_report,
+			pretty_output,
+			usage_requested,
+			strict,
+			"缺少 --profile 参数。"
+		)
 	if not _is_supported_operation(operation):
-		return _make_parse_failure(operation, profile_path, options, json_report, pretty_output, usage_requested, strict, "不支持的导表操作：%s。" % String(operation))
+		return _make_parse_failure(
+			operation,
+			profile_path,
+			options,
+			json_report,
+			pretty_output,
+			usage_requested,
+			strict,
+			"不支持的导表操作：%s。" % String(operation)
+		)
 
 	return {
 		"success": true,
@@ -288,6 +509,9 @@ func _parse_arguments(arguments: PackedStringArray, base_options: Dictionary) ->
 	}
 
 
+## 仅按第一个等号拆分选项；保留后续等号及空内联值，并用 has_value 区分未提供等号的 token。
+## [br]
+## @api private
 func _split_option_token(raw_token: String) -> Dictionary:
 	var equal_index: int = raw_token.find("=")
 	if equal_index < 0:
@@ -303,6 +527,9 @@ func _split_option_token(raw_token: String) -> Dictionary:
 	}
 
 
+## 优先接收内联值，包括空串；否则消费下一 token，但拒绝缺项和以减号开头的 token，并返回下一次解析索引。
+## [br]
+## @api private
 func _read_option_value(
 	arguments: PackedStringArray,
 	index: int,
@@ -330,7 +557,8 @@ func _read_option_value(
 			"success": false,
 			"value": "",
 			"next_index": index + 1,
-			"error": "%s 缺少参数值；后续 token 是另一个 option：%s。" % [option_name, next_token],
+			"error": "%s 缺少参数值；后续 token 是另一个 option：%s。"
+			% [option_name, next_token],
 		}
 	return {
 		"success": true,
@@ -340,6 +568,10 @@ func _read_option_value(
 	}
 
 
+## 按已准入的操作名委托给 Runner；inspect 使用不写产物的完整校验入口。
+## [br]
+## @api private
+## [br]
 func _run_operation(
 	runner: GFConfigPipelineRunner,
 	operation: StringName,
@@ -348,19 +580,30 @@ func _run_operation(
 ) -> Dictionary:
 	if operation == _OPERATION_LOAD:
 		return runner.load_profile(profile_path, options)
+	if operation == _OPERATION_INSPECT:
+		return runner.inspect_profile_path(profile_path, options)
 	if operation == _OPERATION_BUILD:
 		return runner.build_profile_path(profile_path, options)
 	return runner.export_profile_path(profile_path, options)
 
 
+## 只接受有明确执行边界的导出、构建、加载和只读结构检查操作。
+## [br]
+## @api private
+## [br]
 func _is_supported_operation(operation: StringName) -> bool:
 	return (
 		operation == _OPERATION_EXPORT
 		or operation == _OPERATION_BUILD
 		or operation == _OPERATION_LOAD
+		or operation == _OPERATION_INSPECT
 	)
 
 
+## 报告包含正 warning_count 或非空 warnings 数组时返回 true。
+## [br]
+## @api private
+## [br]
 func _runner_result_has_warnings(result: Dictionary) -> bool:
 	var report: Dictionary = GFVariantData.get_option_dictionary(result, "report")
 	if GFVariantData.get_option_int(report, "warning_count") > 0:
@@ -369,6 +612,10 @@ func _runner_result_has_warnings(result: Dictionary) -> bool:
 	return not warnings.is_empty()
 
 
+## 构造参数解析失败结果，固定 exit_code 为 2 并保留解析状态。
+## [br]
+## @api private
+## [br]
 func _make_parse_failure(
 	operation: StringName,
 	profile_path: String,
@@ -393,6 +640,10 @@ func _make_parse_failure(
 	}
 
 
+## 构造 CLI 最终结果，并附加 options、runner_result 与常用输出标志。
+## [br]
+## @api private
+## [br]
 func _make_command_result(
 	success: bool,
 	exit_code: int,
@@ -424,30 +675,59 @@ func _make_command_result(
 	}
 
 
+## 生成人类可读的多行状态摘要，包含操作、Profile、退出码及可用清单/错误信息。
+## [br]
+## @api private
+## [br]
 func _make_summary_text(result: Dictionary) -> String:
 	var lines: PackedStringArray = PackedStringArray()
 	var operation: String = String(GFVariantData.get_option_string_name(result, "operation"))
 	var status_text: String = "ok" if GFVariantData.get_option_bool(result, "success") else "failed"
-	_append_line(lines, "GF Config Pipeline: %s" % status_text)
-	_append_line(lines, "operation: %s" % operation)
-	_append_line(lines, "profile: %s" % GFVariantData.get_option_string(result, "profile_path"))
-	_append_line(lines, "exit_code: %d" % GFVariantData.get_option_int(result, "exit_code"))
+	_append_line(
+		lines,
+		"GF Config Pipeline: %s" % status_text
+	)
+	_append_line(
+		lines,
+		"operation: %s" % operation
+	)
+	_append_line(
+		lines,
+		"profile: %s" % GFVariantData.get_option_string(result, "profile_path")
+	)
+	_append_line(
+		lines,
+		"exit_code: %d" % GFVariantData.get_option_int(result, "exit_code")
+	)
 	var runner_result: Dictionary = GFVariantData.get_option_dictionary(result, "runner_result")
 	if GFVariantData.get_option_bool(runner_result, "skipped"):
 		_append_line(lines, "skipped: true")
 	var manifest_path: String = GFVariantData.get_option_string(runner_result, "manifest_path")
 	if not manifest_path.is_empty():
-		_append_line(lines, "manifest: %s" % manifest_path)
+		_append_line(
+			lines,
+			"manifest: %s" % manifest_path
+		)
 	var error: String = GFVariantData.get_option_string(result, "error")
 	if not error.is_empty():
-		_append_line(lines, "error: %s" % error)
+		_append_line(
+			lines,
+			"error: %s" % error
+		)
 	return "\n".join(lines)
 
 
+## 将单行文本追加到摘要行数组。
+## [br]
+## @api private
+## [br]
 func _append_line(lines: PackedStringArray, text: String) -> void:
 	var _append_result: bool = lines.append(text)
 
 
+## 为命令行 JSON 报告配置 DEBUG 脱敏及深度、文本、集合和总节点预算，并保持字典键原样编码。
+## [br]
+## @api private
 func _make_report_codec_options() -> Dictionary:
 	return GFReportValueCodec.make_redaction_options(
 		GFReportValueCodec.REDACTION_PROFILE_DEBUG,

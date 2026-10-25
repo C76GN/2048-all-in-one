@@ -6,10 +6,29 @@ extends RefCounted
 
 # --- 常量 ---
 
+## raw 值采用的对称 signed magnitude 最大幅值。
+## [br]
+## @api private
 const _MAX_SIGNED_MAGNITUDE: int = 9_223_372_036_854_775_807
+
+## 读取 signed magnitude 失败时返回的内部哨兵。
+## [br]
+## @api private
 const _INVALID_SIGNED_MAGNITUDE: int = -9_223_372_036_854_775_807 - 1
+
+## 序列化状态接受的小数位上限。
+## [br]
+## @api private
 const _MAX_DECIMAL_PLACES: int = 18
+
+## 安全对称 raw 范围最大正值的十进制文本。
+## [br]
+## @api private
 const _MAX_INT_DIGITS: String = "9223372036854775807"
+
+## 8 字节大端 magnitude 写入循环使用的最高位权值 256^7。
+## [br]
+## @api private
 const _U64_INITIAL_DIVISOR: int = 72_057_594_037_927_936
 
 
@@ -30,10 +49,10 @@ static func normalize_decimal_places(value: int, owner_name: String) -> int:
 	if value < 0:
 		return 0
 	if value > _MAX_DECIMAL_PLACES:
-		push_error("[%s] decimal_places 超出上限 %d，已自动钳制。" % [
-			owner_name,
-			_MAX_DECIMAL_PLACES,
-		])
+		push_error(
+			"[GFFixedNumericSerializationSupport][fixed_numeric_serialization_support.decimal_places_clamped] %s: decimal_places exceeds the limit %d and was clamped."
+			% [owner_name, _MAX_DECIMAL_PLACES,]
+		)
 		return _MAX_DECIMAL_PLACES
 	return value
 
@@ -77,12 +96,22 @@ static func raw_value_is_supported(value: int) -> bool:
 ## @param context: 报错时使用的调用上下文。
 ## [br]
 ## @return 钳制后的 raw 值。
-static func normalize_raw_value(value: int, owner_name: String, context: String) -> int:
+static func normalize_raw_value(
+	value: int,
+	owner_name: String,
+	context: String
+) -> int:
 	if value < -_MAX_SIGNED_MAGNITUDE:
-		push_error("[%s] %s 超出可表示范围，已钳制。" % [owner_name, context])
+		push_error(
+			"[GFFixedNumericSerializationSupport][fixed_numeric_serialization_support.value_clamped] %s: %s exceeds the representable range and was clamped."
+			% [owner_name, context]
+		)
 		return -_MAX_SIGNED_MAGNITUDE
 	if value > _MAX_SIGNED_MAGNITUDE:
-		push_error("[%s] %s 超出可表示范围，已钳制。" % [owner_name, context])
+		push_error(
+			"[GFFixedNumericSerializationSupport][fixed_numeric_serialization_support.value_clamped] %s: %s exceeds the representable range and was clamped."
+			% [owner_name, context]
+		)
 		return _MAX_SIGNED_MAGNITUDE
 	return value
 
@@ -97,7 +126,11 @@ static func normalize_raw_value(value: int, owner_name: String, context: String)
 ## [br]
 ## @return 输入值的非负绝对值。
 static func abs_symmetric(value: int) -> int:
-	var normalized: int = normalize_raw_value(value, "GFFixedDecimal", "abs")
+	var normalized: int = normalize_raw_value(
+		value,
+		"GFFixedDecimal",
+		"abs"
+	)
 	return -normalized if normalized < 0 else normalized
 
 
@@ -187,10 +220,22 @@ static func signed_int_text_is_valid(text: String) -> bool:
 ## @param owner_name: 报错时使用的类型名。
 ## [br]
 ## @param context: 报错时使用的调用上下文。
-static func append_signed_magnitude(target: PackedByteArray, value: int, owner_name: String, context: String) -> void:
-	var normalized: int = normalize_raw_value(value, owner_name, context)
+static func append_signed_magnitude(
+	target: PackedByteArray,
+	value: int,
+	owner_name: String,
+	context: String
+) -> void:
+	var normalized: int = normalize_raw_value(
+		value,
+		owner_name,
+		context
+	)
 	var _sign_appended: bool = target.append(1 if normalized < 0 else 0)
-	append_u64_magnitude_bytes(target, abs_symmetric(normalized))
+	append_u64_magnitude_bytes(
+		target,
+		abs_symmetric(normalized)
+	)
 
 
 ## 写入 8 字节大端无符号 magnitude。
@@ -225,7 +270,11 @@ static func append_u64_magnitude_bytes(target: PackedByteArray, magnitude: int) 
 ## @param magnitude_offset: magnitude 起始偏移。
 ## [br]
 ## @return signed raw 值；格式非法时返回内部无效哨兵。
-static func read_signed_magnitude(data: PackedByteArray, sign_offset: int, magnitude_offset: int) -> int:
+static func read_signed_magnitude(
+	data: PackedByteArray,
+	sign_offset: int,
+	magnitude_offset: int
+) -> int:
 	var sign_value: int = data[sign_offset]
 	if sign_value != 0 and sign_value != 1:
 		return _INVALID_SIGNED_MAGNITUDE
@@ -266,7 +315,10 @@ static func read_u64_magnitude_bytes(data: PackedByteArray, offset: int) -> int:
 	var magnitude: int = 0
 	for i: int in range(8):
 		var byte_value: int = data[offset + i]
-		if magnitude > divide_truncated(_MAX_SIGNED_MAGNITUDE - byte_value, 256):
+		if magnitude > divide_truncated(
+			_MAX_SIGNED_MAGNITUDE - byte_value,
+			256
+		):
 			return -1
 		magnitude = magnitude * 256 + byte_value
 	return magnitude

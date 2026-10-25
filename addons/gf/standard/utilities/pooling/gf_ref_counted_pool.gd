@@ -76,10 +76,34 @@ var active_count: int:
 
 # --- 私有变量 ---
 
+## 按后进先出顺序保存当前可复用对象。
+## [br]
+## @api private
+## [br]
 var _available: Array[RefCounted] = []
+
+## 以实例 ID 到借出令牌的映射记录当前借出的对象。
+## [br]
+## @api private
+## [br]
 var _active_ids: Dictionary = {}
+
+## 以实例 ID 到过渡令牌的映射保护回调期间的状态转换。
+## [br]
+## @api private
+## [br]
 var _transition_tokens: Dictionary = {}
+
+## 对象池生命周期内由工厂创建并接纳的对象累计数。
+## [br]
+## @api private
+## [br]
 var _created_count: int = 0
+
+## 经 max_available 属性规范化后的可用对象上限。
+## [br]
+## @api private
+## [br]
 var _max_available: int = 0
 
 
@@ -124,7 +148,7 @@ func acquire() -> RefCounted:
 	while not _available.is_empty() and item == null:
 		item = _available.pop_back()
 		if _is_active_item(item) or _is_transitioning_item(item):
-			push_error("[GFRefCountedPool] acquire 失败：可用池中存在已借出或转换中的对象，已丢弃该重复引用。")
+			push_error("[GFRefCountedPool][ref_counted_pool.available_object_already_owned] Cannot acquire: the available pool contains a borrowed or transitioning object; duplicate reference discarded.")
 			item = null
 
 	if item == null:
@@ -132,7 +156,7 @@ func acquire() -> RefCounted:
 		if item == null:
 			return null
 		if _is_tracked_item(item):
-			push_error("[GFRefCountedPool] acquire 失败：factory 返回了已被当前池追踪的对象，已拒绝重复借出。")
+			push_error("[GFRefCountedPool][ref_counted_pool.factory_object_already_owned] Cannot acquire: factory returned an object already tracked by this pool; duplicate borrowing rejected.")
 			return null
 		_created_count += 1
 
@@ -140,7 +164,11 @@ func acquire() -> RefCounted:
 	var acquire_token: RefCounted = RefCounted.new()
 	_active_ids[item_id] = acquire_token
 	_call_optional_hook(item, HOOK_ON_ACQUIRE)
-	if not _token_matches(_active_ids, item_id, acquire_token):
+	if not _token_matches(
+		_active_ids,
+		item_id,
+		acquire_token
+	):
 		return null
 	return item
 
@@ -158,14 +186,18 @@ func release(item: RefCounted) -> bool:
 
 	var item_id: int = item.get_instance_id()
 	if not _active_ids.has(item_id):
-		push_warning("[GFRefCountedPool] release 收到未由当前池借出的对象，已忽略。")
+		push_warning("[GFRefCountedPool][ref_counted_pool.release_foreign_object] Ignored release of an object not borrowed from this pool.")
 		return false
 
 	var _erase_result_152: Variant = _active_ids.erase(item_id)
 	var release_token: RefCounted = RefCounted.new()
 	_transition_tokens[item_id] = release_token
 	_prepare_item_for_reuse(item)
-	if not _token_matches(_transition_tokens, item_id, release_token):
+	if not _token_matches(
+		_transition_tokens,
+		item_id,
+		release_token
+	):
 		return true
 	var _transition_erased: bool = _transition_tokens.erase(item_id)
 	if max_available > 0 and _available.size() >= max_available:
@@ -191,14 +223,18 @@ func prewarm(count: int) -> int:
 		if item == null:
 			break
 		if _is_tracked_item(item):
-			push_error("[GFRefCountedPool] prewarm 失败：factory 返回了已被当前池追踪的对象，已停止预热。")
+			push_error("[GFRefCountedPool][ref_counted_pool.prewarm_object_already_owned] Cannot prewarm: factory returned an object already tracked by this pool; prewarming stopped.")
 			break
 		_created_count += 1
 		var item_id: int = item.get_instance_id()
 		var prepare_token: RefCounted = RefCounted.new()
 		_transition_tokens[item_id] = prepare_token
 		_prepare_item_for_reuse(item)
-		if not _token_matches(_transition_tokens, item_id, prepare_token):
+		if not _token_matches(
+			_transition_tokens,
+			item_id,
+			prepare_token
+		):
 			break
 		var _transition_erased: bool = _transition_tokens.erase(item_id)
 		if max_available > 0 and _available.size() >= max_available:
@@ -255,9 +291,13 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 调用工厂并仅接受 RefCounted 返回值。
+## [br]
+## @api private
+## [br]
 func _create_item() -> RefCounted:
 	if not factory.is_valid():
-		push_error("[GFRefCountedPool] factory 无效，无法创建对象。")
+		push_error("[GFRefCountedPool][ref_counted_pool.factory_invalid] Cannot create object: factory is invalid.")
 		return null
 
 	var value: Variant = factory.call()
@@ -265,18 +305,30 @@ func _create_item() -> RefCounted:
 		var item: RefCounted = value
 		return item
 
-	push_error("[GFRefCountedPool] factory 必须返回 RefCounted。")
+	push_error("[GFRefCountedPool][ref_counted_pool.factory_result_invalid] factory must return RefCounted.")
 	return null
 
 
+## 判断对象实例 ID 是否当前处于借出记录中。
+## [br]
+## @api private
+## [br]
 func _is_active_item(item: RefCounted) -> bool:
 	return item != null and _active_ids.has(item.get_instance_id())
 
 
+## 判断对象实例 ID 是否当前处于回调驱动的状态转换中。
+## [br]
+## @api private
+## [br]
 func _is_transitioning_item(item: RefCounted) -> bool:
 	return item != null and _transition_tokens.has(item.get_instance_id())
 
 
+## 判断对象是否已出现在借出、转换或可用记录中。
+## [br]
+## @api private
+## [br]
 func _is_tracked_item(item: RefCounted) -> bool:
 	return (
 		_is_active_item(item)
@@ -285,6 +337,10 @@ func _is_tracked_item(item: RefCounted) -> bool:
 	)
 
 
+## 按实例 ID 检查可用数组中是否已包含该对象。
+## [br]
+## @api private
+## [br]
 func _available_has_item(item: RefCounted) -> bool:
 	if item == null:
 		return false
@@ -295,7 +351,15 @@ func _available_has_item(item: RefCounted) -> bool:
 	return false
 
 
-func _token_matches(records: Dictionary, item_id: int, expected_token: RefCounted) -> bool:
+## 检查记录中保存的令牌是否仍与本次转换令牌相同。
+## [br]
+## @api private
+## [br]
+func _token_matches(
+	records: Dictionary,
+	item_id: int,
+	expected_token: RefCounted
+) -> bool:
 	if not records.has(item_id):
 		return false
 	var token_value: Variant = records[item_id]
@@ -305,6 +369,10 @@ func _token_matches(records: Dictionary, item_id: int, expected_token: RefCounte
 	return false
 
 
+## 按释放 hook、重置回调、reset hook 的顺序清理对象。
+## [br]
+## @api private
+## [br]
 func _prepare_item_for_reuse(item: RefCounted) -> void:
 	_call_optional_hook(item, HOOK_ON_RELEASE)
 	if reset_callback.is_valid():
@@ -312,11 +380,19 @@ func _prepare_item_for_reuse(item: RefCounted) -> void:
 	_call_optional_hook(item, HOOK_RESET)
 
 
+## 对象实现指定 hook 时调用它。
+## [br]
+## @api private
+## [br]
 func _call_optional_hook(item: RefCounted, hook_name: StringName) -> void:
 	if item.has_method(hook_name):
 		item.call(hook_name)
 
 
+## 可用数量超出正数上限时，从数组末尾移除多余引用。
+## [br]
+## @api private
+## [br]
 func _trim_available() -> void:
 	if max_available <= 0:
 		return

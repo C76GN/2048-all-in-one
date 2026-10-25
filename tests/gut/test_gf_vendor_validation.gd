@@ -70,15 +70,19 @@ func test_ai_developer_contract_and_codex_skill_are_committed() -> void:
 	var contract: Dictionary = _read_json_dictionary(_GF_PROJECT_CONTRACT_PATH)
 	var architecture: Dictionary = GFVariantData.get_option_dictionary(contract, "architecture")
 	var framework: Dictionary = GFVariantData.get_option_dictionary(contract, "framework")
-	var required_packages: Array = GFVariantData.get_option_array(framework, "required_packages")
+	var package_presence: Dictionary = GFVariantData.get_option_dictionary(
+		framework,
+		"package_presence"
+	)
+	var required_packages: Array = GFVariantData.get_option_array(package_presence, "required")
 	var path_roles: Array = GFVariantData.get_option_array(architecture, "path_roles")
 	var source_domains: Array = GFVariantData.get_option_array(architecture, "source_domains")
 	var documentation_roots: Array = GFVariantData.get_option_array(
 		architecture,
 		"documentation_roots"
 	)
-	if GFVariantData.get_option_int(contract, "schema_version") != 5:
-		_append_string(issues, "GF 项目契约 schema_version 必须为 5。")
+	if GFVariantData.get_option_int(contract, "schema_version") != 6:
+		_append_string(issues, "GF 项目契约 schema_version 必须为 6。")
 	if GFVariantData.get_option_string(architecture, "project_profile_path") != "gf_project_profile.json":
 		_append_string(issues, "GF 项目契约必须引用严格 Feature-Cohesive Profile。")
 	if path_roles.is_empty():
@@ -88,7 +92,7 @@ func test_ai_developer_contract_and_codex_skill_are_committed() -> void:
 	if not documentation_roots.has("res://docs"):
 		_append_string(issues, "GF 项目契约必须把权威 docs 根纳入 API 新鲜度验证。")
 	if not required_packages.has("gf.tool.ai_developer"):
-		_append_string(issues, "GF 项目契约必须声明 gf.tool.ai_developer。")
+		_append_string(issues, "GF 项目契约 package_presence.required 必须声明 gf.tool.ai_developer。")
 
 	assert_true(
 		issues.is_empty(),

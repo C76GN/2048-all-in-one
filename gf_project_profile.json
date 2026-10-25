@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "id": "c76.2048.feature_cohesive.v1",
+  "schema_version": 2,
+  "id": "c76.2048.feature_cohesive.v2",
   "display_name": "2048 GF Feature-Cohesive Project Layout",
   "description": "Strict project profile derived from GF's built-in Feature-Cohesive layout.",
   "zones": [
@@ -124,8 +124,8 @@
   ],
   "metadata": {
     "layout": "feature_cohesive",
-    "base_profile": "gf.project_layout.feature_cohesive.v1",
-    "stage": "v1",
+    "base_profile": "gf.project_layout.feature_cohesive.v2",
+    "stage": "v2",
     "warnings_are_failures": true
   }
 }

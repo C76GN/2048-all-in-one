@@ -18,7 +18,11 @@ extends RefCounted
 ## @api public
 ## [br]
 ## @since 8.0.0
-var region_size: Vector3i = Vector3i(32, 32, 32):
+var region_size: Vector3i = Vector3i(
+	32,
+	32,
+	32
+):
 	get:
 		return _region_size
 	set(value):
@@ -32,9 +36,27 @@ var duplicate_values: bool = true
 
 # --- 私有变量 ---
 
+## 以区域键映射到该区域的格子和值。
+## [br]
+## @api private
+## [br]
 var _regions: Dictionary = {}
+
+## 记录自上次清理后发生变化的区域键。
+## [br]
+## @api private
+## [br]
 var _dirty_regions: Dictionary = {}
-var _region_size: Vector3i = Vector3i(32, 32, 32)
+
+## 内部使用且每轴至少为一的区域尺寸。
+## [br]
+## @api private
+## [br]
+var _region_size: Vector3i = Vector3i(
+	32,
+	32,
+	32
+)
 
 
 # --- 公共方法 ---
@@ -79,10 +101,25 @@ func get_region_keys_for_cell_bounds(min_cell: Vector3i, max_cell: Vector3i) -> 
 	var max_region: Vector3i = get_region_key_for_cell(safe_max)
 	var result: Array[Vector3i] = []
 
-	for x: int in range(min_region.x, max_region.x + 1):
-		for y: int in range(min_region.y, max_region.y + 1):
-			for z: int in range(min_region.z, max_region.z + 1):
-				result.append(Vector3i(x, y, z))
+	for x: int in range(
+		min_region.x,
+		max_region.x + 1
+	):
+		for y: int in range(
+			min_region.y,
+			max_region.y + 1
+		):
+			for z: int in range(
+				min_region.z,
+				max_region.z + 1
+			):
+				result.append(
+					Vector3i(
+						x,
+						y,
+						z
+					)
+				)
 
 	return result
 
@@ -161,7 +198,10 @@ func erase_cell(cell: Vector3i) -> bool:
 ## [br]
 ## @return 存在返回 true。
 func has_cell(cell: Vector3i) -> bool:
-	var region_variant: Variant = GFVariantData.get_option_value(_regions, get_region_key_for_cell(cell))
+	var region_variant: Variant = GFVariantData.get_option_value(
+		_regions,
+		get_region_key_for_cell(cell)
+	)
 	if not region_variant is Dictionary:
 		return false
 
@@ -251,7 +291,6 @@ func clear_dirty(region_key: Variant = null) -> void:
 func clear() -> void:
 	var removed_region_keys: Array = _regions.keys()
 	_regions.clear()
-	_dirty_regions.clear()
 	for region_key_variant: Variant in removed_region_keys:
 		if region_key_variant is Vector3i:
 			var region_key: Vector3i = region_key_variant
@@ -276,6 +315,10 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 归一化新尺寸；变化时保留旧区域并按新尺寸重新分区。
+## [br]
+## @api private
+## [br]
 func _set_region_size(value: Vector3i) -> void:
 	var normalized_size: Vector3i = _normalize_region_size(value)
 	if _region_size == normalized_size:
@@ -286,26 +329,46 @@ func _set_region_size(value: Vector3i) -> void:
 		_reindex_regions(previous_regions)
 
 
+## 创建缺失的区域字典并返回其内部数据。
+## [br]
+## @api private
+## [br]
 func _get_or_create_region(region_key: Vector3i) -> Dictionary:
 	if not _regions.has(region_key):
 		_regions[region_key] = {}
 	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_regions, region_key))
 
 
+## 将区域键加入脏区域集合。
+## [br]
+## @api private
+## [br]
 func _mark_dirty(region_key: Vector3i) -> void:
 	_dirty_regions[region_key] = true
 
 
+## 按 duplicate_values 选择原值或递归复制集合值。
+## [br]
+## @api private
+## [br]
 func _copy_value(value: Variant) -> Variant:
 	if not duplicate_values:
 		return value
 	return GFVariantData.duplicate_collection(value, true)
 
 
+## 返回每轴至少为一的规范化区域尺寸。
+## [br]
+## @api private
+## [br]
 func _get_safe_region_size() -> Vector3i:
 	return _normalize_region_size(_region_size)
 
 
+## 将三维区域尺寸的每个分量限制到至少为一。
+## [br]
+## @api private
+## [br]
 func _normalize_region_size(value: Vector3i) -> Vector3i:
 	return Vector3i(
 		maxi(value.x, 1),
@@ -314,6 +377,10 @@ func _normalize_region_size(value: Vector3i) -> Vector3i:
 	)
 
 
+## 按当前区域尺寸重建分区，迁移全部合法格子并标脏旧、新受影响区域。
+## [br]
+## @api private
+## [br]
 func _reindex_regions(previous_regions: Dictionary) -> void:
 	var previous_dirty_region_keys: Array = _dirty_regions.keys()
 	_regions = {}
@@ -342,6 +409,10 @@ func _reindex_regions(previous_regions: Dictionary) -> void:
 			_mark_dirty(next_region_key)
 
 
+## 累加所有字典区域中的格子条目数。
+## [br]
+## @api private
+## [br]
 func _get_cell_count() -> int:
 	var count: int = 0
 	for region_variant: Variant in _regions.values():

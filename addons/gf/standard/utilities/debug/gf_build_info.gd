@@ -101,6 +101,10 @@ const PROJECT_NAME_SETTING: String = "application/config/name"
 ## @api public
 const PROJECT_VERSION_SETTING: String = "application/config/version"
 
+## GF 插件版本信息所在的配置文件路径。
+## [br]
+## @api private
+## [br]
 const _FRAMEWORK_PLUGIN_CONFIG_PATH: String = "res://addons/gf/plugin.cfg"
 
 
@@ -215,19 +219,71 @@ func to_dict() -> Dictionary:
 ## [br]
 ## @schema data: Dictionary，可包含 project_name、project_version、framework_version、build_id、commit_hash、branch、tag、commit_count、is_dirty、build_time_utc、engine_version、platform_name、is_debug_build 和 metadata 字段。
 func apply_dict(data: Dictionary) -> void:
-	project_name = GFVariantData.get_option_string(data, "project_name", project_name)
-	project_version = GFVariantData.get_option_string(data, "project_version", project_version)
-	framework_version = GFVariantData.get_option_string(data, "framework_version", framework_version)
-	build_id = GFVariantData.get_option_string(data, "build_id", build_id)
-	commit_hash = GFVariantData.get_option_string(data, "commit_hash", commit_hash)
-	branch = GFVariantData.get_option_string(data, "branch", branch)
-	tag = GFVariantData.get_option_string(data, "tag", tag)
-	commit_count = GFVariantData.get_option_int(data, "commit_count", commit_count)
-	is_dirty = GFVariantData.get_option_bool(data, "is_dirty", is_dirty)
-	build_time_utc = GFVariantData.get_option_string(data, "build_time_utc", build_time_utc)
-	engine_version = GFVariantData.get_option_string(data, "engine_version", engine_version)
-	platform_name = GFVariantData.get_option_string(data, "platform_name", platform_name)
-	is_debug_build = GFVariantData.get_option_bool(data, "is_debug_build", is_debug_build)
+	project_name = GFVariantData.get_option_string(
+		data,
+		"project_name",
+		project_name
+	)
+	project_version = GFVariantData.get_option_string(
+		data,
+		"project_version",
+		project_version
+	)
+	framework_version = GFVariantData.get_option_string(
+		data,
+		"framework_version",
+		framework_version
+	)
+	build_id = GFVariantData.get_option_string(
+		data,
+		"build_id",
+		build_id
+	)
+	commit_hash = GFVariantData.get_option_string(
+		data,
+		"commit_hash",
+		commit_hash
+	)
+	branch = GFVariantData.get_option_string(
+		data,
+		"branch",
+		branch
+	)
+	tag = GFVariantData.get_option_string(
+		data,
+		"tag",
+		tag
+	)
+	commit_count = GFVariantData.get_option_int(
+		data,
+		"commit_count",
+		commit_count
+	)
+	is_dirty = GFVariantData.get_option_bool(
+		data,
+		"is_dirty",
+		is_dirty
+	)
+	build_time_utc = GFVariantData.get_option_string(
+		data,
+		"build_time_utc",
+		build_time_utc
+	)
+	engine_version = GFVariantData.get_option_string(
+		data,
+		"engine_version",
+		engine_version
+	)
+	platform_name = GFVariantData.get_option_string(
+		data,
+		"platform_name",
+		platform_name
+	)
+	is_debug_build = GFVariantData.get_option_bool(
+		data,
+		"is_debug_build",
+		is_debug_build
+	)
 	if data.has("metadata") or data.has(&"metadata"):
 		metadata = GFVariantData.get_option_dictionary(data, "metadata")
 
@@ -297,12 +353,42 @@ static func write_metadata_to_project_settings(
 	save_settings: bool = false
 ) -> Dictionary:
 	var written_data: Dictionary = {}
-	_set_string_setting_from_data(written_data, build_data, "build_id", BUILD_ID_SETTING)
-	_set_string_setting_from_data(written_data, build_data, "commit_hash", COMMIT_HASH_SETTING)
-	_set_string_setting_from_data(written_data, build_data, "branch", BRANCH_SETTING)
-	_set_string_setting_from_data(written_data, build_data, "tag", TAG_SETTING)
-	_set_int_setting_from_data(written_data, build_data, "commit_count", COMMIT_COUNT_SETTING)
-	_set_bool_setting_from_data(written_data, build_data, "is_dirty", IS_DIRTY_SETTING)
+	_set_string_setting_from_data(
+		written_data,
+		build_data,
+		"build_id",
+		BUILD_ID_SETTING
+	)
+	_set_string_setting_from_data(
+		written_data,
+		build_data,
+		"commit_hash",
+		COMMIT_HASH_SETTING
+	)
+	_set_string_setting_from_data(
+		written_data,
+		build_data,
+		"branch",
+		BRANCH_SETTING
+	)
+	_set_string_setting_from_data(
+		written_data,
+		build_data,
+		"tag",
+		TAG_SETTING
+	)
+	_set_int_setting_from_data(
+		written_data,
+		build_data,
+		"commit_count",
+		COMMIT_COUNT_SETTING
+	)
+	_set_bool_setting_from_data(
+		written_data,
+		build_data,
+		"is_dirty",
+		IS_DIRTY_SETTING
+	)
 
 	var effective_build_time_utc: String = GFVariantData.get_option_string(build_data, "build_time_utc")
 	if effective_build_time_utc.is_empty():
@@ -311,7 +397,12 @@ static func write_metadata_to_project_settings(
 	written_data["build_time_utc"] = effective_build_time_utc
 
 	var metadata_value: Dictionary = GFVariantData.get_option_dictionary(build_data, "metadata").duplicate(true)
-	var _merge_metadata_result: Dictionary = GFVariantData.merge_dictionary(metadata_value, extra_metadata, true, true)
+	var _merge_metadata_result: Dictionary = GFVariantData.merge_dictionary(
+		metadata_value,
+		extra_metadata,
+		true,
+		true
+	)
 	ProjectSettings.set_setting(METADATA_SETTING, metadata_value)
 	written_data["metadata"] = metadata_value.duplicate(true)
 
@@ -332,20 +423,38 @@ func duplicate_info() -> GFBuildInfo:
 
 # --- 私有/辅助方法 ---
 
+## 读取项目设置并转换为文本；设置不存在时返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _get_project_setting_text(path: String) -> String:
 	if not ProjectSettings.has_setting(path):
 		return ""
 	return GFVariantData.to_text(ProjectSettings.get_setting(path, ""))
 
 
+## 从 GF 插件配置读取版本文本；配置无法加载时返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _read_framework_version() -> String:
 	var config: ConfigFile = ConfigFile.new()
 	var error: int = config.load(_FRAMEWORK_PLUGIN_CONFIG_PATH)
 	if error != OK:
 		return ""
-	return GFVariantData.to_text(config.get_value("plugin", "version", ""))
+	return GFVariantData.to_text(
+		config.get_value(
+			"plugin",
+			"version",
+			""
+		)
+	)
 
 
+## 优先使用引擎提供的版本字符串，缺失时由主次修订号和可选状态拼成文本。
+## [br]
+## @api private
+## [br]
 static func _format_engine_version(version_info: Dictionary) -> String:
 	var version_text: String = GFVariantData.get_option_string(version_info, "string")
 	if not version_text.is_empty():
@@ -355,12 +464,24 @@ static func _format_engine_version(version_info: Dictionary) -> String:
 	var minor: String = GFVariantData.get_option_string(version_info, "minor")
 	var patch: String = GFVariantData.get_option_string(version_info, "patch")
 	var status: String = GFVariantData.get_option_string(version_info, "status")
-	var result: String = ".".join(PackedStringArray([major, minor, patch]))
+	var result: String = ".".join(
+		PackedStringArray(
+			[
+				major,
+				minor,
+				patch,
+			]
+		)
+	)
 	if not status.is_empty():
 		result += ".%s" % status
 	return result
 
 
+## 仅当数据含指定键时，将其字符串值写入 ProjectSettings 和已写入数据表。
+## [br]
+## @api private
+## [br]
 static func _set_string_setting_from_data(
 	written_data: Dictionary,
 	source: Dictionary,
@@ -375,6 +496,10 @@ static func _set_string_setting_from_data(
 	written_data[key] = setting_value
 
 
+## 仅当数据含指定键时，将其整数值写入 ProjectSettings 和已写入数据表。
+## [br]
+## @api private
+## [br]
 static func _set_int_setting_from_data(
 	written_data: Dictionary,
 	source: Dictionary,
@@ -389,6 +514,10 @@ static func _set_int_setting_from_data(
 	written_data[key] = setting_value
 
 
+## 仅当数据含指定键时，将其布尔值写入 ProjectSettings 和已写入数据表。
+## [br]
+## @api private
+## [br]
 static func _set_bool_setting_from_data(
 	written_data: Dictionary,
 	source: Dictionary,

@@ -30,6 +30,7 @@ enum Notation {
 	AUTO,
 }
 
+
 ## 科学计数法输出风格。
 ## [br]
 ## @api public
@@ -46,17 +47,32 @@ enum ScientificStyle {
 # --- 常量 ---
 
 # 自动模式切换到科学计数法的小数阈值。
+## AUTO 模式采用科学计数法的小数指数下界。
+## [br]
+## @api private
 const _AUTO_SMALL_SCIENTIFIC_THRESHOLD: int = -4
 
 # 自动模式切换到紧凑缩写的指数阈值。
+## AUTO 模式采用紧凑缩写的指数下界。
+## [br]
+## @api private
 const _AUTO_COMPACT_THRESHOLD: int = 3
 
 # FULL 模式允许的最大普通十进制指数。
+## FULL 模式仍使用普通十进制表示的最大指数。
+## [br]
+## @api private
 const _FULL_MAX_EXPONENT: int = 15
 
+## 提供精确十进制文本舍入和数字校验的内部格式器。
+## [br]
+## @api private
 const _DECIMAL_STRING_FORMATTER = preload("res://addons/gf/standard/foundation/formatting/gf_decimal_string_formatter.gd")
 
 # FULL 模式允许的最小普通十进制指数。
+## FULL 模式仍使用普通十进制表示的最小指数。
+## [br]
+## @api private
 const _FULL_MIN_EXPONENT: int = -6
 
 
@@ -71,25 +87,27 @@ const _FULL_MIN_EXPONENT: int = -6
 ## [br]
 ## @return 默认紧凑缩写后缀表副本。
 static func get_default_compact_suffixes() -> PackedStringArray:
-	return PackedStringArray([
-		"",
-		"k",
-		"M",
-		"B",
-		"T",
-		"Qa",
-		"Qi",
-		"Sx",
-		"Sp",
-		"Oc",
-		"No",
-		"De",
-		"Ud",
-		"Dd",
-		"Td",
-		"Qad",
-		"Qid",
-	])
+	return PackedStringArray(
+		[
+			"",
+			"k",
+			"M",
+			"B",
+			"T",
+			"Qa",
+			"Qi",
+			"Sx",
+			"Sp",
+			"Oc",
+			"No",
+			"De",
+			"Ud",
+			"Dd",
+			"Td",
+			"Qad",
+			"Qid",
+		]
+	)
 
 
 ## 统一入口：按指定记法格式化一个数字值。
@@ -123,9 +141,20 @@ static func format_number(
 ) -> String:
 	match notation:
 		Notation.FULL:
-			return format_full(value, decimal_places, trim_zeroes, false, use_truncation)
+			return format_full(
+				value,
+				decimal_places,
+				trim_zeroes,
+				false,
+				use_truncation
+			)
 		Notation.COMPACT_SHORT:
-			return format_compact(value, decimal_places, trim_zeroes, use_truncation)
+			return format_compact(
+				value,
+				decimal_places,
+				trim_zeroes,
+				use_truncation
+			)
 		Notation.SCIENTIFIC:
 			return format_scientific(
 				value,
@@ -183,15 +212,27 @@ static func format_full(
 	var text: String = ""
 	if value is GFFixedDecimal:
 		var fixed_value: GFFixedDecimal = value
-		var rounding_mode: int = GFFixedDecimal.RoundingMode.HALF_UP
-		if use_truncation:
-			rounding_mode = GFFixedDecimal.RoundingMode.TRUNCATE
-		text = fixed_value.rescaled(decimal_places, rounding_mode).to_decimal_string(trim_zeroes)
+		text = _DECIMAL_STRING_FORMATTER.format_decimal_text(
+			fixed_value.to_decimal_string(false),
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 	elif value is GFBigNumber:
 		var big_value: GFBigNumber = value
 		if big_value.exponent > _FULL_MAX_EXPONENT or big_value.exponent < _FULL_MIN_EXPONENT:
-			return format_scientific(big_value, decimal_places, trim_zeroes, use_truncation)
-		text = _DECIMAL_STRING_FORMATTER.format_decimal_value(big_value.to_float(), decimal_places, trim_zeroes, use_truncation)
+			return format_scientific(
+				big_value,
+				decimal_places,
+				trim_zeroes,
+				use_truncation
+			)
+		text = _DECIMAL_STRING_FORMATTER.format_decimal_value(
+			big_value.to_float(),
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 	else:
 		match typeof(value):
 			TYPE_INT:
@@ -207,11 +248,17 @@ static func format_full(
 				var string_value: String = value
 				var normalization: Dictionary = _DECIMAL_STRING_FORMATTER.normalize_numeric_text(string_value)
 				if not GFVariantData.get_option_bool(normalization, "ok"):
-					push_error("[GFNumberFormatter] format_full() 只接受合法数值文本。")
+					push_error("[GFNumberFormatter][number_formatter.numeric_text_invalid] format_full() requires valid numeric text.")
 					return "0"
 				text = GFVariantData.get_option_string(normalization, "text")
 				if text.contains("e") or text.contains("E"):
-					return format_full(GFBigNumber.from_string(text), decimal_places, trim_zeroes, use_grouping, use_truncation)
+					return format_full(
+						GFBigNumber.from_string(text),
+						decimal_places,
+						trim_zeroes,
+						use_grouping,
+						use_truncation
+					)
 				text = _DECIMAL_STRING_FORMATTER.format_decimal_text(
 					text,
 					decimal_places,
@@ -219,7 +266,7 @@ static func format_full(
 					use_truncation
 				)
 			_:
-				push_error("[GFNumberFormatter] format_full() 收到不支持的值类型。")
+				push_error("[GFNumberFormatter][number_formatter.value_type_unsupported] format_full() received an unsupported value type.")
 				return "0"
 
 	if use_grouping:
@@ -260,14 +307,28 @@ static func format_compact(
 		return "0"
 
 	if big_value.exponent < _AUTO_COMPACT_THRESHOLD:
-		return format_full(value, decimal_places, trim_zeroes, false, use_truncation)
+		return format_full(
+			value,
+			decimal_places,
+			trim_zeroes,
+			false,
+			use_truncation
+		)
 
 	var suffix_index: int = GFVariantData.to_int(floor(float(big_value.exponent) / 3.0))
 	if suffix_index >= compact_suffixes.size():
-		return format_scientific(big_value, decimal_places, trim_zeroes, use_truncation)
+		return format_scientific(
+			big_value,
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 
 	var scaled_exponent: int = suffix_index * 3
-	var display_value: float = big_value.mantissa * pow(10.0, big_value.exponent - scaled_exponent)
+	var display_value: float = big_value.mantissa * pow(
+		10.0,
+		big_value.exponent - scaled_exponent
+	)
 	var display_text: String = _DECIMAL_STRING_FORMATTER.format_decimal_value(
 		display_value,
 		decimal_places,
@@ -278,8 +339,16 @@ static func format_compact(
 	if absf(reparsed) >= 1000.0 and suffix_index + 1 < compact_suffixes.size():
 		suffix_index += 1
 		scaled_exponent = suffix_index * 3
-		display_value = big_value.mantissa * pow(10.0, big_value.exponent - scaled_exponent)
-		display_text = _DECIMAL_STRING_FORMATTER.format_decimal_value(display_value, decimal_places, trim_zeroes, use_truncation)
+		display_value = big_value.mantissa * pow(
+			10.0,
+			big_value.exponent - scaled_exponent
+		)
+		display_text = _DECIMAL_STRING_FORMATTER.format_decimal_value(
+			display_value,
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 
 	return display_text + compact_suffixes[suffix_index]
 
@@ -319,7 +388,10 @@ static func format_scientific(
 	if engineering:
 		output_exponent = GFVariantData.to_int(floor(float(big_value.exponent) / 3.0)) * 3
 
-	var display_value: float = big_value.mantissa * pow(10.0, big_value.exponent - output_exponent)
+	var display_value: float = big_value.mantissa * pow(
+		10.0,
+		big_value.exponent - output_exponent
+	)
 	var display_text: String = _DECIMAL_STRING_FORMATTER.format_decimal_value(
 		display_value,
 		decimal_places,
@@ -330,16 +402,33 @@ static func format_scientific(
 	var overflow_threshold: float = 1000.0 if engineering else 10.0
 	if absf(reparsed) >= overflow_threshold:
 		output_exponent += 3 if engineering else 1
-		display_value = big_value.mantissa * pow(10.0, big_value.exponent - output_exponent)
-		display_text = _DECIMAL_STRING_FORMATTER.format_decimal_value(display_value, decimal_places, trim_zeroes, use_truncation)
+		display_value = big_value.mantissa * pow(
+			10.0,
+			big_value.exponent - output_exponent
+		)
+		display_text = _DECIMAL_STRING_FORMATTER.format_decimal_value(
+			display_value,
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 
 	match style:
 		ScientificStyle.E_UPPER:
-			return "%sE%d" % [display_text, output_exponent]
+			return (
+				"%sE%d"
+				% [display_text, output_exponent]
+			)
 		ScientificStyle.POWER_OF_TEN:
-			return "%s x 10^%d" % [display_text, output_exponent]
+			return (
+				"%s x 10^%d"
+				% [display_text, output_exponent]
+			)
 		_:
-			return "%se%d" % [display_text, output_exponent]
+			return (
+				"%se%d"
+				% [display_text, output_exponent]
+			)
 
 
 ## 自动选择最合适的数字记法。
@@ -372,17 +461,36 @@ static func format_auto(
 
 	var max_compact_exponent: int = (get_default_compact_suffixes().size() - 1) * 3 + 2
 	if big_value.exponent >= _AUTO_COMPACT_THRESHOLD and big_value.exponent <= max_compact_exponent:
-		return format_compact(value, decimal_places, trim_zeroes, use_truncation)
+		return format_compact(
+			value,
+			decimal_places,
+			trim_zeroes,
+			use_truncation
+		)
 
 	if big_value.exponent < _AUTO_SMALL_SCIENTIFIC_THRESHOLD or big_value.exponent > max_compact_exponent:
-		return format_scientific(value, decimal_places, trim_zeroes, use_truncation, scientific_style)
+		return format_scientific(
+			value,
+			decimal_places,
+			trim_zeroes,
+			use_truncation,
+			scientific_style
+		)
 
-	return format_full(value, decimal_places, trim_zeroes, false, use_truncation)
+	return format_full(
+		value,
+		decimal_places,
+		trim_zeroes,
+		false,
+		use_truncation
+	)
 
 
 # --- 私有/辅助方法 ---
 
-
+## 保留符号与小数部分，并从右向左为整数部分每三位插入逗号。
+## [br]
+## @api private
 static func _group_integer_part(text: String) -> String:
 	var sign_text: String = ""
 	var body: String = text
@@ -399,7 +507,11 @@ static func _group_integer_part(text: String) -> String:
 
 	var grouped: String = ""
 	var digit_count: int = 0
-	for i: int in range(integer_part.length() - 1, -1, -1):
+	for i: int in range(
+		integer_part.length() - 1,
+		-1,
+		-1
+	):
 		grouped = integer_part.substr(i, 1) + grouped
 		digit_count += 1
 		if digit_count % 3 == 0 and i > 0:

@@ -1055,7 +1055,6 @@ func test_cooperative_family_cleanup_does_not_expire_while_waiting_for_worker_ac
 
 
 func test_delete_caller_outcome_unknown_waits_for_late_physical_terminal() -> void:
-	var storage: ControllableDeleteStorage = ControllableDeleteStorage.new()
 	var manifest: ChunkManifest = _make_sixty_three_chunk_manifest(
 		ChunkManifest.BANK_A
 	)
@@ -1074,6 +1073,7 @@ func test_delete_caller_outcome_unknown_waits_for_late_physical_terminal() -> vo
 	assert_not_null(request)
 	if request == null:
 		return
+	var storage: ControllableDeleteStorage = ControllableDeleteStorage.new()
 	assert_true(request.get_identity_count() == 1)
 	var identity: ChunkProfileIdentity = request.get_identity(0)
 	storage.late_success_file = identity.get_file_name()
@@ -1105,12 +1105,10 @@ func test_delete_caller_outcome_unknown_waits_for_late_physical_terminal() -> vo
 		assert_true(result.get_status() == ChunkProfileCleanupResult.STATUS_CANCELLED)
 		assert_true(result.get_caller_outcome_unknown_count() == 1)
 		assert_true(result.get_deleted_count() == 1)
+	storage.dispose()
 
 
 func test_connect_failure_fallback_polls_once_per_process_frame() -> void:
-	var storage: ConnectFailurePollingStorage = (
-		ConnectFailurePollingStorage.new()
-	)
 	var manifest: ChunkManifest = _make_sixty_three_chunk_manifest(
 		ChunkManifest.BANK_A
 	)
@@ -1129,6 +1127,9 @@ func test_connect_failure_fallback_polls_once_per_process_frame() -> void:
 	assert_not_null(request)
 	if request == null:
 		return
+	var storage: ConnectFailurePollingStorage = (
+		ConnectFailurePollingStorage.new()
+	)
 	assert_true(request.get_identity_count() == 1)
 	var operation: ChunkProfileCleanupOperation = (
 		ChunkProfileCleanupOperation.new()
@@ -1155,10 +1156,10 @@ func test_connect_failure_fallback_polls_once_per_process_frame() -> void:
 	await get_tree().process_frame
 	assert_true(operation.is_completed())
 	assert_true(operation.get_result().is_successful())
+	storage.dispose()
 
 
 func test_cleanup_runner_releases_signal_and_storage_after_normal_terminal() -> void:
-	var storage: ControllableDeleteStorage = ControllableDeleteStorage.new()
 	var manifest: ChunkManifest = _make_sixty_three_chunk_manifest(
 		ChunkManifest.BANK_A
 	)
@@ -1177,6 +1178,7 @@ func test_cleanup_runner_releases_signal_and_storage_after_normal_terminal() -> 
 	assert_not_null(request)
 	if request == null:
 		return
+	var storage: ControllableDeleteStorage = ControllableDeleteStorage.new()
 	var operation: ChunkProfileCleanupOperation = ChunkProfileCleanupOperation.new()
 	assert_true(operation.configure_for_persistence(&"cleanup.release"))
 	var runner: ChunkProfileCleanupRunner = ChunkProfileCleanupRunner.new(storage)
@@ -1203,7 +1205,6 @@ func test_cleanup_runner_releases_signal_and_storage_after_normal_terminal() -> 
 
 
 func test_partial_failure_and_not_found_are_typed_and_idempotent() -> void:
-	var storage: ControllableDeleteStorage = ControllableDeleteStorage.new()
 	var manifest: ChunkManifest = ChunkManifest.create(
 		SECTION_ID,
 		SECTION_SCHEMA_VERSION,
@@ -1224,6 +1225,7 @@ func test_partial_failure_and_not_found_are_typed_and_idempotent() -> void:
 	assert_not_null(request)
 	if request == null:
 		return
+	var storage: ControllableDeleteStorage = ControllableDeleteStorage.new()
 	var failed_identity: ChunkProfileIdentity = request.get_identity(7)
 	storage.failure_file = failed_identity.get_file_name()
 	var first: ChunkProfileCleanupOperation = await _run_cleanup(
@@ -1255,6 +1257,7 @@ func test_partial_failure_and_not_found_are_typed_and_idempotent() -> void:
 		assert_true(second_result.is_successful())
 		assert_true(second_result.get_not_found_count() == 64)
 		assert_true(second_result.get_failed_count() == 0)
+	storage.dispose()
 
 
 func test_explicit_family_cleanup_is_owner_driven_busy_safe_and_idempotent() -> void:
@@ -1713,11 +1716,33 @@ class FailingChunkProfileUtility extends GFSaveProfileUtility:
 
 class DeferredChunkLoadProfileUtility extends GFSaveProfileUtility:
 	var _pending_operation: GFSaveProfileOperation = null
-	var _pending_sink: ChunkProfileLoadSink = null
+	var _providers: Dictionary[StringName, ChunkBlobSaveSectionProvider] = {}
+	var _pending_provider: ChunkBlobSaveSectionProvider = null
+	var _pending_context: Dictionary = {}
 	var _pending_profile_id: StringName = &""
 
+	## 记录成功注册的精确 blob Provider，供测试延迟交付使用。
+	## @param profile: 要通过真实 GF 注册边界的 chunk Profile。
+	## @param migrations: 透传给 GF 的可选迁移注册表。
+	func register_profile(profile: GFSaveProfile, migrations: GFSaveMigrationRegistry = null) -> Dictionary:
+		var report: Dictionary = super.register_profile(profile, migrations)
+		if (
+			report.get("registered", false)
+			and profile.providers.size() == 1
+			and profile.providers[0] is ChunkBlobSaveSectionProvider
+		):
+			_providers[profile.profile_id] = profile.providers[0]
+		return report
+
+	## @param profile_id: 要通过真实 GF 注销边界释放的 Profile ID。
+	func unregister_profile(profile_id: StringName) -> bool:
+		if not super.unregister_profile(profile_id):
+			return false
+		var _removed: bool = _providers.erase(profile_id)
+		return true
+
 	## @param profile_id: 要延迟完成加载的 Profile ID。
-	## @param context: 包含测试 chunk load sink 的加载上下文。
+	## @param context: 包含测试 chunk load sink token 的纯数据加载上下文。
 	## @param metadata: 透传给测试操作的加载元数据。
 	func load_profile(
 		profile_id: StringName,
@@ -1726,12 +1751,9 @@ class DeferredChunkLoadProfileUtility extends GFSaveProfileUtility:
 	) -> GFSaveProfileOperation:
 		if _pending_operation != null:
 			return null
-		var sink_value: Variant = context.get(
-			ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY
-		)
-		if not sink_value is ChunkProfileLoadSink:
+		var provider: ChunkBlobSaveSectionProvider = _providers.get(profile_id)
+		if provider == null or provider.capture_section(context) == null:
 			return null
-		var sink: ChunkProfileLoadSink = sink_value
 		var operation: GFSaveProfileOperation = GFSaveProfileOperation.new()
 		if not operation.configure_for_framework(
 			GFSaveProfileOperation.OPERATION_LOAD,
@@ -1745,7 +1767,8 @@ class DeferredChunkLoadProfileUtility extends GFSaveProfileUtility:
 		if not operation.start_for_framework():
 			return null
 		_pending_operation = operation
-		_pending_sink = sink
+		_pending_provider = provider
+		_pending_context = context.duplicate(true)
 		_pending_profile_id = profile_id
 		return operation
 
@@ -1754,9 +1777,9 @@ class DeferredChunkLoadProfileUtility extends GFSaveProfileUtility:
 
 	## @param payload: 写入待决 load sink 的测试 chunk 字节。
 	func complete_pending_load(payload: PackedByteArray) -> bool:
-		if _pending_operation == null or _pending_sink == null:
+		if _pending_operation == null or _pending_provider == null:
 			return false
-		if _pending_sink.write_once(payload) != OK:
+		if _pending_provider.apply_section(_pending_provider.make_section(payload), _pending_context) != OK:
 			return false
 		var result: GFSaveProfileResult = GFSaveProfileResult.new()
 		result.configure_for_framework(
@@ -1772,7 +1795,8 @@ class DeferredChunkLoadProfileUtility extends GFSaveProfileUtility:
 		)
 		var operation: GFSaveProfileOperation = _pending_operation
 		_pending_operation = null
-		_pending_sink = null
+		_pending_provider = null
+		_pending_context = {}
 		_pending_profile_id = &""
 		if not operation.complete_for_framework(result):
 			return false

@@ -14,7 +14,14 @@ extends RefCounted
 
 # --- 私有变量 ---
 
+## 按 scope_id 保存各作用域的清理记录数组。
+## [br]
+## @api private
 var _records_by_scope: Dictionary = {}
+
+## 下一个清理记录使用的递增注册顺序值。
+## [br]
+## @api private
 var _next_order: int = 0
 
 
@@ -46,20 +53,26 @@ func register_cleanup(
 	priority: int = 0,
 	metadata: Dictionary = {}
 ) -> bool:
-	if scope_id == &"" or cleanup_id == &"" or not callback.is_valid():
+	if (
+		scope_id == &""
+		or cleanup_id == &""
+		or not callback.is_valid()
+	):
 		return false
 
 	var _unregistered_existing: bool = unregister_cleanup(scope_id, cleanup_id)
 	_next_order += 1
 	var records: Array[Dictionary] = _get_scope_records(scope_id)
-	records.append({
-		"scope_id": scope_id,
-		"cleanup_id": cleanup_id,
-		"callback": callback,
-		"priority": priority,
-		"order": _next_order,
-		"metadata": metadata.duplicate(true),
-	})
+	records.append(
+		{
+			"scope_id": scope_id,
+			"cleanup_id": cleanup_id,
+			"callback": callback,
+			"priority": priority,
+			"order": _next_order,
+			"metadata": metadata.duplicate(true),
+		}
+	)
 	_records_by_scope[scope_id] = records
 	return true
 
@@ -80,8 +93,15 @@ func unregister_cleanup(scope_id: StringName, cleanup_id: StringName) -> bool:
 		return false
 
 	var records: Array[Dictionary] = _get_scope_records(scope_id)
-	for index: int in range(records.size() - 1, -1, -1):
-		if GFVariantData.get_option_string_name(records[index], "cleanup_id") != cleanup_id:
+	for index: int in range(
+		records.size() - 1,
+		-1,
+		-1
+	):
+		if GFVariantData.get_option_string_name(
+			records[index],
+			"cleanup_id"
+		) != cleanup_id:
 			continue
 		records.remove_at(index)
 		_set_scope_records(scope_id, records)
@@ -112,11 +132,13 @@ func run_scope(scope_id: StringName) -> Dictionary:
 		var callback: Callable = _get_record_callback(record)
 		if not callback.is_valid():
 			skipped_count += 1
-			issues.append({
-				"kind": &"invalid_cleanup_callback",
-				"cleanup_id": cleanup_id,
-				"metadata": GFVariantData.get_option_dictionary(record, "metadata"),
-			})
+			issues.append(
+				{
+					"kind": &"invalid_cleanup_callback",
+					"cleanup_id": cleanup_id,
+					"metadata": GFVariantData.get_option_dictionary(record, "metadata"),
+				}
+			)
 			continue
 		var _callback_result: Variant = callback.call()
 		var _cleanup_id_appended: bool = executed_ids.append(String(cleanup_id))
@@ -216,6 +238,9 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 读取作用域记录并将其中的 Dictionary 记录加入返回数组。
+## [br]
+## @api private
 func _get_scope_records(scope_id: StringName) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var records_value: Variant = _records_by_scope.get(scope_id)
@@ -230,6 +255,9 @@ func _get_scope_records(scope_id: StringName) -> Array[Dictionary]:
 	return result
 
 
+## 作用域记录为空时删除键，否则将记录数组写回作用域表。
+## [br]
+## @api private
 func _set_scope_records(scope_id: StringName, records: Array[Dictionary]) -> void:
 	if records.is_empty():
 		var _erased_scope: bool = _records_by_scope.erase(scope_id)
@@ -237,6 +265,9 @@ func _set_scope_records(scope_id: StringName, records: Array[Dictionary]) -> voi
 	_records_by_scope[scope_id] = records
 
 
+## 从清理记录读取 callback；类型不符时返回空 Callable。
+## [br]
+## @api private
 func _get_record_callback(record: Dictionary) -> Callable:
 	var value: Variant = GFVariantData.get_option_value(record, "callback")
 	if value is Callable:
@@ -245,6 +276,9 @@ func _get_record_callback(record: Dictionary) -> Callable:
 	return Callable()
 
 
+## priority 不同时按降序排列，相同时按注册 order 升序排列。
+## [br]
+## @api private
 static func _sort_records(left: Dictionary, right: Dictionary) -> bool:
 	var left_priority: int = GFVariantData.get_option_int(left, "priority")
 	var right_priority: int = GFVariantData.get_option_int(right, "priority")

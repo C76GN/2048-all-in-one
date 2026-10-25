@@ -57,7 +57,7 @@ Outcome-unknown 栅栏期间暂不创建新 Lease、但必须在精确结算后�
 _Avoid_: 失败重试循环、已持久化确认
 
 **Materialization Lease**:
-一次激活事务对已完整读取并校验的 Section 候选所持有的单次移交权；它绑定主 Profile authority 与完整 Chunk Manifest，并可在同一 load context 内暂存 provider-private 浅回滚根。
+一次激活事务对已完整读取并校验的 Section 候选所持有的单次移交权；它绑定主 Profile authority 与完整 Chunk Manifest，由精确 Provider 私有表持有，并可暂存该事务的浅回滚根。GF load context 只传对应 token 与身份标量，事务结束或 dispose 时撤销。
 _Avoid_: 数据缓存、加载结果
 
 **本地参考榜**:

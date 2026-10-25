@@ -85,13 +85,52 @@ const OPERATION_RECONCILE: StringName = &"reconcile"
 
 # --- 私有变量 ---
 
+## 当前事务类型。
+## [br]
+## @api private
+## [br]
 var _operation: StringName = &""
+
+## 当前事务标识。
+## [br]
+## @api private
+## [br]
 var _transaction_id: int = 0
+
+## 事务来源 Profile ID。
+## [br]
+## @api private
+## [br]
 var _source_profile_id: StringName = &""
+
+## 事务目标 Profile ID。
+## [br]
+## @api private
+## [br]
 var _target_profile_id: StringName = &""
+
+## 事务开始时的单调毫秒时间。
+## [br]
+## @api private
+## [br]
 var _started_at_msec: int = 0
+
+## 标记事务是否处于运行状态。
+## [br]
+## @api private
+## [br]
 var _running: bool = false
+
+## 完成事务的结果对象。
+## [br]
+## @api private
+## [br]
 var _result: GFSaveProfileTransactionResult = null
+
+## 标记完成信号是否已经发出。
+## [br]
+## @api private
+## [br]
 var _completion_emitted: bool = false
 
 
@@ -188,6 +227,21 @@ func is_completed() -> bool:
 ## @return 已完成结果；等待中返回 null。
 func get_result() -> GFSaveProfileTransactionResult:
 	return _result.duplicate_result() if _result != null else null
+
+
+## 等待事务终态并取得隔离结果；已经完成时立即返回。
+##
+## 等待不会重启事务或消费结果；多个等待者观察同一次提交。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 当前事务的终态结果副本。
+func wait_result_async() -> GFSaveProfileTransactionResult:
+	if not is_completed():
+		await completed
+	return get_result()
 
 
 # --- 框架内部方法 ---
@@ -294,6 +348,10 @@ func get_started_at_msec_for_framework() -> int:
 
 # --- 私有/辅助方法 ---
 
+## 列出该事务对象接受的全部操作标识。
+## [br]
+## @api private
+## [br]
 static func _get_valid_operations() -> Array[StringName]:
 	return [
 		OPERATION_ACTIVATE,

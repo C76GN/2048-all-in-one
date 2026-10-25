@@ -1,3 +1,5 @@
+@tool
+
 ## GFConfigNotDefaultValidationRule: 非默认值校验规则。
 ##
 ## 用于要求字段显式填写有效值。默认值可以按类型推导，也可以由项目指定。
@@ -63,6 +65,8 @@ func _get_default_rule_id() -> StringName:
 ## [br]
 ## @api protected
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param value: 待校验值。
 ## [br]
 ## @param context: 校验上下文。
@@ -74,14 +78,31 @@ func _get_default_rule_id() -> StringName:
 ## @schema context: Dictionary，可包含 table_name、row_key、field、source、line 和 column 字段。
 ## [br]
 ## @schema report: GFConfigValidationReport 兼容 Dictionary，会被当前规则修改。
-func _validate_value(value: Variant, context: Dictionary, report: Dictionary) -> void:
+func _validate_value(
+	value: Variant,
+	context: Dictionary,
+	report: Dictionary
+) -> void:
 	var compared_default: Variant = _get_type_default(value) if use_type_default else default_value
 	if _make_variant_key(value) == _make_variant_key(compared_default):
-		_add_issue(report, _make_issue_context(context, value, compared_default), "default_value_not_allowed", "值不能等于默认值。")
+		_add_issue(
+			report,
+			_make_issue_context(
+				context,
+				value,
+				compared_default
+			),
+			"default_value_not_allowed",
+			"值不能等于默认值。"
+		)
 
 
 # --- 私有/辅助方法 ---
 
+## 根据 Variant 类型取得对应的类型默认值。
+## [br]
+## @api private
+## [br]
 func _get_type_default(value: Variant) -> Variant:
 	match typeof(value):
 		TYPE_BOOL:
@@ -112,7 +133,15 @@ func _get_type_default(value: Variant) -> Variant:
 			return null
 
 
-func _make_issue_context(context: Dictionary, value: Variant, compared_default: Variant) -> Dictionary:
+## 复制诊断上下文并附加实际值和比较用默认值。
+## [br]
+## @api private
+## [br]
+func _make_issue_context(
+	context: Dictionary,
+	value: Variant,
+	compared_default: Variant
+) -> Dictionary:
 	var issue_context: Dictionary = context.duplicate(true)
 	issue_context["value"] = GFVariantData.duplicate_variant(value)
 	issue_context["actual_value"] = GFVariantData.duplicate_variant(value)

@@ -32,6 +32,8 @@ signal target_unregistered(target_id: StringName)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param target_id: 目标 ID。
 ## [br]
 ## @param property_id: 属性 ID。
@@ -43,7 +45,12 @@ signal target_unregistered(target_id: StringName)
 ## @schema old_value: Variant，写入前的属性值。
 ## [br]
 ## @schema new_value: Variant，写入后的属性值。
-signal property_changed(target_id: StringName, property_id: StringName, old_value: Variant, new_value: Variant)
+signal property_changed(
+	target_id: StringName,
+	property_id: StringName,
+	old_value: Variant,
+	new_value: Variant
+)
 
 
 # --- 公共变量 ---
@@ -61,10 +68,34 @@ var debug_build_writes_only: bool = true
 
 # --- 私有变量 ---
 
+## 按目标 ID 保存弱引用、属性列表和显示选项。
+## [br]
+## @api private
+## [br]
 var _targets: Dictionary = {}
+
+## 分配给新目标项的显示顺序值。
+## [br]
+## @api private
+## [br]
 var _target_order_counter: int = 0
+
+## 当前关联的 Overlay 面板 ID；空值表示尚未关联。
+## [br]
+## @api private
+## [br]
 var _attached_overlay_panel_id: StringName = &""
+
+## 目标注册表变更代次，用于写入期间检测登记变化并作废过期操作。
+## [br]
+## @api private
+## [br]
 var _registry_generation: int = 0
+
+## 按目标 ID 和属性 ID 跟踪正在执行的写入回调。
+## [br]
+## @api private
+## [br]
 var _active_writes: Dictionary = {}
 
 
@@ -108,16 +139,32 @@ func register_target(
 
 	var entry: Dictionary = {
 		"target_ref": weakref(target),
-		"label": GFVariantData.get_option_string(options, "label", String(target_id)),
-		"group": GFVariantData.get_option_string(options, "group", "Runtime"),
-		"visible": GFVariantData.get_option_bool(options, "visible", true),
+		"label": GFVariantData.get_option_string(
+			options,
+			"label",
+			String(target_id)
+		),
+		"group": GFVariantData.get_option_string(
+			options,
+			"group",
+			"Runtime"
+		),
+		"visible": GFVariantData.get_option_bool(
+			options,
+			"visible",
+			true
+		),
 		"order": _target_order_counter,
 		"properties": [],
 		"properties_by_id": {},
 	}
 	if _targets.has(target_id):
 		var old_entry: Dictionary = _get_entry(target_id)
-		entry["order"] = GFVariantData.get_option_int(old_entry, "order", _target_order_counter)
+		entry["order"] = GFVariantData.get_option_int(
+			old_entry,
+			"order",
+			_target_order_counter
+		)
 	else:
 		_target_order_counter += 1
 
@@ -180,7 +227,13 @@ func register_property(target_id: StringName, property: GFRuntimeTunableProperty
 		return false
 
 	var properties: Array = _get_array_ref(entry, "properties")
-	var properties_by_id: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(entry, "properties_by_id", {}))
+	var properties_by_id: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			entry,
+			"properties_by_id",
+			{}
+		)
+	)
 	if properties_by_id.has(property.property_id):
 		var existing: Variant = properties_by_id[property.property_id]
 		var index: int = properties.find(existing)
@@ -207,12 +260,21 @@ func remove_property(target_id: StringName, property_id: StringName) -> bool:
 	var entry: Dictionary = _get_entry(target_id)
 	if entry.is_empty():
 		return false
-	var properties_by_id: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(entry, "properties_by_id", {}))
+	var properties_by_id: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			entry,
+			"properties_by_id",
+			{}
+		)
+	)
 	if not properties_by_id.has(property_id):
 		return false
 
 	var property: Variant = properties_by_id[property_id]
-	_erase_array_value(_get_array_ref(entry, "properties"), property)
+	_erase_array_value(
+		_get_array_ref(entry, "properties"),
+		property
+	)
 	_erase_dictionary_key(properties_by_id, property_id)
 	_registry_generation += 1
 	_refresh_attached_overlay_panel()
@@ -231,7 +293,10 @@ func get_target_ids(include_hidden: bool = false) -> PackedStringArray:
 	var entries: Array[Dictionary] = _get_sorted_entries(include_hidden)
 	var result: PackedStringArray = PackedStringArray()
 	for entry: Dictionary in entries:
-		_append_packed_string(result, GFVariantData.get_option_string(entry, "id"))
+		_append_packed_string(
+			result,
+			GFVariantData.get_option_string(entry, "id")
+		)
 	return result
 
 
@@ -269,7 +334,11 @@ func get_property_value(target_id: StringName, property_id: StringName) -> Varia
 ## @return: 当前注册代际仍有效且写入入口完成时返回 true；回调内重入同一属性或更改目标/属性注册会返回 false，且不发 property_changed。
 ## [br]
 ## @schema value: Variant，请求写入的原始值，会由属性 schema 归一化。
-func set_property_value(target_id: StringName, property_id: StringName, value: Variant) -> bool:
+func set_property_value(
+	target_id: StringName,
+	property_id: StringName,
+	value: Variant
+) -> bool:
 	if not _writes_are_allowed() or not _begin_write(target_id, property_id):
 		return false
 	var target: Object = _resolve_target(target_id)
@@ -292,7 +361,20 @@ func set_property_value(target_id: StringName, property_id: StringName, value: V
 		_end_write(target_id, property_id)
 		return false
 	var new_value: Variant = property.read_value(target)
-	property_changed.emit(target_id, property_id, old_value, new_value)
+	if (
+		write_generation != _registry_generation
+		or not is_instance_valid(target)
+		or _resolve_target(target_id) != target
+		or _resolve_property(target_id, property_id) != property
+	):
+		_end_write(target_id, property_id)
+		return false
+	property_changed.emit(
+		target_id,
+		property_id,
+		old_value,
+		new_value
+	)
 	_refresh_attached_overlay_panel()
 	_end_write(target_id, property_id)
 	return true
@@ -337,10 +419,11 @@ func attach_to_debug_overlay(panel_id: StringName = &"gf.runtime_inspector") -> 
 	if overlay == null:
 		return false
 	_attached_overlay_panel_id = panel_id
-	return overlay.push_panel_text(panel_id, _build_overlay_panel_text(), {
-		"label": "Runtime Inspector",
-		"group": "Diagnostics",
-	})
+	return overlay.push_panel_text(
+		panel_id,
+		_build_overlay_panel_text(),
+		{ "label": "Runtime Inspector", "group": "Diagnostics", }
+	)
 
 
 ## 把 Inspector 当前状态重新发布到已附加的 Overlay 面板。
@@ -359,10 +442,7 @@ func refresh_debug_overlay_panel() -> bool:
 	return overlay.push_panel_text(
 		_attached_overlay_panel_id,
 		_build_overlay_panel_text(),
-		{
-			"label": "Runtime Inspector",
-			"group": "Diagnostics",
-		}
+		{ "label": "Runtime Inspector", "group": "Diagnostics", }
 	)
 
 
@@ -400,12 +480,26 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 读取目标登记条目；目标 ID 不存在时返回空字典。
+## [br]
+## @api private
+## [br]
 func _get_entry(target_id: StringName) -> Dictionary:
 	if not _targets.has(target_id):
 		return {}
-	return GFVariantData.as_dictionary(GFVariantData.get_option_value(_targets, target_id, {}))
+	return GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			_targets,
+			target_id,
+			{}
+		)
+	)
 
 
+## 获取已注册的 GFDebugOverlayUtility；类型不符或不存在时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_debug_overlay_utility() -> GFDebugOverlayUtility:
 	var utility: Variant = get_utility(GFDebugOverlayUtility)
 	if utility is GFDebugOverlayUtility:
@@ -414,6 +508,10 @@ func _get_debug_overlay_utility() -> GFDebugOverlayUtility:
 	return null
 
 
+## 通过目标条目的弱引用取得有效对象；缺失、失效或已释放时返回 null。
+## [br]
+## @api private
+## [br]
 func _resolve_target(target_id: StringName) -> Object:
 	var entry: Dictionary = _get_entry(target_id)
 	if entry.is_empty():
@@ -425,37 +523,75 @@ func _resolve_target(target_id: StringName) -> Object:
 	return target if is_instance_valid(target) else null
 
 
+## 从目标条目的属性索引中解析指定属性定义。
+## [br]
+## @api private
+## [br]
 func _resolve_property(target_id: StringName, property_id: StringName) -> GFRuntimeTunableProperty:
 	var entry: Dictionary = _get_entry(target_id)
 	if entry.is_empty():
 		return null
-	var properties_by_id: Dictionary = GFVariantData.as_dictionary(GFVariantData.get_option_value(entry, "properties_by_id", {}))
+	var properties_by_id: Dictionary = GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			entry,
+			"properties_by_id",
+			{}
+		)
+	)
 	return _get_tunable_property(properties_by_id, property_id)
 
 
+## 整理目标登记条目，按需排除隐藏目标并按注册顺序和 ID 排序。
+## [br]
+## @api private
+## [br]
 func _get_sorted_entries(include_hidden: bool) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for target_id: StringName in _targets:
-		var entry: Dictionary = GFVariantData.to_dictionary(GFVariantData.get_option_value(_targets, target_id, {}))
+		var entry: Dictionary = GFVariantData.to_dictionary(
+			GFVariantData.get_option_value(
+				_targets,
+				target_id,
+				{}
+			)
+		)
 		entry["id"] = target_id
-		if not include_hidden and not GFVariantData.get_option_bool(entry, "visible", true):
+		if not include_hidden and not GFVariantData.get_option_bool(
+			entry,
+			"visible",
+			true
+		):
 			continue
 		entries.append(entry)
 	entries.sort_custom(_sort_entries)
 	return entries
 
 
+## 移除弱引用目标已失效的登记项，并在至少移除一项时递增注册表代次。
+## [br]
+## @api private
+## [br]
 func _prune_invalid_targets() -> void:
 	var invalid_target_ids: PackedStringArray = PackedStringArray()
 	for target_id: StringName in _targets.keys():
 		if _resolve_target(target_id) == null:
-			_append_packed_string(invalid_target_ids, String(target_id))
+			_append_packed_string(
+				invalid_target_ids,
+				String(target_id)
+			)
 	for target_id_text: String in invalid_target_ids:
-		_erase_dictionary_key(_targets, StringName(target_id_text))
+		_erase_dictionary_key(
+			_targets,
+			StringName(target_id_text)
+		)
 	if not invalid_target_ids.is_empty():
 		_registry_generation += 1
 
 
+## 为目标属性取得写入重入标记；同属性已有活动标记时返回 false。
+## [br]
+## @api private
+## [br]
 func _begin_write(target_id: StringName, property_id: StringName) -> bool:
 	var target_writes: Dictionary = {}
 	if _active_writes.has(target_id):
@@ -467,17 +603,23 @@ func _begin_write(target_id: StringName, property_id: StringName) -> bool:
 	return true
 
 
+## 清除目标属性写入标记，并在该目标不再有活动写入时移除目标项。
+## [br]
+## @api private
+## [br]
 func _end_write(target_id: StringName, property_id: StringName) -> void:
 	if not _active_writes.has(target_id):
 		return
-	var target_writes: Dictionary = GFVariantData.as_dictionary(
-		_active_writes[target_id]
-	)
+	var target_writes: Dictionary = GFVariantData.as_dictionary(_active_writes[target_id])
 	_erase_dictionary_key(target_writes, property_id)
 	if target_writes.is_empty():
 		_erase_dictionary_key(_active_writes, target_id)
 
 
+## 按目标注册顺序排序，同序时按目标 ID 文本排序。
+## [br]
+## @api private
+## [br]
 func _sort_entries(left: Dictionary, right: Dictionary) -> bool:
 	var left_order: int = GFVariantData.get_option_int(left, "order")
 	var right_order: int = GFVariantData.get_option_int(right, "order")
@@ -486,6 +628,10 @@ func _sort_entries(left: Dictionary, right: Dictionary) -> bool:
 	return GFVariantData.get_option_string(left, "id") < GFVariantData.get_option_string(right, "id")
 
 
+## 将目标和属性定义投影为快照，并在目标有效时读取各属性当前值。
+## [br]
+## @api private
+## [br]
 func _build_target_snapshot(entry: Dictionary, include_hidden: bool) -> Dictionary:
 	var target_id: StringName = GFVariantData.get_option_string_name(entry, "id")
 	var target: Object = _resolve_target(target_id)
@@ -502,14 +648,30 @@ func _build_target_snapshot(entry: Dictionary, include_hidden: bool) -> Dictiona
 
 	return {
 		"id": target_id,
-		"label": GFVariantData.get_option_string(entry, "label", String(target_id)),
-		"group": GFVariantData.get_option_string(entry, "group", "Runtime"),
-		"visible": GFVariantData.get_option_bool(entry, "visible", true),
+		"label": GFVariantData.get_option_string(
+			entry,
+			"label",
+			String(target_id)
+		),
+		"group": GFVariantData.get_option_string(
+			entry,
+			"group",
+			"Runtime"
+		),
+		"visible": GFVariantData.get_option_bool(
+			entry,
+			"visible",
+			true
+		),
 		"valid": target != null,
 		"properties": properties,
 	}
 
 
+## 按 allow_writes 和 debug_build_writes_only 配置判断当前是否允许写入。
+## [br]
+## @api private
+## [br]
 func _writes_are_allowed() -> bool:
 	if not allow_writes:
 		return false
@@ -518,32 +680,74 @@ func _writes_are_allowed() -> bool:
 	return true
 
 
+## 已关联 Overlay 面板时刷新其显示内容。
+## [br]
+## @api private
+## [br]
 func _refresh_attached_overlay_panel() -> void:
 	if _attached_overlay_panel_id == &"":
 		return
 	var _refreshed: bool = refresh_debug_overlay_panel()
 
 
+## 将可见目标及其属性值排成 Overlay 文本；没有目标时返回提示文本。
+## [br]
+## @api private
+## [br]
 func _build_overlay_panel_text() -> String:
 	var lines: PackedStringArray = PackedStringArray()
 	for target: Dictionary in get_target_snapshot(false):
-		_append_packed_string(lines, "[%s] %s" % [
-			GFVariantData.get_option_string(target, "group", "Runtime"),
-			GFVariantData.get_option_string(target, "label", GFVariantData.get_option_string(target, "id")),
-		])
+		_append_packed_string(
+			lines,
+			"[%s] %s"
+			% [
+				GFVariantData.get_option_string(
+					target,
+					"group",
+					"Runtime"
+				),
+				GFVariantData.get_option_string(
+					target,
+					"label",
+					GFVariantData.get_option_string(target, "id")
+				),
+			]
+		)
 		var properties: Array = GFVariantData.get_option_array(target, "properties")
 		for property: Dictionary in properties:
-			_append_packed_string(lines, "  %s: %s" % [
-				GFVariantData.get_option_string(property, "label", GFVariantData.get_option_string(property, "property_id")),
-				str(GFVariantData.get_option_value(property, "value", null)),
-			])
+			_append_packed_string(
+				lines,
+				"  %s: %s"
+				% [
+					GFVariantData.get_option_string(
+						property,
+						"label",
+						GFVariantData.get_option_string(property, "property_id")
+					),
+					str(
+						GFVariantData.get_option_value(
+							property,
+							"value",
+							null
+						)
+					),
+				]
+			)
 	if lines.is_empty():
 		return "No runtime inspector targets."
 	return "\n".join(lines)
 
 
+## 读取字典中的数组；值不是 Array 时创建空数组写回指定键并返回。
+## [br]
+## @api private
+## [br]
 func _get_array_ref(source: Dictionary, key: Variant) -> Array:
-	var value: Variant = GFVariantData.get_option_value(source, key, [])
+	var value: Variant = GFVariantData.get_option_value(
+		source,
+		key,
+		[]
+	)
 	if value is Array:
 		var array_value: Array = value
 		return array_value
@@ -552,33 +756,61 @@ func _get_array_ref(source: Dictionary, key: Variant) -> Array:
 	return new_array
 
 
+## 仅当字典字段实际为 WeakRef 时返回该值，否则返回 null。
+## [br]
+## @api private
+## [br]
 func _get_dictionary_weak_ref(source: Dictionary, key: Variant) -> WeakRef:
-	var value: Variant = GFVariantData.get_option_value(source, key, null)
+	var value: Variant = GFVariantData.get_option_value(
+		source,
+		key,
+		null
+	)
 	if value is WeakRef:
 		var weak_ref: WeakRef = value
 		return weak_ref
 	return null
 
 
+## 仅当字典字段实际为 GFRuntimeTunableProperty 时返回该定义，否则返回 null。
+## [br]
+## @api private
+## [br]
 func _get_tunable_property(source: Dictionary, key: Variant) -> GFRuntimeTunableProperty:
-	var value: Variant = GFVariantData.get_option_value(source, key, null)
+	var value: Variant = GFVariantData.get_option_value(
+		source,
+		key,
+		null
+	)
 	if value is GFRuntimeTunableProperty:
 		var property: GFRuntimeTunableProperty = value
 		return property
 	return null
 
 
+## 将文本追加到 PackedStringArray；数组 API 的返回值不向调用方传播。
+## [br]
+## @api private
+## [br]
 func _append_packed_string(target: PackedStringArray, value: String) -> void:
 	var appended: bool = target.append(value)
 	if appended:
 		return
 
 
+## 从字典移除指定键；字典 API 的返回值不向调用方传播。
+## [br]
+## @api private
+## [br]
 func _erase_dictionary_key(target: Dictionary, key: Variant) -> void:
 	var erased: bool = target.erase(key)
 	if erased:
 		return
 
 
+## 从数组中移除匹配值。
+## [br]
+## @api private
+## [br]
 func _erase_array_value(target: Array, value: Variant) -> void:
 	target.erase(value)

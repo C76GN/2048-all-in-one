@@ -13,6 +13,9 @@ extends Resource
 
 # --- 常量 ---
 
+## 统一校验和规范化配置中的非负时间参数。
+## [br]
+## @api private
 const _ACTION_TIME_POLICY = preload("res://addons/gf/extensions/action_queue/core/gf_action_time_policy.gd")
 
 
@@ -30,16 +33,35 @@ const _ACTION_TIME_POLICY = preload("res://addons/gf/extensions/action_queue/cor
 ## @api public
 ## [br]
 ## @since 3.17.0
-@export var duration_scale: float:
+@export var duration_scale: float = 1.0:
 	get:
 		return _duration_scale
 	set(value):
 		_duration_scale = _ACTION_TIME_POLICY.sanitize_non_negative_seconds(value)
 
 ## 播放次数。1 表示播放一次，0 表示无限循环。
+## 受控播放只接受有限循环；ping_pong 为 true 时一次循环包含去程和回程。
 ## [br]
 ## @api public
+## [br]
+## @since 3.6.0
 @export_range(0, 999, 1) var loop_count: int = 1
+
+## 启用运行时时间定位和正反向播放。默认沿用原生 Tween 播放路径。
+## ping_pong 或动作的 replacement_scope 也会自动启用受控播放及其整组校验。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+@export var enable_playback_control: bool = false
+
+## 每次有限循环按冻结时间轴先前进再返回初值，并自动启用受控播放。
+## 回程不累计相对偏移，也不发出步骤标记。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+@export var ping_pong: bool = false
 
 ## 是否忽略全局 time scale。
 ## [br]
@@ -69,6 +91,9 @@ const _ACTION_TIME_POLICY = preload("res://addons/gf/extensions/action_queue/cor
 
 # --- 私有变量 ---
 
+## 由公开 duration_scale 属性访问器规范化存储的时长倍率。
+## [br]
+## @api private
 var _duration_scale: float = 1.0
 
 
@@ -84,7 +109,11 @@ var _duration_scale: float = 1.0
 ## [br]
 ## @return 动作实例。
 func create_action(target: Object, host_node: Node = null) -> GFVisualAction:
-	return GFConfiguredTweenAction.new(target, self, host_node)
+	return GFConfiguredTweenAction.new(
+		target,
+		self,
+		host_node
+	)
 
 
 ## 添加一个属性步骤并返回该步骤。
@@ -133,7 +162,13 @@ func is_empty() -> bool:
 func has_timed_steps() -> bool:
 	var effective_scale: float = _ACTION_TIME_POLICY.sanitize_non_negative_seconds(duration_scale)
 	for step: GFTweenActionStep in steps:
-		if step != null and (step.duration * effective_scale > 0.0 or step.delay * effective_scale > 0.0):
+		if (
+			step != null
+			and (
+				step.duration * effective_scale > 0.0
+				or step.delay * effective_scale > 0.0
+			)
+		):
 			return true
 	return false
 
@@ -166,7 +201,7 @@ func capture_initial_values(target: Object) -> Dictionary:
 		var key: String = String(step.property_name)
 		if key.is_empty() or snapshot.has(key):
 			continue
-		if not step.get_validation_error(target).is_empty():
+		if not step.get_property_validation_error(target).is_empty():
 			continue
 		snapshot[key] = step.capture_initial_value(target)
 	return snapshot
@@ -188,7 +223,10 @@ func restore_initial_values(target: Object, snapshot: Dictionary) -> void:
 		var property_path: NodePath = NodePath(GFVariantData.to_text(key))
 		if property_path.is_empty():
 			continue
-		target.set_indexed(property_path, GFVariantData.duplicate_variant(snapshot[key]))
+		target.set_indexed(
+			property_path,
+			GFVariantData.duplicate_variant(snapshot[key])
+		)
 
 
 ## 获取配置对目标对象的校验报告。
@@ -200,14 +238,32 @@ func restore_initial_values(target: Object, snapshot: Dictionary) -> void:
 ## @return 校验报告。
 func get_validation_report(target: Object) -> GFValidationReport:
 	var report: GFValidationReport = GFValidationReport.new("GFTweenActionConfig")
+	if enable_playback_control or ping_pong:
+		var plan: GFTweenPlaybackPlan = GFTweenPlaybackPlan.capture(
+			self,
+			target,
+			ping_pong
+		)
+		if not plan.error.is_empty():
+			var _plan_error: Variant = report.add_error(&"invalid_playback_plan", plan.error)
+		return report
 	for index: int in range(steps.size()):
 		var step: GFTweenActionStep = steps[index]
 		if step == null:
-			var _add_warning_result_190: Variant = report.add_warning(&"null_step", "Tween step is null.", index)
+			var _add_warning_result_190: Variant = report.add_warning(
+				&"null_step",
+				"Tween step is null.",
+				index
+			)
 			continue
 		var validation_error: String = step.get_validation_error(target)
 		if not validation_error.is_empty():
-			var _add_error_result_194: Variant = report.add_error(&"invalid_step", validation_error, index, String(step.property_name))
+			var _add_error_result_194: Variant = report.add_error(
+				&"invalid_step",
+				validation_error,
+				index,
+				String(step.property_name)
+			)
 	return report
 
 
@@ -215,16 +271,26 @@ func get_validation_report(target: Object) -> GFValidationReport:
 ## [br]
 ## @api public
 ## [br]
-## @return 新配置。
+## @since 3.17.0
+## [br]
+## @return 新配置；任一步骤的 easing_curve 无法复制时发出警告并返回 null。
 func duplicate_config() -> GFTweenActionConfig:
 	var config: GFTweenActionConfig = GFTweenActionConfig.new()
 	config.duration_scale = duration_scale
 	config.loop_count = loop_count
+	config.enable_playback_control = enable_playback_control
+	config.ping_pong = ping_pong
 	config.ignore_time_scale = ignore_time_scale
 	config.process_mode = process_mode
 	config.pause_mode = pause_mode
 	config.restore_initial_values_on_cancel = restore_initial_values_on_cancel
 	config.restore_initial_values_on_finish = restore_initial_values_on_finish
 	for step: GFTweenActionStep in steps:
-		config.steps.append(step.duplicate_step() if step != null else null)
+		if step == null:
+			config.steps.append(null)
+			continue
+		var copied_step: GFTweenActionStep = step.duplicate_step()
+		if copied_step == null:
+			return null
+		config.steps.append(copied_step)
 	return config

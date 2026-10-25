@@ -9,10 +9,10 @@ extends GFSaveSectionProvider
 
 # --- 常量 ---
 
-## 主 Profile save context 中按 section_id 索引的 ChunkSaveLease。
+## 主 Profile save context 中按 section_id 索引的纯数据 Lease token。
 const SAVE_LEASES_CONTEXT_KEY: StringName = &"chunk_save_leases"
 
-## 主 Profile load context 中按 section_id 索引的 MaterializationLease。
+## 主 Profile load context 中按 section_id 索引的纯数据物化 token。
 const LOAD_LEASES_CONTEXT_KEY: StringName = &"chunk_materialization_leases"
 
 ## 内部 preflight 绑定的主 Profile 逻辑身份。
@@ -34,9 +34,56 @@ const _ROLLBACK_ROOT_SENTINEL_KEY: StringName = &"chunk_shallow_root"
 var _active_manifest: ChunkManifest = null
 var _producer_revision: int = 0
 var _committed_revision: int = -1
+var _next_context_serial: int = 1
+var _save_context_leases: Dictionary[StringName, ChunkSaveLease] = {}
+var _load_context_leases: Dictionary[StringName, ChunkMaterializationLease] = {}
 
 
 # --- 公共方法 ---
+
+## 由项目保存 owner 保留 Lease；GF context 只接收不可复用的纯数据 token。
+## @param lease: 与本 Provider 的 Section、schema 和当前 revision 匹配的保存权。
+func retain_save_context(lease: ChunkSaveLease) -> StringName:
+	if (
+		lease == null
+		or lease.get_section_id() != section_id
+		or lease.get_section_schema_version() != schema_version
+		or lease.get_producer_revision() != _producer_revision
+	):
+		return &""
+	var token: StringName = _new_context_token(&"save")
+	_save_context_leases[token] = lease
+	return token
+
+
+## 精确 Lease 已结算后释放本 Provider 对它的引用；unknown 不调用此入口。
+## @param lease_id: 已由保存 owner 确认终结的精确 Lease ID。
+func release_save_context(lease_id: StringName) -> void:
+	for token: StringName in _save_context_leases.keys():
+		if _save_context_leases[token].get_lease_id() == lease_id:
+			var _removed: bool = _save_context_leases.erase(token)
+
+
+## 预读完整成功后保留一次性物化权；authority 仍在 Provider 接管时严格复核。
+## @param lease: 预读与解码完整成功、尚未被接管的物化 Lease。
+func retain_load_context(lease: ChunkMaterializationLease) -> StringName:
+	if lease == null or not lease.is_available():
+		return &""
+	var token: StringName = _new_context_token(&"load")
+	_load_context_leases[token] = lease
+	return token
+
+
+## Profile transition 已终结，释放包括浅回滚根在内的该次物化引用。
+func clear_load_contexts() -> void:
+	_load_context_leases.clear()
+
+
+## 最终 dispose 兜底；正常保存由精确 Lease 终态逐项释放。
+func clear_operation_contexts() -> void:
+	_save_context_leases.clear()
+	_load_context_leases.clear()
+
 
 ## 获取当前业务候选 revision。
 func get_producer_revision() -> int:
@@ -231,7 +278,10 @@ func get_save_lease(context: Dictionary) -> ChunkSaveLease:
 	if not leases_value is Dictionary:
 		return null
 	var leases: Dictionary = leases_value
-	var lease_value: Variant = leases.get(section_id)
+	var token_value: Variant = leases.get(section_id)
+	if not token_value is StringName:
+		return null
+	var lease_value: Variant = _save_context_leases.get(token_value)
 	if not lease_value is ChunkSaveLease:
 		return null
 	var lease: ChunkSaveLease = lease_value
@@ -427,6 +477,12 @@ static func _materialization_can_continue(
 
 # --- 私有/辅助方法 ---
 
+func _new_context_token(kind: StringName) -> StringName:
+	var token: StringName = StringName("%s.%d.%d" % [kind, get_instance_id(), _next_context_serial])
+	_next_context_serial += 1
+	return token
+
+
 func _get_materialization_lease(
 	context: Dictionary
 ) -> ChunkMaterializationLease:
@@ -436,8 +492,11 @@ func _get_materialization_lease(
 	if not leases_value is Dictionary:
 		return null
 	var leases: Dictionary = leases_value
-	var lease_value: Variant = leases.get(section_id)
-	if lease_value is ChunkMaterializationLease:
+	var token_value: Variant = leases.get(section_id)
+	if token_value is StringName:
+		var lease_value: Variant = _load_context_leases.get(token_value)
+		if not lease_value is ChunkMaterializationLease:
+			return null
 		var lease: ChunkMaterializationLease = lease_value
 		if lease.matches_authority(
 			_get_load_main_profile_id(context),

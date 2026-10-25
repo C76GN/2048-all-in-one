@@ -54,12 +54,12 @@ func _init(p_path: String = "", p_clip: GFAudioClip = null) -> void:
 func execute() -> Variant:
 	var architecture: GFArchitecture = _get_architecture_or_null()
 	if architecture == null:
-		push_warning("[GFAudioAction] 缺少 GFArchitecture，无法播放音效。")
+		push_warning("[GFAudioAction][audio_action.missing_architecture] Cannot play audio: GFArchitecture is required.")
 		return null
 
 	var audio: GFAudioUtility = _get_audio_utility_value(architecture.get_utility(GFAudioUtility))
 	if audio == null:
-		push_warning("[GFAudioAction] 缺少 GFAudioUtility，无法播放音效。")
+		push_warning("[GFAudioAction][audio_action.missing_audio_utility] Cannot play audio: GFAudioUtility is required.")
 		return null
 
 	if bank != null and clip_id != &"":
@@ -74,6 +74,9 @@ func execute() -> Variant:
 
 # --- 私有/辅助方法 ---
 
+## 将 Variant 收窄为 GFAudioUtility；类型不符时返回 null。
+## [br]
+## @api private
 func _get_audio_utility_value(value: Variant) -> GFAudioUtility:
 	if value is GFAudioUtility:
 		var audio: GFAudioUtility = value

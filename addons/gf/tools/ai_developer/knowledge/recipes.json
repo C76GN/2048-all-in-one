@@ -63,15 +63,16 @@
       "id": "owned-resource-load",
       "title": "Load a resource with explicit ownership",
       "package_requirements": {"all_of": ["gf.standard.assets"], "any_of": []},
-      "primary_classes": ["GFAssetUtility", "GFAssetHandle", "GFResourceResolverUtility"],
+      "primary_classes": ["GFAssetUtility", "GFAssetScope", "GFAssetLoadOperation", "GFAssetLoadResult", "GFAssetHandle", "GFResourceResolverUtility"],
       "steps": [
         "Resolve a stable resource key or catalog entry instead of scattering paths.",
-        "Acquire through GFAssetUtility with an owner, group, or explicit release policy.",
-        "Handle cancellation and load failure before exposing the resource.",
-        "Release the handle when the owner ends.",
-        "Test cache and owner-disposal behavior."
+        "Create and retain a GFAssetScope for the business lifetime; optionally bind a Node owner for automatic close when it exits the tree.",
+        "Call load_async(path, scope) and await the returned operation.wait_result_async(); cancel only this operation when its caller loses interest.",
+        "Check the result and handle validity before exposing the resource; repeated reads share the same handle without acquiring another lease.",
+        "Close the scope when the business lifetime ends, cancelling pending operations and releasing successful handles.",
+        "Test independent callers, immediate completion, cancellation, cache behavior, and scope cleanup."
       ],
-      "avoid": ["Unowned long-lived cache pins", "Runtime content identity based only on raw res:// paths"]
+      "avoid": ["Using a group as lifetime ownership", "Cancelling every consumer of a path", "Runtime content identity based only on raw res:// paths"]
     },
     {
       "id": "config-pipeline",
@@ -672,11 +673,12 @@
       "id": "spatial-policy",
       "title": "Apply spatial or physics mechanisms",
       "package_requirements": {"all_of": [], "any_of": [["gf.standard.spatial", "gf.standard.spatial.canvas", "gf.extension.physics", "gf.extension.camera"]]},
-      "primary_classes": ["GFSpatialQueryIndex2D", "GFGridPathMath2D", "GFSpatialCanvas2D", "GFSpatialCanvasInputPolicy", "GFBuoyancyField3D", "GFCameraOrbitRig3D"],
+      "primary_classes": ["GFSpatialQueryIndex2D", "GFGridPathMath2D", "GFGridVisibilityMath2D", "GFSpatialCanvas2D", "GFSpatialCanvasInputPolicy", "GFBuoyancyField3D", "GFCameraOrbitRig3D"],
       "steps": [
         "Separate pure spatial math or sampling from world ownership and node mutation.",
         "Declare coordinate, units, layer, update cadence, and authority contracts.",
         "Use GFGridPathMath2D for bounded path or flow-field data, while project code owns cell legality, movement cost, authority, and preview rendering.",
+        "Use GFGridVisibilityMath2D for bounded square-grid visibility with an explicit pure obstruction query; projects own fog memory, faction sharing, rendering, and update cadence. Visibility corner rules are independent of point-to-point line-of-sight queries.",
         "Use GFSpatialCanvas2D only to coordinate bounded view transforms, selection, and project-validated placement operation records; apply one validated GFSpatialCanvasInputPolicy to choose pointer chords, modifiers, gestures, cancel action, and propagation.",
         "For a canvas nested in scrolling UI, leave unmatched wheel input to normal GUI propagation and consume only the gestures the policy assigns to the canvas; manual routers must honor the returned input disposition.",
         "Let the project choose candidates, validate placement, mutate TileMap or scene content, persist history or UGC, apply forces, and define collision policy.",

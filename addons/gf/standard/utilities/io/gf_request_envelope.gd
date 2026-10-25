@@ -92,7 +92,13 @@ func _init(
 	p_headers: PackedStringArray = PackedStringArray(),
 	p_metadata: Dictionary = {}
 ) -> void:
-	var _configure_result_91: Variant = configure(p_method, p_url, p_body, p_headers, p_metadata)
+	var _configure_result_91: Variant = configure(
+		p_method,
+		p_url,
+		p_body,
+		p_headers,
+		p_metadata
+	)
 
 
 # --- 公共方法 ---
@@ -259,28 +265,42 @@ func to_dict(json_compatible: bool = false) -> Dictionary:
 ## @schema data: Dictionary，包含 request_id、method、url、body、headers、idempotency_key、created_at_unix、attempt_count、max_attempts、next_attempt_at_unix_msec、last_error 和 metadata。
 func apply_dict(data: Dictionary, json_compatible: bool = false) -> void:
 	request_id = GFVariantData.get_option_string_name(data, "request_id")
-	method = GFVariantData.get_option_int(data, "method", HTTPClient.METHOD_GET)
-	url = GFVariantData.get_option_string(data, "url")
-	var raw_body: Variant = GFVariantData.get_option_value(data, "body", {})
-	var body_value: Variant = (
-		GFVariantJsonCodec.json_compatible_to_variant(raw_body)
-		if json_compatible
-		else GFVariantData.duplicate_variant(raw_body)
+	method = GFVariantData.get_option_int(
+		data,
+		"method",
+		HTTPClient.METHOD_GET
 	)
+	url = GFVariantData.get_option_string(data, "url")
+	var raw_body: Variant = GFVariantData.get_option_value(
+		data,
+		"body",
+		{}
+	)
+	var body_value: Variant = (GFVariantJsonCodec.json_compatible_to_variant(raw_body) if json_compatible else GFVariantData.duplicate_variant(raw_body))
 	body = GFVariantData.as_dictionary(body_value)
-	headers = _headers_from_variant(GFVariantData.get_option_value(data, "headers", []))
+	headers = _headers_from_variant(
+		GFVariantData.get_option_value(
+			data,
+			"headers",
+			[]
+		)
+	)
 	idempotency_key = GFVariantData.get_option_string(data, "idempotency_key")
 	created_at_unix = GFVariantData.get_option_int(data, "created_at_unix")
 	attempt_count = GFVariantData.get_option_int(data, "attempt_count")
-	max_attempts = GFVariantData.get_option_int(data, "max_attempts", 3)
+	max_attempts = GFVariantData.get_option_int(
+		data,
+		"max_attempts",
+		3
+	)
 	next_attempt_at_unix_msec = GFVariantData.get_option_int(data, "next_attempt_at_unix_msec")
 	last_error = GFVariantData.get_option_string(data, "last_error")
-	var raw_metadata: Variant = GFVariantData.get_option_value(data, "metadata", {})
-	var metadata_value: Variant = (
-		GFVariantJsonCodec.json_compatible_to_variant(raw_metadata)
-		if json_compatible
-		else GFVariantData.duplicate_variant(raw_metadata)
+	var raw_metadata: Variant = GFVariantData.get_option_value(
+		data,
+		"metadata",
+		{}
 	)
+	var metadata_value: Variant = (GFVariantJsonCodec.json_compatible_to_variant(raw_metadata) if json_compatible else GFVariantData.duplicate_variant(raw_metadata))
 	metadata = GFVariantData.as_dictionary(metadata_value)
 
 
@@ -333,6 +353,10 @@ static func from_dict(data: Dictionary, json_compatible: bool = false) -> GFRequ
 
 # --- 私有/辅助方法 ---
 
+## 优先用当前脚本动态创建同类请求描述；失败或类型不符时回退到基类实例。
+## [br]
+## @api private
+## [br]
 func _new_envelope_instance() -> GFRequestEnvelope:
 	var envelope_script: Script = _variant_to_script(get_script())
 	if envelope_script != null:
@@ -342,6 +366,10 @@ func _new_envelope_instance() -> GFRequestEnvelope:
 	return GFRequestEnvelope.new()
 
 
+## 仅当 Variant 实际为 Script 时返回其强类型引用。
+## [br]
+## @api private
+## [br]
 func _variant_to_script(value: Variant) -> Script:
 	if value is Script:
 		var script: Script = value
@@ -349,6 +377,10 @@ func _variant_to_script(value: Variant) -> Script:
 	return null
 
 
+## 仅当 Variant 实际为 GFRequestEnvelope 时返回其强类型引用。
+## [br]
+## @api private
+## [br]
 func _variant_to_envelope(value: Variant) -> GFRequestEnvelope:
 	if value is GFRequestEnvelope:
 		var envelope: GFRequestEnvelope = value
@@ -356,6 +388,10 @@ func _variant_to_envelope(value: Variant) -> GFRequestEnvelope:
 	return null
 
 
+## 将 PackedStringArray 中的请求头按原顺序复制到普通字符串数组。
+## [br]
+## @api private
+## [br]
 func _headers_to_array() -> Array[String]:
 	var result: Array[String] = []
 	for header: String in headers:
@@ -363,6 +399,10 @@ func _headers_to_array() -> Array[String]:
 	return result
 
 
+## 从 PackedStringArray 复制请求头，或将普通数组元素转为文本后收集。
+## [br]
+## @api private
+## [br]
 func _headers_from_variant(value: Variant) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	if value is PackedStringArray:
@@ -375,5 +415,9 @@ func _headers_from_variant(value: Variant) -> PackedStringArray:
 	return result
 
 
+## 返回系统 Unix 时间的毫秒整数值。
+## [br]
+## @api private
+## [br]
 func _get_unix_time_msec() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0)

@@ -96,8 +96,16 @@ func apply_to_tile_map(
 		report["error"] = "TileMapLayer is null."
 		return report
 
-	var overwrite: bool = GFVariantData.get_option_bool(options, "overwrite", true)
-	var erase_empty: bool = GFVariantData.get_option_bool(options, "erase_empty", true)
+	var overwrite: bool = GFVariantData.get_option_bool(
+		options,
+		"overwrite",
+		true
+	)
+	var erase_empty: bool = GFVariantData.get_option_bool(
+		options,
+		"erase_empty",
+		true
+	)
 	for cell: Vector2i in _get_sorted_cells():
 		var target_cell: Vector2i = cell + origin
 		var record: Dictionary = _get_cell_record(cell)
@@ -105,15 +113,27 @@ func apply_to_tile_map(
 		if source_id < 0:
 			if erase_empty:
 				layer.erase_cell(target_cell)
-				_append_report_cell(report, "erased_cells", target_cell)
+				_append_report_cell(
+					report,
+					"erased_cells",
+					target_cell
+				)
 				report["erased_count"] = GFVariantData.get_option_int(report, "erased_count") + 1
 			else:
-				_append_report_cell(report, "skipped_cells", target_cell)
+				_append_report_cell(
+					report,
+					"skipped_cells",
+					target_cell
+				)
 				report["skipped_count"] = GFVariantData.get_option_int(report, "skipped_count") + 1
 			continue
 
 		if not overwrite and layer.get_cell_source_id(target_cell) != -1:
-			_append_report_cell(report, "skipped_cells", target_cell)
+			_append_report_cell(
+				report,
+				"skipped_cells",
+				target_cell
+			)
 			report["skipped_count"] = GFVariantData.get_option_int(report, "skipped_count") + 1
 			continue
 
@@ -123,7 +143,11 @@ func apply_to_tile_map(
 			_get_record_atlas_coords(record),
 			_get_record_alternative_tile(record)
 		)
-		_append_report_cell(report, "applied_cells", target_cell)
+		_append_report_cell(
+			report,
+			"applied_cells",
+			target_cell
+		)
 		report["applied_count"] = GFVariantData.get_option_int(report, "applied_count") + 1
 
 	report["failed_count"] = GFVariantData.get_option_array(report, "failed_cells").size()
@@ -150,7 +174,10 @@ func extract_region(region: Rect2i, normalize_origin: bool = true) -> GFTileMapC
 		if not region.has_point(cell):
 			continue
 		var target_cell: Vector2i = cell - region.position if normalize_origin else cell
-		result.set_cell_data(target_cell, _get_cell_record(cell))
+		result.set_cell_data(
+			target_cell,
+			_get_cell_record(cell)
+		)
 	return result
 
 
@@ -166,7 +193,10 @@ func extract_region(region: Rect2i, normalize_origin: bool = true) -> GFTileMapC
 func translated(offset: Vector2i) -> GFTileMapCache:
 	var result: GFTileMapCache = GFTileMapCache.new()
 	for cell: Vector2i in cells:
-		result.set_cell_data(cell + offset, _get_cell_record(cell))
+		result.set_cell_data(
+			cell + offset,
+			_get_cell_record(cell)
+		)
 	return result
 
 
@@ -186,18 +216,34 @@ func translated(offset: Vector2i) -> GFTileMapCache:
 func transformed(transform: int, options: Dictionary = {}) -> GFTileMapCache:
 	var result: GFTileMapCache = GFTileMapCache.new()
 	var source_rect: Rect2i = get_used_rect()
-	if cells.is_empty() or source_rect.size.x <= 0 or source_rect.size.y <= 0:
+	if (
+		cells.is_empty()
+		or source_rect.size.x <= 0
+		or source_rect.size.y <= 0
+	):
 		return result
 
-	var normalize_origin: bool = GFVariantData.get_option_bool(options, "normalize_origin", true)
+	var normalize_origin: bool = GFVariantData.get_option_bool(
+		options,
+		"normalize_origin",
+		true
+	)
 	var target_origin: Vector2i = _get_option_vector2i(
 		options,
 		"target_origin",
 		Vector2i.ZERO if normalize_origin else source_rect.position
 	)
 	for cell: Vector2i in _get_sorted_cells():
-		var target_cell: Vector2i = GFGridTransform2D.transform_cell(cell, source_rect, transform, target_origin)
-		result.set_cell_data(target_cell, _get_cell_record(cell))
+		var target_cell: Vector2i = GFGridTransform2D.transform_cell(
+			cell,
+			source_rect,
+			transform,
+			target_origin
+		)
+		result.set_cell_data(
+			target_cell,
+			_get_cell_record(cell)
+		)
 	return result
 
 
@@ -218,10 +264,18 @@ func transformed(transform: int, options: Dictionary = {}) -> GFTileMapCache:
 ## @return 新缓存。
 func remapped_tiles(remaps: Dictionary, options: Dictionary = {}) -> GFTileMapCache:
 	var result: GFTileMapCache = GFTileMapCache.new()
-	var preserve_unknown: bool = GFVariantData.get_option_bool(options, "preserve_unknown", true)
+	var preserve_unknown: bool = GFVariantData.get_option_bool(
+		options,
+		"preserve_unknown",
+		true
+	)
 	for cell: Vector2i in _get_sorted_cells():
 		var record: Dictionary = _get_cell_record(cell)
-		var remapped_record: Dictionary = _remap_record(record, remaps, preserve_unknown)
+		var remapped_record: Dictionary = _remap_record(
+			record,
+			remaps,
+			preserve_unknown
+		)
 		if remapped_record.is_empty() and not preserve_unknown:
 			continue
 		result.set_cell_data(cell, remapped_record)
@@ -245,7 +299,11 @@ func remapped_tiles(remaps: Dictionary, options: Dictionary = {}) -> GFTileMapCa
 ## @schema options: Dictionary transform and remap options.
 ## [br]
 ## @return 新缓存。
-func transformed_and_remapped(transform: int, remaps: Dictionary, options: Dictionary = {}) -> GFTileMapCache:
+func transformed_and_remapped(
+	transform: int,
+	remaps: Dictionary,
+	options: Dictionary = {}
+) -> GFTileMapCache:
 	return transformed(transform, options).remapped_tiles(remaps, options)
 
 
@@ -273,7 +331,10 @@ func get_used_rect() -> Rect2i:
 		min_cell.y = mini(min_cell.y, cell.y)
 		max_cell.x = maxi(max_cell.x, cell.x)
 		max_cell.y = maxi(max_cell.y, cell.y)
-	return Rect2i(min_cell, max_cell - min_cell + Vector2i.ONE)
+	return Rect2i(
+		min_cell,
+		max_cell - min_cell + Vector2i.ONE
+	)
 
 
 ## 设置一个格子的字典数据。
@@ -329,6 +390,8 @@ func get_cell_data(cell: Vector2i) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param cell: 格坐标。
 ## [br]
 ## @param key: 字段名。
@@ -340,11 +403,21 @@ func get_cell_data(cell: Vector2i) -> Dictionary:
 ## @return 字段值。
 ## [br]
 ## @schema return: Variant field value or default_value.
-func get_value(cell: Vector2i, key: StringName, default_value: Variant = null) -> Variant:
+func get_value(
+	cell: Vector2i,
+	key: StringName,
+	default_value: Variant = null
+) -> Variant:
 	var data: Dictionary = _get_cell_record(cell)
 	if data.is_empty():
 		return GFVariantData.duplicate_variant(default_value)
-	return GFVariantData.duplicate_variant(GFVariantData.get_option_value(data, key, default_value))
+	return GFVariantData.duplicate_variant(
+		GFVariantData.get_option_value(
+			data,
+			key,
+			default_value
+		)
+	)
 
 
 ## 清空缓存。
@@ -371,7 +444,11 @@ func diff_cells(other: GFTileMapCache, compare_key: StringName = &"") -> Array[V
 		return result
 
 	for cell: Vector2i in cells:
-		if not other.cells.has(cell) or _cell_value_changed(cell, other, compare_key):
+		if not other.cells.has(cell) or _cell_value_changed(
+			cell,
+			other,
+			compare_key
+		):
 			result.append(cell)
 	for cell: Vector2i in other.cells:
 		if not cells.has(cell):
@@ -392,7 +469,10 @@ func to_dict() -> Dictionary:
 	var result: Dictionary = {}
 	for cell: Vector2i in cells:
 		var record: Dictionary = _get_cell_record(cell)
-		result["%d,%d" % [cell.x, cell.y]] = GFVariantJsonCodec.variant_to_json_compatible(record)
+		result[
+			"%d,%d"
+			% [cell.x, cell.y]
+		] = GFVariantJsonCodec.variant_to_json_compatible(record)
 	return result
 
 
@@ -409,7 +489,11 @@ func from_dict(data: Dictionary) -> void:
 	cells.clear()
 	for key: Variant in data.keys():
 		var parse_result: Dictionary = _parse_cell_key(GFVariantData.to_text(key))
-		if not GFVariantData.get_option_bool(parse_result, "ok", false):
+		if not GFVariantData.get_option_bool(
+			parse_result,
+			"ok",
+			false
+		):
 			continue
 
 		var record_value: Variant = GFVariantData.get_option_value(data, key)
@@ -425,7 +509,15 @@ func from_dict(data: Dictionary) -> void:
 
 # --- 私有/辅助方法 ---
 
-func _cell_value_changed(cell: Vector2i, other: GFTileMapCache, compare_key: StringName) -> bool:
+## 比较两份缓存指定格子的整条记录，或只比较指定字段的值。
+## [br]
+## @api private
+## [br]
+func _cell_value_changed(
+	cell: Vector2i,
+	other: GFTileMapCache,
+	compare_key: StringName
+) -> bool:
 	var current: Dictionary = _get_cell_record(cell)
 	var previous: Dictionary = other._get_cell_record(cell)
 	if compare_key == &"":
@@ -433,27 +525,59 @@ func _cell_value_changed(cell: Vector2i, other: GFTileMapCache, compare_key: Str
 	return GFVariantData.get_option_value(current, compare_key) != GFVariantData.get_option_value(previous, compare_key)
 
 
+## 读取格子记录；缺失或非字典值返回空字典。
+## [br]
+## @api private
+## [br]
 func _get_cell_record(cell: Vector2i) -> Dictionary:
-	return GFVariantData.as_dictionary(GFVariantData.get_option_value(cells, cell, {}))
+	return GFVariantData.as_dictionary(
+		GFVariantData.get_option_value(
+			cells,
+			cell,
+			{}
+		)
+	)
 
 
+## 解析以逗号分隔的两个整数格坐标，并报告格式有效性。
+## [br]
+## @api private
+## [br]
 func _parse_cell_key(key: String) -> Dictionary:
 	var parts: PackedStringArray = key.split(",")
 	if parts.size() != 2:
 		return { "ok": false, "cell": Vector2i.ZERO }
 	if not parts[0].is_valid_int() or not parts[1].is_valid_int():
 		return { "ok": false, "cell": Vector2i.ZERO }
-	return { "ok": true, "cell": Vector2i(int(parts[0]), int(parts[1])) }
+	return {
+		"ok": true,
+		"cell": Vector2i(
+			int(parts[0]),
+			int(parts[1])
+		),
+	}
 
 
+## 从解析结果中读取 Vector2i cell 字段；缺失或类型不符时返回零坐标。
+## [br]
+## @api private
+## [br]
 func _get_parsed_cell(parse_result: Dictionary) -> Vector2i:
-	var value: Variant = GFVariantData.get_option_value(parse_result, "cell", Vector2i.ZERO)
+	var value: Variant = GFVariantData.get_option_value(
+		parse_result,
+		"cell",
+		Vector2i.ZERO
+	)
 	if value is Vector2i:
 		var cell: Vector2i = value
 		return cell
 	return Vector2i.ZERO
 
 
+## 返回当前所有格坐标的新数组，并按 y、x 顺序排序。
+## [br]
+## @api private
+## [br]
 func _get_sorted_cells() -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	for cell: Vector2i in cells:
@@ -462,18 +586,38 @@ func _get_sorted_cells() -> Array[Vector2i]:
 	return result
 
 
+## 先按 y 升序、再按 x 升序比较格坐标。
+## [br]
+## @api private
+## [br]
 func _sort_cells(left: Vector2i, right: Vector2i) -> bool:
 	if left.y != right.y:
 		return left.y < right.y
 	return left.x < right.x
 
 
+## 读取图块记录的 source_id，缺失时返回 -1。
+## [br]
+## @api private
+## [br]
 func _get_record_source_id(record: Dictionary) -> int:
-	return GFVariantData.get_option_int(record, "source_id", -1)
+	return GFVariantData.get_option_int(
+		record,
+		"source_id",
+		-1
+	)
 
 
+## 将记录中的图集坐标解码为 Vector2i，并兼容向量及二元数组形式。
+## [br]
+## @api private
+## [br]
 func _get_record_atlas_coords(record: Dictionary) -> Vector2i:
-	var value: Variant = GFVariantData.get_option_value(record, "atlas_coords", Vector2i(-1, -1))
+	var value: Variant = GFVariantData.get_option_value(
+		record,
+		"atlas_coords",
+		Vector2i(-1, -1)
+	)
 	if value is Dictionary:
 		value = GFVariantJsonCodec.json_compatible_to_variant(value)
 	if value is Vector2i:
@@ -481,19 +625,47 @@ func _get_record_atlas_coords(record: Dictionary) -> Vector2i:
 		return vector
 	if value is Vector2:
 		var vector_float: Vector2 = value
-		return Vector2i(int(vector_float.x), int(vector_float.y))
+		return Vector2i(
+			int(vector_float.x),
+			int(vector_float.y)
+		)
 	if value is Array:
 		var array_value: Array = value
 		if array_value.size() >= 2:
-			return Vector2i(GFVariantData.to_int(array_value[0], -1), GFVariantData.to_int(array_value[1], -1))
+			return Vector2i(
+				GFVariantData.to_int(
+					array_value[0],
+					-1
+				),
+				GFVariantData.to_int(
+					array_value[1],
+					-1
+				)
+			)
 	return Vector2i(-1, -1)
 
 
+## 读取 alternative_tile，缺失时使用零。
+## [br]
+## @api private
+## [br]
 func _get_record_alternative_tile(record: Dictionary) -> int:
-	return GFVariantData.get_option_int(record, "alternative_tile", 0)
+	return GFVariantData.get_option_int(
+		record,
+		"alternative_tile",
+		0
+	)
 
 
-func _remap_record(record: Dictionary, remaps: Dictionary, preserve_unknown: bool) -> Dictionary:
+## 按完整图块身份或 source_id 查找映射，支持字段合并、身份替换及仅替换来源。
+## [br]
+## @api private
+## [br]
+func _remap_record(
+	record: Dictionary,
+	remaps: Dictionary,
+	preserve_unknown: bool
+) -> Dictionary:
 	var identity: Vector4i = _make_tile_identity(record)
 	var remap_value: Variant = null
 	var has_remap: bool = false
@@ -511,7 +683,11 @@ func _remap_record(record: Dictionary, remaps: Dictionary, preserve_unknown: boo
 	if remap_value is Dictionary:
 		var remap_dictionary: Dictionary = remap_value
 		for key: Variant in remap_dictionary.keys():
-			result[key] = GFVariantData.duplicate_variant(remap_dictionary[key], true, true)
+			result[key] = GFVariantData.duplicate_variant(
+				remap_dictionary[key],
+				true,
+				true
+			)
 		return result
 	if remap_value is Vector4i:
 		var vector_value: Vector4i = remap_value
@@ -519,7 +695,15 @@ func _remap_record(record: Dictionary, remaps: Dictionary, preserve_unknown: boo
 		return result
 	if remap_value is Vector4:
 		var float_vector: Vector4 = remap_value
-		_apply_tile_identity(result, Vector4i(int(float_vector.x), int(float_vector.y), int(float_vector.z), int(float_vector.w)))
+		_apply_tile_identity(
+			result,
+			Vector4i(
+				int(float_vector.x),
+				int(float_vector.y),
+				int(float_vector.z),
+				int(float_vector.w)
+			)
+		)
 		return result
 	if remap_value is int:
 		var source_id: int = remap_value
@@ -528,6 +712,10 @@ func _remap_record(record: Dictionary, remaps: Dictionary, preserve_unknown: boo
 	return result
 
 
+## 将来源 ID、图集坐标和替代图块组成 Vector4i 身份键。
+## [br]
+## @api private
+## [br]
 func _make_tile_identity(record: Dictionary) -> Vector4i:
 	var atlas_coords: Vector2i = _get_record_atlas_coords(record)
 	return Vector4i(
@@ -538,24 +726,51 @@ func _make_tile_identity(record: Dictionary) -> Vector4i:
 	)
 
 
+## 将 Vector4i 身份拆回 source_id、atlas_coords 和 alternative_tile 字段。
+## [br]
+## @api private
+## [br]
 func _apply_tile_identity(record: Dictionary, identity: Vector4i) -> void:
 	record["source_id"] = identity.x
 	record["atlas_coords"] = Vector2i(identity.y, identity.z)
 	record["alternative_tile"] = identity.w
 
 
-func _get_option_vector2i(options: Dictionary, key: String, default_value: Vector2i) -> Vector2i:
-	var value: Variant = GFVariantData.get_option_value(options, key, default_value)
+## 读取 Vector2i 选项，也接受按整数截取的 Vector2；其它类型使用默认值。
+## [br]
+## @api private
+## [br]
+func _get_option_vector2i(
+	options: Dictionary,
+	key: String,
+	default_value: Vector2i
+) -> Vector2i:
+	var value: Variant = GFVariantData.get_option_value(
+		options,
+		key,
+		default_value
+	)
 	if value is Vector2i:
 		var vector: Vector2i = value
 		return vector
 	if value is Vector2:
 		var vector_float: Vector2 = value
-		return Vector2i(int(vector_float.x), int(vector_float.y))
+		return Vector2i(
+			int(vector_float.x),
+			int(vector_float.y)
+		)
 	return default_value
 
 
-func _append_report_cell(report: Dictionary, key: String, cell: Vector2i) -> void:
+## 将格坐标追加到报告中指定键对应的数组并写回该数组。
+## [br]
+## @api private
+## [br]
+func _append_report_cell(
+	report: Dictionary,
+	key: String,
+	cell: Vector2i
+) -> void:
 	var values: Array = GFVariantData.get_option_array(report, key)
 	values.append(cell)
 	report[key] = values

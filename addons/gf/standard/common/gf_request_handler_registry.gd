@@ -28,7 +28,11 @@ extends RefCounted
 ## @param metadata: 注册元数据。
 ## [br]
 ## @schema metadata: Dictionary，调用方定义的 handler 上下文。
-signal handler_registered(request_type: StringName, replaced: bool, metadata: Dictionary)
+signal handler_registered(
+	request_type: StringName,
+	replaced: bool,
+	metadata: Dictionary
+)
 
 ## handler 注销时发出。
 ## [br]
@@ -58,12 +62,23 @@ signal handler_unregistered(request_type: StringName, metadata: Dictionary)
 ## @schema result: Variant，handler 返回值。
 ## [br]
 ## @schema metadata: Dictionary，包含 request_type、sequence、context 和 handler metadata。
-signal request_invoked(request_type: StringName, result: Variant, metadata: Dictionary)
+signal request_invoked(
+	request_type: StringName,
+	result: Variant,
+	metadata: Dictionary
+)
 
 
 # --- 常量 ---
 
+## 合并请求调用结果扩展字段的共享辅助脚本。
+## [br]
+## @api private
 const _GF_ASYNC_RESULT_SUPPORT = preload("res://addons/gf/standard/common/gf_async_result_support.gd")
+
+## 将功能调用结果转换为诊断可用表示的辅助脚本。
+## [br]
+## @api private
 const _GF_REPORT_VALUE_CODEC_SCRIPT = preload("res://addons/gf/kernel/core/gf_report_value_codec.gd")
 
 ## handler 已注册。
@@ -145,15 +160,54 @@ var max_recent_events: int = DEFAULT_MAX_RECENT_EVENTS:
 
 # --- 私有变量 ---
 
+## 按 request_type 保存当前 handler 及注册、调用统计。
+## [br]
+## @api private
 var _handlers: Dictionary = {}
+
+## 最近注册、注销和调用事件记录。
+## [br]
+## @api private
 var _events: Array[Dictionary] = []
+
+## 下一个分配的注册或调用序号。
+## [br]
+## @api private
 var _next_sequence: int = 1
+
+## 自上次 clear() 后新注册 handler 的数量。
+## [br]
+## @api private
 var _registered_count: int = 0
+
+## 自上次 clear() 后替换 handler 的数量。
+## [br]
+## @api private
 var _replaced_count: int = 0
+
+## 自上次 clear() 后注销 handler 的数量。
+## [br]
+## @api private
 var _unregistered_count: int = 0
+
+## 自上次 clear() 后拒绝重复注册的数量。
+## [br]
+## @api private
 var _duplicate_count: int = 0
+
+## 自上次 clear() 后未找到 handler 的调用数量。
+## [br]
+## @api private
 var _missing_count: int = 0
+
+## 自上次 clear() 后进入 handler 调用路径的请求数。
+## [br]
+## @api private
 var _invoked_count: int = 0
+
+## 自上次 clear() 后无效请求类型或 handler 的数量。
+## [br]
+## @api private
 var _invalid_count: int = 0
 
 
@@ -185,36 +239,49 @@ static func make_bridge_contract_entries(
 ) -> Dictionary:
 	var contract_entries: Array[Dictionary] = []
 	var adapter_entries: Array[Dictionary] = []
-	var contract_kind: StringName = GFVariantData.get_option_string_name(options, "kind", &"request_handler")
-	var signature: String = GFVariantData.get_option_string(options, "signature", "Dictionary(request) -> Variant")
+	var contract_kind: StringName = GFVariantData.get_option_string_name(
+		options,
+		"kind",
+		&"request_handler"
+	)
+	var signature: String = GFVariantData.get_option_string(
+		options,
+		"signature",
+		"Dictionary(request) -> Variant"
+	)
 	for request_type_text: String in required_request_types:
 		var request_type: StringName = StringName(request_type_text.strip_edges())
 		if request_type == &"":
 			continue
-		contract_entries.append({
-			"contract_id": request_type,
-			"kind": contract_kind,
-			"signature": signature,
-			"allow_multiple": false,
-		})
+		contract_entries.append(
+			{
+				"contract_id": request_type,
+				"kind": contract_kind,
+				"signature": signature,
+				"allow_multiple": false,
+			}
+		)
 
 	if registry != null:
-		var adapter_kind: StringName = GFVariantData.get_option_string_name(options, "adapter_kind", &"request_handler")
+		var adapter_kind: StringName = GFVariantData.get_option_string_name(
+			options,
+			"adapter_kind",
+			&"request_handler"
+		)
 		for request_type: StringName in registry.get_handler_ids():
 			var snapshot: Dictionary = registry.get_handler_snapshot(request_type)
-			adapter_entries.append({
-				"adapter_id": StringName("handler:%s" % String(request_type)),
-				"contract_id": request_type,
-				"kind": adapter_kind,
-				"signature": signature,
-				"enabled": GFVariantData.get_option_bool(snapshot, "has_valid_handler"),
-				"metadata": snapshot,
-			})
+			adapter_entries.append(
+				{
+					"adapter_id": StringName("handler:%s" % String(request_type)),
+					"contract_id": request_type,
+					"kind": adapter_kind,
+					"signature": signature,
+					"enabled": GFVariantData.get_option_bool(snapshot, "has_valid_handler"),
+					"metadata": snapshot,
+				}
+			)
 
-	return {
-		"contract_entries": contract_entries,
-		"adapter_entries": adapter_entries,
-	}
+	return { "contract_entries": contract_entries, "adapter_entries": adapter_entries, }
 
 
 ## 注册单处理器请求 handler。
@@ -236,24 +303,44 @@ static func make_bridge_contract_entries(
 ## @schema options: Dictionary，包含 replace: bool、owner_id: StringName 和 metadata: Dictionary。
 ## [br]
 ## @schema return: Dictionary，包含 ok、status、request_type、replaced 和 metadata。
-func register_handler(request_type: StringName, handler: Callable, options: Dictionary = {}) -> Dictionary:
+func register_handler(
+	request_type: StringName,
+	handler: Callable,
+	options: Dictionary = {}
+) -> Dictionary:
 	if request_type == &"" or not handler.is_valid():
 		_invalid_count += 1
-		return _make_result(false, STATUS_INVALID, request_type, null, {
-			"error": "Request type or handler is invalid.",
-		})
+		return _make_result(
+			false,
+			STATUS_INVALID,
+			request_type,
+			null,
+			{ "error": "Request type or handler is invalid.", }
+		)
 
-	var replace_existing: bool = GFVariantData.get_option_bool(options, "replace", false)
+	var replace_existing: bool = GFVariantData.get_option_bool(
+		options,
+		"replace",
+		false
+	)
 	var metadata: Dictionary = GFVariantData.get_option_dictionary(options, "metadata")
 	var owner_id: StringName = GFVariantData.get_option_string_name(options, "owner_id")
 	var replaced: bool = _handlers.has(request_type)
 	if replaced and not replace_existing:
 		_duplicate_count += 1
-		_record_event(&"register_duplicate", request_type, STATUS_DUPLICATE, metadata)
-		return _make_result(false, STATUS_DUPLICATE, request_type, null, {
-			"replaced": false,
-			"metadata": metadata,
-		})
+		_record_event(
+			&"register_duplicate",
+			request_type,
+			STATUS_DUPLICATE,
+			metadata
+		)
+		return _make_result(
+			false,
+			STATUS_DUPLICATE,
+			request_type,
+			null,
+			{ "replaced": false, "metadata": metadata, }
+		)
 
 	var sequence: int = _take_sequence()
 	_handlers[request_type] = {
@@ -273,12 +360,24 @@ func register_handler(request_type: StringName, handler: Callable, options: Dict
 		_registered_count += 1
 
 	var status: StringName = STATUS_REPLACED if replaced else STATUS_REGISTERED
-	handler_registered.emit(request_type, replaced, metadata.duplicate(true))
-	_record_event(&"handler_registered", request_type, status, metadata)
-	return _make_result(true, status, request_type, null, {
-		"replaced": replaced,
-		"metadata": metadata,
-	})
+	handler_registered.emit(
+		request_type,
+		replaced,
+		metadata.duplicate(true)
+	)
+	_record_event(
+		&"handler_registered",
+		request_type,
+		status,
+		metadata
+	)
+	return _make_result(
+		true,
+		status,
+		request_type,
+		null,
+		{ "replaced": replaced, "metadata": metadata, }
+	)
 
 
 ## 注销请求 handler。
@@ -305,25 +404,51 @@ func unregister_handler(
 ) -> Dictionary:
 	if request_type == &"":
 		_invalid_count += 1
-		return _make_result(false, STATUS_INVALID, request_type, null, {
-			"error": "Request type is invalid.",
-		})
+		return _make_result(
+			false,
+			STATUS_INVALID,
+			request_type,
+			null,
+			{ "error": "Request type is invalid.", }
+		)
 	if not _handlers.has(request_type):
 		_missing_count += 1
-		return _make_result(false, STATUS_MISSING, request_type, null)
+		return _make_result(
+			false,
+			STATUS_MISSING,
+			request_type,
+			null
+		)
 
 	var entry: Dictionary = GFVariantData.as_dictionary(_handlers[request_type])
 	var existing_handler: Callable = _variant_to_callable(GFVariantData.get_option_value(entry, "handler"))
 	if handler.is_valid() and existing_handler != handler:
-		return _make_result(false, STATUS_MISMATCH, request_type, null)
+		return _make_result(
+			false,
+			STATUS_MISMATCH,
+			request_type,
+			null
+		)
 
 	var _erased_handler: bool = _handlers.erase(request_type)
 	_unregistered_count += 1
-	handler_unregistered.emit(request_type, metadata.duplicate(true))
-	_record_event(&"handler_unregistered", request_type, STATUS_UNREGISTERED, metadata)
-	return _make_result(true, STATUS_UNREGISTERED, request_type, null, {
-		"metadata": metadata,
-	})
+	handler_unregistered.emit(
+		request_type,
+		metadata.duplicate(true)
+	)
+	_record_event(
+		&"handler_unregistered",
+		request_type,
+		STATUS_UNREGISTERED,
+		metadata
+	)
+	return _make_result(
+		true,
+		STATUS_UNREGISTERED,
+		request_type,
+		null,
+		{ "metadata": metadata, }
+	)
 
 
 ## 调用请求 handler。
@@ -347,8 +472,17 @@ func unregister_handler(
 ## @schema context: Dictionary，调用方定义的调用上下文。
 ## [br]
 ## @schema return: Dictionary，包含 ok、status、request_type、result、context 和 metadata。
-func invoke(request_type: StringName, payload: Variant = null, context: Dictionary = {}) -> Dictionary:
-	return _invoke_handler(request_type, payload, context, false)
+func invoke(
+	request_type: StringName,
+	payload: Variant = null,
+	context: Dictionary = {}
+) -> Dictionary:
+	return _invoke_handler(
+		request_type,
+		payload,
+		context,
+		false
+	)
 
 
 ## 尝试调用请求 handler。
@@ -372,8 +506,17 @@ func invoke(request_type: StringName, payload: Variant = null, context: Dictiona
 ## @schema context: Dictionary，调用方定义的调用上下文。
 ## [br]
 ## @schema return: Dictionary，包含 ok、status、request_type、result、context、metadata 和 missing_allowed。
-func try_invoke(request_type: StringName, payload: Variant = null, context: Dictionary = {}) -> Dictionary:
-	return _invoke_handler(request_type, payload, context, true)
+func try_invoke(
+	request_type: StringName,
+	payload: Variant = null,
+	context: Dictionary = {}
+) -> Dictionary:
+	return _invoke_handler(
+		request_type,
+		payload,
+		context,
+		true
+	)
 
 
 ## 将请求调用结果转换为 JSON.stringify() 安全的诊断报告。
@@ -478,7 +621,10 @@ func get_recent_events() -> Array[Dictionary]:
 ## @schema return: Array[Dictionary]，每个元素均可安全传给 JSON.stringify()。
 func get_json_compatible_recent_events(options: Dictionary = {}) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var raw_events: Variant = _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(get_recent_events(), options)
+	var raw_events: Variant = _GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(
+		get_recent_events(),
+		options
+	)
 	if raw_events is Array:
 		var events: Array = raw_events
 		for event_value: Variant in events:
@@ -496,7 +642,6 @@ func get_json_compatible_recent_events(options: Dictionary = {}) -> Array[Dictio
 func clear() -> void:
 	_handlers.clear()
 	_events.clear()
-	_next_sequence = 1
 	_registered_count = 0
 	_replaced_count = 0
 	_unregistered_count = 0
@@ -549,11 +694,20 @@ func get_debug_snapshot() -> Dictionary:
 ## [br]
 ## @schema return: Dictionary safe for JSON.stringify().
 func get_json_compatible_debug_snapshot(options: Dictionary = {}) -> Dictionary:
-	return GFVariantData.as_dictionary(_GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(get_debug_snapshot(), options))
+	return GFVariantData.as_dictionary(
+		_GF_REPORT_VALUE_CODEC_SCRIPT.to_json_compatible(
+			get_debug_snapshot(),
+			options
+		)
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 捕获当前注册回调并同步执行；回调重入替换或注销注册时，不把旧调用统计写回新注册项。
+## 请求载荷与 context 经复制后交给 handler；本次返回值仍按已捕获回调的结果报告。
+## [br]
+## @api private
 func _invoke_handler(
 	request_type: StringName,
 	payload: Variant,
@@ -562,27 +716,46 @@ func _invoke_handler(
 ) -> Dictionary:
 	if request_type == &"":
 		_invalid_count += 1
-		return _make_result(false, STATUS_INVALID, request_type, null, {
-			"error": "Request type is invalid.",
-			"missing_allowed": missing_allowed,
-		})
+		return _make_result(
+			false,
+			STATUS_INVALID,
+			request_type,
+			null,
+			{ "error": "Request type is invalid.", "missing_allowed": missing_allowed, }
+		)
 	if not _handlers.has(request_type):
 		_missing_count += 1
-		_record_event(&"request_missing", request_type, STATUS_MISSING, context)
-		return _make_result(false, STATUS_MISSING, request_type, null, {
-			"context": context,
-			"missing_allowed": missing_allowed,
-		})
+		_record_event(
+			&"request_missing",
+			request_type,
+			STATUS_MISSING,
+			context
+		)
+		return _make_result(
+			false,
+			STATUS_MISSING,
+			request_type,
+			null,
+			{ "context": context, "missing_allowed": missing_allowed, }
+		)
 
 	var entry: Dictionary = GFVariantData.as_dictionary(_handlers[request_type])
 	var handler: Callable = _variant_to_callable(GFVariantData.get_option_value(entry, "handler"))
 	if not handler.is_valid():
 		_invalid_count += 1
-		_record_event(&"handler_invalid", request_type, STATUS_INVALID, context)
-		return _make_result(false, STATUS_INVALID, request_type, null, {
-			"context": context,
-			"missing_allowed": missing_allowed,
-		})
+		_record_event(
+			&"handler_invalid",
+			request_type,
+			STATUS_INVALID,
+			context
+		)
+		return _make_result(
+			false,
+			STATUS_INVALID,
+			request_type,
+			null,
+			{ "context": context, "missing_allowed": missing_allowed, }
+		)
 
 	var sequence: int = _take_sequence()
 	var request: Dictionary = {
@@ -595,17 +768,9 @@ func _invoke_handler(
 	var result_value: Variant = handler.call(request)
 	if _handlers.has(request_type):
 		var current_entry: Dictionary = GFVariantData.as_dictionary(_handlers[request_type])
-		var registered_sequence: int = GFVariantData.get_option_int(
-			entry,
-			"registered_sequence"
-		)
-		if GFVariantData.get_option_int(
-			current_entry,
-			"registered_sequence"
-		) == registered_sequence:
-			entry["invocation_count"] = (
-				GFVariantData.get_option_int(entry, "invocation_count") + 1
-			)
+		var registered_sequence: int = GFVariantData.get_option_int(entry, "registered_sequence")
+		if ((GFVariantData.get_option_int(current_entry, "registered_sequence")) == registered_sequence):
+			entry["invocation_count"] = (GFVariantData.get_option_int(entry, "invocation_count") + 1)
 			entry["last_invoked_msec"] = Time.get_ticks_msec()
 			entry["last_invoked_sequence"] = sequence
 			_handlers[request_type] = entry
@@ -616,15 +781,33 @@ func _invoke_handler(
 		"handler_metadata": GFVariantData.get_option_dictionary(entry, "metadata"),
 		"sequence": sequence,
 	}
-	request_invoked.emit(request_type, GFVariantData.duplicate_variant(result_value), invoke_metadata.duplicate(true))
-	_record_event(&"request_invoked", request_type, STATUS_INVOKED, invoke_metadata)
-	return _make_result(true, STATUS_INVOKED, request_type, result_value, {
-		"context": context,
-		"metadata": invoke_metadata,
-		"missing_allowed": missing_allowed,
-	})
+	request_invoked.emit(
+		request_type,
+		GFVariantData.duplicate_variant(result_value),
+		invoke_metadata.duplicate(true)
+	)
+	_record_event(
+		&"request_invoked",
+		request_type,
+		STATUS_INVOKED,
+		invoke_metadata
+	)
+	return _make_result(
+		true,
+		STATUS_INVOKED,
+		request_type,
+		result_value,
+		{
+			"context": context,
+			"metadata": invoke_metadata,
+			"missing_allowed": missing_allowed,
+		}
+	)
 
 
+## 提取 handler 注册、调用计数、最近调用序号与可调用状态。
+## [br]
+## @api private
 func _entry_to_snapshot(entry: Dictionary) -> Dictionary:
 	var handler: Callable = _variant_to_callable(GFVariantData.get_option_value(entry, "handler"))
 	return {
@@ -640,6 +823,9 @@ func _entry_to_snapshot(entry: Dictionary) -> Dictionary:
 	}
 
 
+## 创建基础调用结果并将 extra 字段交给共享结果辅助脚本合并。
+## [br]
+## @api private
 func _make_result(
 	ok: bool,
 	status: StringName,
@@ -657,6 +843,9 @@ func _make_result(
 	return result
 
 
+## 在事件容量启用时写入带递增序号和时间戳的注册表事件。
+## [br]
+## @api private
 func _record_event(
 	event_type: StringName,
 	request_type: StringName,
@@ -677,17 +866,26 @@ func _record_event(
 	_trim_events()
 
 
+## 从最旧一端移除事件，直到数量不超过 max_recent_events。
+## [br]
+## @api private
 func _trim_events() -> void:
 	while _events.size() > max_recent_events:
 		_events.pop_front()
 
 
+## 返回当前 sequence 并递增下一个序号。
+## [br]
+## @api private
 func _take_sequence() -> int:
 	var result: int = _next_sequence
 	_next_sequence += 1
 	return result
 
 
+## 仅当 Variant 值是 Callable 时返回该回调，否则返回空 Callable。
+## [br]
+## @api private
 func _variant_to_callable(value: Variant) -> Callable:
 	if value is Callable:
 		var callable: Callable = value

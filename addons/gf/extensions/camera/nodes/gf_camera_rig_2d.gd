@@ -12,9 +12,6 @@ class_name GFCameraRig2D
 extends Node2D
 
 
-const _GF_CAMERA_FINITE_MATH = preload("res://addons/gf/extensions/camera/core/gf_camera_finite_math.gd")
-
-
 # --- 信号 ---
 
 ## Rig 激活状态变化后发出。
@@ -30,6 +27,14 @@ signal active_changed(active: bool)
 ## [br]
 ## @param priority: 当前优先级。
 signal priority_changed(priority: int)
+
+
+# --- 常量 ---
+
+## 集中处理相机姿态中的有限数值检查与安全数学运算。
+## [br]
+## @api private
+const _GF_CAMERA_FINITE_MATH = preload("res://addons/gf/extensions/camera/core/gf_camera_finite_math.gd")
 
 
 # --- 导出变量 ---
@@ -59,19 +64,26 @@ signal priority_changed(priority: int)
 ## @api public
 @export_node_path("Node2D") var target_path: NodePath = NodePath("")
 
-## 位置偏移。
+## 位置偏移。默认沿世界坐标轴；启用 offset_follows_rotation 后沿基础姿态的旋转轴。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var offset: Vector2 = Vector2.ZERO
 
-## 偏移是否跟随目标旋转。
+## 是否用基础姿态旋转 offset。仅在存在目标且 use_target_rotation 为 true 时使用目标全局旋转，
+## 否则使用 Rig 全局旋转；rotation_degrees_offset 不参与位置偏移计算。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var offset_follows_rotation: bool = false
 
-## 是否读取目标旋转。
+## 是否以目标全局旋转替换 Rig 全局旋转；同时决定旋转跟随偏移使用的基础姿态。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 @export var use_target_rotation: bool = true
 
 ## 额外旋转偏移，单位度。
@@ -124,7 +136,14 @@ signal priority_changed(priority: int)
 
 # --- 私有变量 ---
 
+## 当前配置的自动注册分组名。
+## [br]
+## @api private
 var _group_name: StringName = &"gf_camera_rig_2d"
+
+## 当前已登记的分组名，未登记时为空。
+## [br]
+## @api private
 var _registered_group_name: StringName = &""
 
 
@@ -155,10 +174,14 @@ func get_target_node() -> Node2D:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.9.0
+## [br]
+## @param _camera: 接收姿态的 Camera2D；基础 Rig 不依赖该上下文，取景子类可据此读取实际 Viewport。
+## [br]
 ## @return 包含 position、rotation、zoom 和 rig 的字典。
 ## [br]
 ## @schema return: Dictionary，包含 position: Vector2、rotation: float、zoom: Vector2 与 rig: GFCameraRig2D。
-func get_camera_pose() -> Dictionary:
+func get_camera_pose(_camera: Camera2D = null) -> Dictionary:
 	var target: Node2D = get_target_node()
 	var base_position: Vector2 = _sanitize_vector2(global_position, Vector2.ZERO)
 	var base_rotation: float = _sanitize_float(global_rotation, 0.0)
@@ -170,7 +193,10 @@ func get_camera_pose() -> Dictionary:
 	var safe_offset: Vector2 = _sanitize_vector2(offset, Vector2.ZERO)
 	var effective_offset: Vector2 = safe_offset.rotated(base_rotation) if offset_follows_rotation else safe_offset
 	return {
-		"position": _sanitize_vector2(base_position + effective_offset, base_position),
+		"position": _sanitize_vector2(
+			base_position + effective_offset,
+			base_position
+		),
 		"rotation": _sanitize_float(
 			base_rotation + deg_to_rad(_sanitize_float(rotation_degrees_offset, 0.0)),
 			base_rotation
@@ -186,11 +212,15 @@ func get_camera_pose() -> Dictionary:
 ## [br]
 ## @since 8.0.0
 ## [br]
-## @return 不包含 Object 引用的姿态数据。
+## @param camera: 接收姿态的 Camera2D；传递给 get_camera_pose()。
 ## [br]
-## @schema return: Dictionary，包含 position、rotation、zoom、rig_path 和 rig_instance_id；Vector2 字段使用 GFVariantJsonCodec typed marker。
-func get_camera_pose_data() -> Dictionary:
-	var pose: Dictionary = get_camera_pose()
+## @return 不包含 Object 引用的姿态数据；派生 Rig 无法生成姿态时为空字典。
+## [br]
+## @schema return: Dictionary，成功包含 position、rotation、zoom、rig_path 和 rig_instance_id；Vector2 字段使用 GFVariantJsonCodec typed marker。派生 Rig 失败时为空字典。
+func get_camera_pose_data(camera: Camera2D = null) -> Dictionary:
+	var pose: Dictionary = get_camera_pose(camera)
+	if pose.is_empty():
+		return {}
 	var _rig_erased: bool = pose.erase("rig")
 	pose["rig_path"] = String(get_path()) if is_inside_tree() else ""
 	pose["rig_instance_id"] = get_instance_id()
@@ -216,11 +246,21 @@ func get_camera_scope_node() -> Node:
 ## [br]
 ## @return 可用时返回 true。
 func is_available() -> bool:
-	return active and is_inside_tree() and (target_path.is_empty() or get_target_node() != null)
+	return (
+		active
+		and is_inside_tree()
+		and (
+			target_path.is_empty()
+			or get_target_node() != null
+		)
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 更新配置的分组名并同步场景树登记。
+## [br]
+## @api private
 func _set_group_name(value: StringName) -> void:
 	if _group_name == value:
 		return
@@ -228,6 +268,9 @@ func _set_group_name(value: StringName) -> void:
 	_update_group_registration()
 
 
+## 根据当前配置将 Rig 加入对应分组并移除旧分组。
+## [br]
+## @api private
 func _update_group_registration() -> void:
 	if not is_inside_tree():
 		return
@@ -239,6 +282,9 @@ func _update_group_registration() -> void:
 		_registered_group_name = _group_name
 
 
+## 从当前已登记分组移除 Rig。
+## [br]
+## @api private
 func _unregister_group() -> void:
 	if _registered_group_name == &"":
 		return
@@ -246,6 +292,9 @@ func _unregister_group() -> void:
 	_registered_group_name = &""
 
 
+## 将节点值收窄为 Node2D，其他类型返回 null。
+## [br]
+## @api private
 func _get_node_2d_value(value: Variant) -> Node2D:
 	if value is Node2D:
 		var node: Node2D = value
@@ -253,9 +302,15 @@ func _get_node_2d_value(value: Variant) -> Node2D:
 	return null
 
 
+## 使用相机有限数值工具清理浮点数。
+## [br]
+## @api private
 func _sanitize_float(value: float, fallback: float) -> float:
 	return _GF_CAMERA_FINITE_MATH.sanitize_float(value, fallback)
 
 
+## 使用相机有限数值工具清理二维向量。
+## [br]
+## @api private
 func _sanitize_vector2(value: Vector2, fallback: Vector2) -> Vector2:
 	return _GF_CAMERA_FINITE_MATH.sanitize_vector2(value, fallback)

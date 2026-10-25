@@ -72,19 +72,63 @@ static func scan_script_paths(root_path: String = "res://", options: Dictionary 
 static func describe_script(target_script: Script, options: Dictionary = {}) -> Dictionary:
 	var report: Dictionary = _make_description_report(target_script)
 	if target_script == null:
-		_append_issue(report, "error", "invalid_script", "", "", "Script is null.")
+		_append_issue(
+			report,
+			"error",
+			"invalid_script",
+			"",
+			"",
+			"Script is null."
+		)
 		return _finalize_report(report)
 
-	var include_private_members: bool = GFVariantData.get_option_bool(options, "include_private_members", false)
-	if GFVariantData.get_option_bool(options, "include_constants", true):
-		report["constants"] = _describe_constants(target_script, options, include_private_members)
-	if GFVariantData.get_option_bool(options, "include_methods", true):
-		report["methods"] = _describe_method_records(target_script.get_script_method_list(), include_private_members)
-	if GFVariantData.get_option_bool(options, "include_properties", true):
-		report["properties"] = _describe_property_records(target_script.get_script_property_list(), include_private_members)
-	if GFVariantData.get_option_bool(options, "include_signals", true):
-		report["signals"] = _describe_signal_records(target_script.get_script_signal_list(), include_private_members)
-	if GFVariantData.get_option_bool(options, "include_base_chain", true):
+	var include_private_members: bool = GFVariantData.get_option_bool(
+		options,
+		"include_private_members",
+		false
+	)
+	if GFVariantData.get_option_bool(
+		options,
+		"include_constants",
+		true
+	):
+		report["constants"] = _describe_constants(
+			target_script,
+			options,
+			include_private_members
+		)
+	if GFVariantData.get_option_bool(
+		options,
+		"include_methods",
+		true
+	):
+		report["methods"] = _describe_method_records(
+			target_script.get_script_method_list(),
+			include_private_members
+		)
+	if GFVariantData.get_option_bool(
+		options,
+		"include_properties",
+		true
+	):
+		report["properties"] = _describe_property_records(
+			target_script.get_script_property_list(),
+			include_private_members
+		)
+	if GFVariantData.get_option_bool(
+		options,
+		"include_signals",
+		true
+	):
+		report["signals"] = _describe_signal_records(
+			target_script.get_script_signal_list(),
+			include_private_members
+		)
+	if GFVariantData.get_option_bool(
+		options,
+		"include_base_chain",
+		true
+	):
 		report["base_chain"] = _describe_base_chain(target_script, options)
 
 	return _finalize_report(report)
@@ -114,7 +158,14 @@ static func format_method_signature(method: Dictionary, options: Dictionary = {}
 	var report: Dictionary = _make_method_format_report(method)
 	var method_name: String = GFVariantData.get_option_string(method, "name").strip_edges()
 	if method_name.is_empty():
-		_append_issue(report, "error", "missing_method_name", "name", "", "Method metadata is missing a name.")
+		_append_issue(
+			report,
+			"error",
+			"missing_method_name",
+			"name",
+			"",
+			"Method metadata is missing a name."
+		)
 		return _finalize_report(report)
 
 	var normalized_method_name: String = _normalize_identifier(method_name, "method")
@@ -134,15 +185,40 @@ static func format_method_signature(method: Dictionary, options: Dictionary = {}
 	for index: int in range(args.size()):
 		var argument: Dictionary = GFVariantData.as_dictionary(args[index])
 		var _argument_appended: bool = argument_signatures.append(
-			_format_argument_signature(argument, index, args.size(), default_args, options)
+			_format_argument_signature(
+				argument,
+				index,
+				args.size(),
+				default_args,
+				options
+			)
 		)
 
-	var include_func_keyword: bool = GFVariantData.get_option_bool(options, "include_func_keyword", true)
-	var include_return_type: bool = GFVariantData.get_option_bool(options, "include_return_type", true)
+	var include_func_keyword: bool = GFVariantData.get_option_bool(
+		options,
+		"include_func_keyword",
+		true
+	)
+	var include_return_type: bool = GFVariantData.get_option_bool(
+		options,
+		"include_return_type",
+		true
+	)
 	var prefix: String = "func " if include_func_keyword else ""
-	var signature: String = "%s%s(%s)" % [prefix, normalized_method_name, ", ".join(argument_signatures)]
+	var signature: String = (
+		"%s%s(%s)"
+		% [
+			prefix,
+			normalized_method_name,
+			", ".join(argument_signatures),
+		]
+	)
 	var return_info: Dictionary = _get_method_return_info(method)
-	var return_type: int = GFVariantData.get_option_int(return_info, "type", TYPE_NIL)
+	var return_type: int = GFVariantData.get_option_int(
+		return_info,
+		"type",
+		TYPE_NIL
+	)
 	var return_type_name: String = _format_return_type_name(return_info, options)
 	if include_return_type and not return_type_name.is_empty():
 		signature += " -> %s" % return_type_name
@@ -182,10 +258,21 @@ static func format_method_stub(method: Dictionary, options: Dictionary = {}) -> 
 
 	var signature: String = GFVariantData.get_option_string(report, "signature")
 	if signature.is_empty():
-		_append_issue(report, "error", "missing_method_signature", "signature", "", "Method signature is empty.")
+		_append_issue(
+			report,
+			"error",
+			"missing_method_signature",
+			"signature",
+			"",
+			"Method signature is empty."
+		)
 		return _finalize_report(report)
 
-	var indent_text: String = GFVariantData.get_option_string(options, "indent", "\t")
+	var indent_text: String = GFVariantData.get_option_string(
+		options,
+		"indent",
+		"\t"
+	)
 	if indent_text.is_empty():
 		indent_text = "\t"
 
@@ -196,10 +283,17 @@ static func format_method_stub(method: Dictionary, options: Dictionary = {}) -> 
 		if body_line.is_empty():
 			var _empty_appended: bool = lines.append("")
 		else:
-			var _body_appended: bool = lines.append("%s%s" % [indent_text, body_line])
+			var _body_appended: bool = lines.append(
+				"%s%s"
+				% [indent_text, body_line]
+			)
 
 	var stub: String = "\n".join(lines)
-	if GFVariantData.get_option_bool(options, "include_trailing_newline", true):
+	if GFVariantData.get_option_bool(
+		options,
+		"include_trailing_newline",
+		true
+	):
 		stub += "\n"
 	report["stub"] = stub
 	return _finalize_report(report)
@@ -242,21 +336,68 @@ static func check_script_structure(
 	var description: Dictionary = describe_script(target_script, description_options)
 	var report: Dictionary = _make_check_report(target_script, description)
 	if target_script == null:
-		_append_issue(report, "error", "invalid_script", "", "", "Script is null.")
+		_append_issue(
+			report,
+			"error",
+			"invalid_script",
+			"",
+			"",
+			"Script is null."
+		)
 		return _finalize_report(report)
 
-	_check_base_script(report, target_script, structure)
-	_check_base_class(report, target_script, structure)
-	_check_can_instantiate(report, target_script, structure)
-	_check_required_records(report, "constant", "required_constants", GFVariantData.get_option_array(description, "constants"), structure)
-	_check_required_records(report, "method", "required_methods", GFVariantData.get_option_array(description, "methods"), structure)
-	_check_required_records(report, "property", "required_properties", GFVariantData.get_option_array(description, "properties"), structure)
-	_check_required_records(report, "signal", "required_signals", GFVariantData.get_option_array(description, "signals"), structure)
+	_check_base_script(
+		report,
+		target_script,
+		structure
+	)
+	_check_base_class(
+		report,
+		target_script,
+		structure
+	)
+	_check_can_instantiate(
+		report,
+		target_script,
+		structure
+	)
+	_check_required_records(
+		report,
+		"constant",
+		"required_constants",
+		GFVariantData.get_option_array(description, "constants"),
+		structure
+	)
+	_check_required_records(
+		report,
+		"method",
+		"required_methods",
+		GFVariantData.get_option_array(description, "methods"),
+		structure
+	)
+	_check_required_records(
+		report,
+		"property",
+		"required_properties",
+		GFVariantData.get_option_array(description, "properties"),
+		structure
+	)
+	_check_required_records(
+		report,
+		"signal",
+		"required_signals",
+		GFVariantData.get_option_array(description, "signals"),
+		structure
+	)
 	return _finalize_report(report)
 
 
 # --- 私有/辅助方法 ---
 
+## 创建脚本结构描述的默认报告，并填入目标脚本的身份信息。
+## [br]
+## @api private
+## [br]
 static func _make_description_report(target_script: Script) -> Dictionary:
 	return {
 		"ok": true,
@@ -275,9 +416,17 @@ static func _make_description_report(target_script: Script) -> Dictionary:
 	}
 
 
+## 以结构描述报告为基础创建一致性检查报告。
+## [br]
+## @api private
+## [br]
 static func _make_check_report(target_script: Script, description: Dictionary) -> Dictionary:
 	return {
-		"ok": GFVariantData.get_option_bool(description, "ok", true),
+		"ok": GFVariantData.get_option_bool(
+			description,
+			"ok",
+			true
+		),
 		"script_path": _get_script_path(target_script),
 		"description": description,
 		"counts": {},
@@ -286,6 +435,10 @@ static func _make_check_report(target_script: Script, description: Dictionary) -
 	}
 
 
+## 创建单个方法的格式化报告并预先记录参数数及返回类型索引。
+## [br]
+## @api private
+## [br]
 static func _make_method_format_report(method: Dictionary) -> Dictionary:
 	var return_info: Dictionary = _get_method_return_info(method)
 	return {
@@ -294,7 +447,11 @@ static func _make_method_format_report(method: Dictionary) -> Dictionary:
 		"signature": "",
 		"stub": "",
 		"argument_count": _get_method_arguments(method).size(),
-		"return_type": GFVariantData.get_option_int(return_info, "type", TYPE_NIL),
+		"return_type": GFVariantData.get_option_int(
+			return_info,
+			"type",
+			TYPE_NIL
+		),
 		"return_type_name": "",
 		"counts": {},
 		"issues": [],
@@ -302,6 +459,10 @@ static func _make_method_format_report(method: Dictionary) -> Dictionary:
 	}
 
 
+## 读取方法 `args` 数组；为空时兼容旧字段 `arguments`。
+## [br]
+## @api private
+## [br]
 static func _get_method_arguments(method: Dictionary) -> Array:
 	var args: Array = GFVariantData.get_option_array(method, "args")
 	if args.is_empty():
@@ -309,18 +470,30 @@ static func _get_method_arguments(method: Dictionary) -> Array:
 	return args
 
 
+## 优先读取完整 `return` 字典，否则从旧式分散字段组装返回类型信息。
+## [br]
+## @api private
+## [br]
 static func _get_method_return_info(method: Dictionary) -> Dictionary:
 	var return_info: Dictionary = GFVariantData.get_option_dictionary(method, "return")
 	if not return_info.is_empty():
 		return return_info
 	return {
-		"type": GFVariantData.get_option_int(method, "return_type", TYPE_NIL),
+		"type": GFVariantData.get_option_int(
+			method,
+			"return_type",
+			TYPE_NIL
+		),
 		"class_name": GFVariantData.get_option_string(method, "return_class_name"),
 		"hint": GFVariantData.get_option_int(method, "return_hint"),
 		"hint_string": GFVariantData.get_option_string(method, "return_hint_string"),
 	}
 
 
+## 格式化参数标识符、类型和尾部默认参数值。
+## [br]
+## @api private
+## [br]
 static func _format_argument_signature(
 	argument: Dictionary,
 	index: int,
@@ -335,7 +508,11 @@ static func _format_argument_signature(
 	var result: String = argument_name
 	var type_name: String = _format_type_name(
 		argument,
-		GFVariantData.get_option_bool(options, "include_variant_type_for_untyped", false)
+		GFVariantData.get_option_bool(
+			options,
+			"include_variant_type_for_untyped",
+			false
+		)
 	)
 	if not type_name.is_empty():
 		result += ": %s" % type_name
@@ -347,19 +524,43 @@ static func _format_argument_signature(
 	return result
 
 
+## 按选项决定无类型返回值是否显示为 void、Variant 或空字符串。
+## [br]
+## @api private
+## [br]
 static func _format_return_type_name(return_info: Dictionary, options: Dictionary) -> String:
-	var return_type: int = GFVariantData.get_option_int(return_info, "type", TYPE_NIL)
+	var return_type: int = GFVariantData.get_option_int(
+		return_info,
+		"type",
+		TYPE_NIL
+	)
 	if return_type == TYPE_NIL:
-		if GFVariantData.get_option_bool(options, "include_void_return", false):
+		if GFVariantData.get_option_bool(
+			options,
+			"include_void_return",
+			false
+		):
 			return "void"
-		if GFVariantData.get_option_bool(options, "include_variant_return", false):
+		if GFVariantData.get_option_bool(
+			options,
+			"include_variant_return",
+			false
+		):
 			return "Variant"
 		return ""
 	return _format_type_name(return_info, false)
 
 
+## 将反射类型信息转为 GDScript 类型文本，并处理 Object 与 typed Array。
+## [br]
+## @api private
+## [br]
 static func _format_type_name(type_info: Dictionary, include_variant_for_nil: bool) -> String:
-	var type_index: int = GFVariantData.get_option_int(type_info, "type", TYPE_NIL)
+	var type_index: int = GFVariantData.get_option_int(
+		type_info,
+		"type",
+		TYPE_NIL
+	)
 	if type_index == TYPE_NIL:
 		return "Variant" if include_variant_for_nil else ""
 	if type_index == TYPE_OBJECT:
@@ -373,12 +574,20 @@ static func _format_type_name(type_info: Dictionary, include_variant_for_nil: bo
 	return type_string(type_index)
 
 
+## 优先采用调用方提供的 stub 正文，否则生成默认返回语句或 pass。
+## [br]
+## @api private
+## [br]
 static func _get_method_stub_body_lines(report: Dictionary, options: Dictionary) -> PackedStringArray:
 	var explicit_body_lines: PackedStringArray = _to_packed_string_lines(GFVariantData.get_option_value(options, "body_lines"))
 	if not explicit_body_lines.is_empty():
 		return explicit_body_lines
 
-	var return_type: int = GFVariantData.get_option_int(report, "return_type", TYPE_NIL)
+	var return_type: int = GFVariantData.get_option_int(
+		report,
+		"return_type",
+		TYPE_NIL
+	)
 	var return_type_name: String = GFVariantData.get_option_string(report, "return_type_name")
 	var return_literal: String = _default_return_literal(return_type, return_type_name)
 	if not return_literal.is_empty():
@@ -386,6 +595,10 @@ static func _get_method_stub_body_lines(report: Dictionary, options: Dictionary)
 	return PackedStringArray(["pass"])
 
 
+## 为受支持的内置类型选择默认返回字面量；无返回值时返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _default_return_literal(return_type: int, return_type_name: String) -> String:
 	if return_type == TYPE_NIL or return_type_name == "void":
 		return ""
@@ -466,6 +679,10 @@ static func _default_return_literal(return_type: int, return_type_name: String) 
 			return "null"
 
 
+## 将常见 Variant 值转为 GDScript 字面量，其他类型回退到 var_to_str。
+## [br]
+## @api private
+## [br]
 static func _variant_literal(value: Variant) -> String:
 	if value == null:
 		return "null"
@@ -482,40 +699,60 @@ static func _variant_literal(value: Variant) -> String:
 			return "&\"%s\"" % GFVariantData.to_text(value).c_escape()
 		TYPE_VECTOR2:
 			var vector2: Vector2 = GFVariantData.to_vector2(value)
-			return "Vector2(%s, %s)" % [_float_literal(vector2.x), _float_literal(vector2.y)]
+			return (
+				"Vector2(%s, %s)"
+				% [_float_literal(vector2.x), _float_literal(vector2.y)]
+			)
 		TYPE_VECTOR3:
 			var vector3: Vector3 = GFVariantData.to_vector3(value)
-			return "Vector3(%s, %s, %s)" % [
-				_float_literal(vector3.x),
-				_float_literal(vector3.y),
-				_float_literal(vector3.z),
-			]
+			return (
+				"Vector3(%s, %s, %s)"
+				% [
+					_float_literal(vector3.x),
+					_float_literal(vector3.y),
+					_float_literal(vector3.z),
+				]
+			)
 		TYPE_VECTOR2I:
 			var vector2i: Vector2i = Vector2i.ZERO
 			if value is Vector2i:
 				vector2i = value
-			return "Vector2i(%d, %d)" % [vector2i.x, vector2i.y]
+			return (
+				"Vector2i(%d, %d)"
+				% [vector2i.x, vector2i.y]
+			)
 		TYPE_COLOR:
 			var color: Color = Color.WHITE
 			if value is Color:
 				color = value
-			return "Color(%s, %s, %s, %s)" % [
-				_float_literal(color.r),
-				_float_literal(color.g),
-				_float_literal(color.b),
-				_float_literal(color.a),
-			]
+			return (
+				"Color(%s, %s, %s, %s)"
+				% [
+					_float_literal(color.r),
+					_float_literal(color.g),
+					_float_literal(color.b),
+					_float_literal(color.a),
+				]
+			)
 		TYPE_NODE_PATH:
 			return "NodePath(\"%s\")" % GFVariantData.to_text(value).c_escape()
 		_:
 			return var_to_str(value)
 
 
+## 确保浮点数文本包含小数点，避免整数外观的浮点字面量丢失类型。
+## [br]
+## @api private
+## [br]
 static func _float_literal(value: float) -> String:
 	var text: String = str(value)
 	return text if text.contains(".") else text + ".0"
 
 
+## 将字符串、StringName 或数组中的各项转成逐行文本。
+## [br]
+## @api private
+## [br]
 static func _to_packed_string_lines(value: Variant) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	if value is PackedStringArray:
@@ -531,6 +768,10 @@ static func _to_packed_string_lines(value: Variant) -> PackedStringArray:
 	return result
 
 
+## 清理反射得到的参数名为非保留 GDScript 标识符，无法修复时使用回退值。
+## [br]
+## @api private
+## [br]
 static func _normalize_identifier(value: String, fallback: String) -> String:
 	var trimmed: String = value.strip_edges()
 	if _is_valid_identifier(trimmed) and not _is_gdscript_reserved_word(trimmed):
@@ -545,7 +786,11 @@ static func _normalize_identifier(value: String, fallback: String) -> String:
 		var is_letter: bool = code >= 97 and code <= 122
 		var is_digit: bool = code >= 48 and code <= 57
 		var is_underscore: bool = code == 95
-		if is_letter or is_digit or is_underscore:
+		if (
+			is_letter
+			or is_digit
+			or is_underscore
+		):
 			result += character
 			previous_was_separator = is_underscore
 		elif not previous_was_separator:
@@ -553,11 +798,19 @@ static func _normalize_identifier(value: String, fallback: String) -> String:
 			previous_was_separator = true
 
 	result = result.trim_prefix("_").trim_suffix("_")
-	if result.is_empty() or result.substr(0, 1).is_valid_int() or _is_gdscript_reserved_word(result):
+	if (
+		result.is_empty()
+		or result.substr(0, 1).is_valid_int()
+		or _is_gdscript_reserved_word(result)
+	):
 		return fallback
 	return result
 
 
+## 检查标识符是否以字母或下划线开头且后续只含 ASCII 字母、数字或下划线。
+## [br]
+## @api private
+## [br]
 static func _is_valid_identifier(value: String) -> bool:
 	if value.is_empty():
 		return false
@@ -570,22 +823,77 @@ static func _is_valid_identifier(value: String) -> bool:
 		if index == 0:
 			if not (is_letter or is_underscore):
 				return false
-		elif not (is_letter or is_digit or is_underscore):
+		elif not (
+			is_letter
+			or is_digit
+			or is_underscore
+		):
 			return false
 	return true
 
 
+## 判断文本是否命中本工具维护的 GDScript 保留字集合。
+## [br]
+## @api private
+## [br]
 static func _is_gdscript_reserved_word(value: String) -> bool:
 	match value.to_lower():
-		"and", "as", "assert", "await", "break", "breakpoint", "class", "class_name", "const", "continue", "elif", "else", "enum", "extends", "false", "for", "func", "if", "in", "is", "match", "not", "null", "or", "pass", "preload", "return", "self", "signal", "static", "super", "true", "var", "void", "while", "yield":
+		"and", \
+		"as", \
+		"assert", \
+		"await", \
+		"break", \
+		"breakpoint", \
+		"class", \
+		"class_name", \
+		"const", \
+		"continue", \
+		"elif", \
+		"else", \
+		"enum", \
+		"extends", \
+		"false", \
+		"for", \
+		"func", \
+		"if", \
+		"in", \
+		"is", \
+		"match", \
+		"not", \
+		"null", \
+		"or", \
+		"pass", \
+		"preload", \
+		"return", \
+		"self", \
+		"signal", \
+		"static", \
+		"super", \
+		"true", \
+		"var", \
+		"void", \
+		"while", \
+		"yield":
 			return true
 		_:
 			return false
 
 
-static func _describe_constants(target_script: Script, options: Dictionary, include_private_members: bool) -> Array[Dictionary]:
+## 从脚本常量映射生成排序后的常量记录，可选包含值并筛除私有名称。
+## [br]
+## @api private
+## [br]
+static func _describe_constants(
+	target_script: Script,
+	options: Dictionary,
+	include_private_members: bool
+) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
-	var include_constant_values: bool = GFVariantData.get_option_bool(options, "include_constant_values", false)
+	var include_constant_values: bool = GFVariantData.get_option_bool(
+		options,
+		"include_constant_values",
+		false
+	)
 	var constant_map: Dictionary = target_script.get_script_constant_map()
 	for constant_key: Variant in constant_map.keys():
 		var constant_name: String = GFVariantData.to_text(constant_key)
@@ -604,6 +912,10 @@ static func _describe_constants(target_script: Script, options: Dictionary, incl
 	return records
 
 
+## 整理反射方法的参数、标志和返回类型记录，并按名称排序。
+## [br]
+## @api private
+## [br]
 static func _describe_method_records(method_list: Array, include_private_members: bool) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	for method_value: Variant in method_list:
@@ -613,20 +925,30 @@ static func _describe_method_records(method_list: Array, include_private_members
 			continue
 		var args: Array = GFVariantData.get_option_array(method, "args")
 		var return_info: Dictionary = GFVariantData.get_option_dictionary(method, "return")
-		records.append({
-			"name": method_name,
-			"argument_count": args.size(),
-			"arguments": _describe_argument_records(args),
-			"flags": GFVariantData.get_option_int(method, "flags"),
-			"return_type": GFVariantData.get_option_int(return_info, "type", TYPE_NIL),
-			"return_class_name": GFVariantData.get_option_string(return_info, "class_name"),
-			"return_hint": GFVariantData.get_option_int(return_info, "hint"),
-			"return_hint_string": GFVariantData.get_option_string(return_info, "hint_string"),
-		})
+		records.append(
+			{
+				"name": method_name,
+				"argument_count": args.size(),
+				"arguments": _describe_argument_records(args),
+				"flags": GFVariantData.get_option_int(method, "flags"),
+				"return_type": GFVariantData.get_option_int(
+					return_info,
+					"type",
+					TYPE_NIL
+				),
+				"return_class_name": GFVariantData.get_option_string(return_info, "class_name"),
+				"return_hint": GFVariantData.get_option_int(return_info, "hint"),
+				"return_hint_string": GFVariantData.get_option_string(return_info, "hint_string"),
+			}
+		)
 	records.sort_custom(Callable(GFScriptStructureTools, "_compare_named_records"))
 	return records
 
 
+## 整理反射属性的类型、提示和 usage 字段，并按名称排序。
+## [br]
+## @api private
+## [br]
 static func _describe_property_records(property_list: Array, include_private_members: bool) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	for property_value: Variant in property_list:
@@ -634,18 +956,28 @@ static func _describe_property_records(property_list: Array, include_private_mem
 		var property_name: String = GFVariantData.get_option_string(property, "name")
 		if property_name.is_empty() or _should_skip_private_name(property_name, include_private_members):
 			continue
-		records.append({
-			"name": property_name,
-			"type": GFVariantData.get_option_int(property, "type", TYPE_NIL),
-			"class_name": GFVariantData.get_option_string(property, "class_name"),
-			"hint": GFVariantData.get_option_int(property, "hint"),
-			"hint_string": GFVariantData.get_option_string(property, "hint_string"),
-			"usage": GFVariantData.get_option_int(property, "usage"),
-		})
+		records.append(
+			{
+				"name": property_name,
+				"type": GFVariantData.get_option_int(
+					property,
+					"type",
+					TYPE_NIL
+				),
+				"class_name": GFVariantData.get_option_string(property, "class_name"),
+				"hint": GFVariantData.get_option_int(property, "hint"),
+				"hint_string": GFVariantData.get_option_string(property, "hint_string"),
+				"usage": GFVariantData.get_option_int(property, "usage"),
+			}
+		)
 	records.sort_custom(Callable(GFScriptStructureTools, "_compare_named_records"))
 	return records
 
 
+## 整理反射信号的参数和标志字段，并按名称排序。
+## [br]
+## @api private
+## [br]
 static func _describe_signal_records(signal_list: Array, include_private_members: bool) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	for signal_value: Variant in signal_list:
@@ -654,53 +986,89 @@ static func _describe_signal_records(signal_list: Array, include_private_members
 		if signal_name.is_empty() or _should_skip_private_name(signal_name, include_private_members):
 			continue
 		var args: Array = GFVariantData.get_option_array(signal_record, "args")
-		records.append({
-			"name": signal_name,
-			"argument_count": args.size(),
-			"arguments": _describe_argument_records(args),
-			"flags": GFVariantData.get_option_int(signal_record, "flags"),
-		})
+		records.append(
+			{
+				"name": signal_name,
+				"argument_count": args.size(),
+				"arguments": _describe_argument_records(args),
+				"flags": GFVariantData.get_option_int(signal_record, "flags"),
+			}
+		)
 	records.sort_custom(Callable(GFScriptStructureTools, "_compare_named_records"))
 	return records
 
 
+## 按原顺序将反射参数转换为含索引和类型提示字段的记录。
+## [br]
+## @api private
+## [br]
 static func _describe_argument_records(args: Array) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	for index: int in range(args.size()):
 		var argument: Dictionary = GFVariantData.as_dictionary(args[index])
-		records.append({
-			"name": GFVariantData.get_option_string(argument, "name"),
-			"index": index,
-			"type": GFVariantData.get_option_int(argument, "type", TYPE_NIL),
-			"class_name": GFVariantData.get_option_string(argument, "class_name"),
-			"hint": GFVariantData.get_option_int(argument, "hint"),
-			"hint_string": GFVariantData.get_option_string(argument, "hint_string"),
-			"usage": GFVariantData.get_option_int(argument, "usage"),
-		})
+		records.append(
+			{
+				"name": GFVariantData.get_option_string(argument, "name"),
+				"index": index,
+				"type": GFVariantData.get_option_int(
+					argument,
+					"type",
+					TYPE_NIL
+				),
+				"class_name": GFVariantData.get_option_string(argument, "class_name"),
+				"hint": GFVariantData.get_option_int(argument, "hint"),
+				"hint_string": GFVariantData.get_option_string(argument, "hint_string"),
+				"usage": GFVariantData.get_option_int(argument, "usage"),
+			}
+		)
 	return records
 
 
+## 从目标脚本开始记录基脚本链及深度；非正上限表示遍历完整链。
+## [br]
+## @api private
+## [br]
 static func _describe_base_chain(target_script: Script, options: Dictionary) -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
 	var max_depth: int = maxi(
-		GFVariantData.get_option_int(options, "max_base_chain_depth", DEFAULT_MAX_BASE_CHAIN_DEPTH),
+		GFVariantData.get_option_int(
+			options,
+			"max_base_chain_depth",
+			DEFAULT_MAX_BASE_CHAIN_DEPTH
+		),
 		0
 	)
 	var current: Script = target_script
 	var depth: int = 0
-	while current != null and (max_depth <= 0 or depth < max_depth):
-		records.append({
-			"path": _get_script_path(current),
-			"global_name": _get_script_global_name(current),
-			"instance_base_type": _get_script_instance_base_type(current),
-			"depth": depth,
-		})
+	while (
+		current != null
+		and (
+			max_depth <= 0
+			or depth < max_depth
+		)
+	):
+		records.append(
+			{
+				"path": _get_script_path(current),
+				"global_name": _get_script_global_name(current),
+				"instance_base_type": _get_script_instance_base_type(current),
+				"depth": depth,
+			}
+		)
 		current = current.get_base_script()
 		depth += 1
 	return records
 
 
-static func _check_base_script(report: Dictionary, target_script: Script, structure: Dictionary) -> void:
+## 仅在期望值为 Script 时检查目标脚本是否继承该脚本。
+## [br]
+## @api private
+## [br]
+static func _check_base_script(
+	report: Dictionary,
+	target_script: Script,
+	structure: Dictionary
+) -> void:
 	var expected_value: Variant = GFVariantData.get_option_value(structure, "base_script")
 	if not (expected_value is Script):
 		return
@@ -716,7 +1084,15 @@ static func _check_base_script(report: Dictionary, target_script: Script, struct
 		)
 
 
-static func _check_base_class(report: Dictionary, target_script: Script, structure: Dictionary) -> void:
+## 若声明了非空 base_class 要求，则核对脚本实例基类名称。
+## [br]
+## @api private
+## [br]
+static func _check_base_class(
+	report: Dictionary,
+	target_script: Script,
+	structure: Dictionary
+) -> void:
 	if not structure.has("base_class") and not structure.has(&"base_class"):
 		return
 	var expected_base_class: String = GFVariantData.get_option_string(structure, "base_class")
@@ -730,11 +1106,20 @@ static func _check_base_class(report: Dictionary, target_script: Script, structu
 			"base_class_mismatch",
 			"base_class",
 			expected_base_class,
-			"Script instance base type is %s, expected %s." % [actual_base_class, expected_base_class]
+			"Script instance base type is %s, expected %s."
+			% [actual_base_class, expected_base_class]
 		)
 
 
-static func _check_can_instantiate(report: Dictionary, target_script: Script, structure: Dictionary) -> void:
+## 仅在提供 can_instantiate 要求时比较脚本实例化能力。
+## [br]
+## @api private
+## [br]
+static func _check_can_instantiate(
+	report: Dictionary,
+	target_script: Script,
+	structure: Dictionary
+) -> void:
 	if not structure.has("can_instantiate") and not structure.has(&"can_instantiate"):
 		return
 	var expected_can_instantiate: bool = GFVariantData.get_option_bool(structure, "can_instantiate")
@@ -750,6 +1135,10 @@ static func _check_can_instantiate(report: Dictionary, target_script: Script, st
 	)
 
 
+## 查找各类必需成员，报告空名称或缺失项并继续检查找到的记录约束。
+## [br]
+## @api private
+## [br]
 static func _check_required_records(
 	report: Dictionary,
 	record_kind: String,
@@ -779,12 +1168,23 @@ static func _check_required_records(
 				"missing_%s" % record_kind,
 				structure_key,
 				required_name,
-				"Required %s '%s' is missing." % [record_kind, required_name]
+				"Required %s '%s' is missing."
+				% [record_kind, required_name]
 			)
 			continue
-		_check_record_constraints(report, record_kind, structure_key, record, requirement)
+		_check_record_constraints(
+			report,
+			record_kind,
+			structure_key,
+			record,
+			requirement
+		)
 
 
+## 对成员记录核对指定类型、类名和 usage，并继续核验参数数量。
+## [br]
+## @api private
+## [br]
 static func _check_record_constraints(
 	report: Dictionary,
 	record_kind: String,
@@ -793,8 +1193,16 @@ static func _check_record_constraints(
 	requirement: Dictionary
 ) -> void:
 	if requirement.has("type") or requirement.has(&"type"):
-		var expected_type: int = GFVariantData.get_option_int(requirement, "type", TYPE_NIL)
-		var actual_type: int = GFVariantData.get_option_int(record, "type", TYPE_NIL)
+		var expected_type: int = GFVariantData.get_option_int(
+			requirement,
+			"type",
+			TYPE_NIL
+		)
+		var actual_type: int = GFVariantData.get_option_int(
+			record,
+			"type",
+			TYPE_NIL
+		)
 		if actual_type != expected_type:
 			_append_issue(
 				report,
@@ -802,7 +1210,12 @@ static func _check_record_constraints(
 				"%s_type_mismatch" % record_kind,
 				structure_key,
 				GFVariantData.get_option_string(record, "name"),
-				"%s type is %s, expected %s." % [record_kind.capitalize(), actual_type, expected_type]
+				"%s type is %s, expected %s."
+				% [
+					record_kind.capitalize(),
+					actual_type,
+					expected_type,
+				]
 			)
 	if requirement.has("class_name") or requirement.has(&"class_name"):
 		var expected_class_name: String = GFVariantData.get_option_string(requirement, "class_name")
@@ -814,7 +1227,12 @@ static func _check_record_constraints(
 				"%s_class_name_mismatch" % record_kind,
 				structure_key,
 				GFVariantData.get_option_string(record, "name"),
-				"%s class_name is '%s', expected '%s'." % [record_kind.capitalize(), actual_class_name, expected_class_name]
+				"%s class_name is '%s', expected '%s'."
+				% [
+					record_kind.capitalize(),
+					actual_class_name,
+					expected_class_name,
+				]
 			)
 	if requirement.has("usage") or requirement.has(&"usage"):
 		var expected_usage: int = GFVariantData.get_option_int(requirement, "usage")
@@ -826,11 +1244,26 @@ static func _check_record_constraints(
 				"%s_usage_mismatch" % record_kind,
 				structure_key,
 				GFVariantData.get_option_string(record, "name"),
-				"%s usage is %s, expected %s." % [record_kind.capitalize(), actual_usage, expected_usage]
+				"%s usage is %s, expected %s."
+				% [
+					record_kind.capitalize(),
+					actual_usage,
+					expected_usage,
+				]
 			)
-	_check_argument_constraints(report, record_kind, structure_key, record, requirement)
+	_check_argument_constraints(
+		report,
+		record_kind,
+		structure_key,
+		record,
+		requirement
+	)
 
 
+## 核验要求中给出的精确参数数或最小参数数。
+## [br]
+## @api private
+## [br]
 static func _check_argument_constraints(
 	report: Dictionary,
 	record_kind: String,
@@ -848,7 +1281,12 @@ static func _check_argument_constraints(
 				"%s_argument_count_mismatch" % record_kind,
 				structure_key,
 				GFVariantData.get_option_string(record, "name"),
-				"%s argument count is %s, expected %s." % [record_kind.capitalize(), actual_count, expected_count]
+				"%s argument count is %s, expected %s."
+				% [
+					record_kind.capitalize(),
+					actual_count,
+					expected_count,
+				]
 			)
 	if requirement.has("min_argument_count") or requirement.has(&"min_argument_count"):
 		var expected_min_count: int = GFVariantData.get_option_int(requirement, "min_argument_count")
@@ -860,12 +1298,25 @@ static func _check_argument_constraints(
 				"%s_min_argument_count_mismatch" % record_kind,
 				structure_key,
 				GFVariantData.get_option_string(record, "name"),
-				"%s argument count is %s, expected at least %s." % [record_kind.capitalize(), actual_min_count, expected_min_count]
+				"%s argument count is %s, expected at least %s."
+				% [
+					record_kind.capitalize(),
+					actual_min_count,
+					expected_min_count,
+				]
 			)
 
 
+## 将数组、PackedStringArray 或单个文本要求值统一转换成 Array。
+## [br]
+## @api private
+## [br]
 static func _get_requirement_list(structure: Dictionary, key: String) -> Array:
-	var value: Variant = GFVariantData.get_option_value(structure, key, [])
+	var value: Variant = GFVariantData.get_option_value(
+		structure,
+		key,
+		[]
+	)
 	if value is PackedStringArray:
 		var names: Array = []
 		for item: String in value:
@@ -879,15 +1330,21 @@ static func _get_requirement_list(structure: Dictionary, key: String) -> Array:
 	return []
 
 
+## 保留 Dictionary 要求对象；其他值转换为只含 name 的要求字典。
+## [br]
+## @api private
+## [br]
 static func _normalize_requirement(value: Variant) -> Dictionary:
 	if value is Dictionary:
 		var requirement: Dictionary = value
 		return requirement
-	return {
-		"name": GFVariantData.to_text(value),
-	}
+	return { "name": GFVariantData.to_text(value), }
 
 
+## 在记录数组中返回首个名称匹配项；未找到时返回空字典。
+## [br]
+## @api private
+## [br]
 static func _find_named_record(records: Array, required_name: String) -> Dictionary:
 	for record_value: Variant in records:
 		var record: Dictionary = GFVariantData.as_dictionary(record_value)
@@ -896,6 +1353,10 @@ static func _find_named_record(records: Array, required_name: String) -> Diction
 	return {}
 
 
+## 向报告问题列表追加包含级别、类别、字段、成员名和消息的记录。
+## [br]
+## @api private
+## [br]
 static func _append_issue(
 	report: Dictionary,
 	severity: String,
@@ -905,16 +1366,22 @@ static func _append_issue(
 	message: String
 ) -> void:
 	var issues: Array = GFVariantData.get_option_array(report, "issues")
-	issues.append({
-		"severity": severity,
-		"kind": kind,
-		"field": field,
-		"member_name": member_name,
-		"message": message,
-	})
+	issues.append(
+		{
+			"severity": severity,
+			"kind": kind,
+			"field": field,
+			"member_name": member_name,
+			"message": message,
+		}
+	)
 	report["issues"] = issues
 
 
+## 汇总问题级别和成员数量，更新报告 ok 标记及摘要文本。
+## [br]
+## @api private
+## [br]
 static func _finalize_report(report: Dictionary) -> Dictionary:
 	var issues: Array = GFVariantData.get_option_array(report, "issues")
 	var error_count: int = 0
@@ -938,15 +1405,30 @@ static func _finalize_report(report: Dictionary) -> Dictionary:
 	if report.has("signals"):
 		counts["signal_count"] = GFVariantData.get_option_array(report, "signals").size()
 	report["counts"] = counts
-	report["ok"] = GFVariantData.get_option_bool(report, "ok", true) and error_count == 0
-	report["summary"] = "ok" if GFVariantData.get_option_bool(report, "ok") else "issues=%s errors=%s warnings=%s" % [
-		issues.size(),
-		error_count,
-		warning_count,
-	]
+	report["ok"] = GFVariantData.get_option_bool(
+		report,
+		"ok",
+		true
+	) and error_count == 0
+	report["summary"] = (
+		"ok"
+		if GFVariantData.get_option_bool(report, "ok")
+		else (
+			"issues=%s errors=%s warnings=%s"
+			% [
+				issues.size(),
+				error_count,
+				warning_count,
+			]
+		)
+	)
 	return report
 
 
+## 按目录深度及路径字典序排序路径，并转回 PackedStringArray。
+## [br]
+## @api private
+## [br]
 static func _sort_paths_by_depth(paths: PackedStringArray) -> PackedStringArray:
 	var path_array: Array[String] = []
 	for path: String in paths:
@@ -958,6 +1440,10 @@ static func _sort_paths_by_depth(paths: PackedStringArray) -> PackedStringArray:
 	return result
 
 
+## 先比较路径中的斜线数量，相同深度时按字典序比较。
+## [br]
+## @api private
+## [br]
 static func _compare_paths_by_depth(left: String, right: String) -> bool:
 	var left_depth: int = left.count("/")
 	var right_depth: int = right.count("/")
@@ -966,10 +1452,18 @@ static func _compare_paths_by_depth(left: String, right: String) -> bool:
 	return left_depth < right_depth
 
 
+## 按记录 name 字段升序比较两个成员记录。
+## [br]
+## @api private
+## [br]
 static func _compare_named_records(left: Dictionary, right: Dictionary) -> bool:
 	return GFVariantData.get_option_string(left, "name") < GFVariantData.get_option_string(right, "name")
 
 
+## 沿候选脚本的基脚本链按对象身份查找期望脚本。
+## [br]
+## @api private
+## [br]
 static func _script_extends_or_equals(candidate: Script, expected: Script) -> bool:
 	if candidate == null or expected == null:
 		return false
@@ -981,12 +1475,20 @@ static func _script_extends_or_equals(candidate: Script, expected: Script) -> bo
 	return false
 
 
+## 返回脚本资源路径；目标脚本为空时返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _get_script_path(target_script: Script) -> String:
 	if target_script == null:
 		return ""
 	return target_script.resource_path
 
 
+## 在目标脚本支持 get_global_name 时读取全局类名，否则返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _get_script_global_name(target_script: Script) -> String:
 	if target_script == null:
 		return ""
@@ -995,11 +1497,19 @@ static func _get_script_global_name(target_script: Script) -> String:
 	return ""
 
 
+## 返回脚本声明的实例基类类型；目标脚本为空时返回空字符串。
+## [br]
+## @api private
+## [br]
 static func _get_script_instance_base_type(target_script: Script) -> String:
 	if target_script == null:
 		return ""
 	return target_script.get_instance_base_type()
 
 
+## 仅在未请求私有成员时跳过以下划线开头的成员名称。
+## [br]
+## @api private
+## [br]
 static func _should_skip_private_name(member_name: String, include_private_members: bool) -> bool:
 	return not include_private_members and member_name.begins_with("_")

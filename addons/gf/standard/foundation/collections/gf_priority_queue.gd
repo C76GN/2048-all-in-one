@@ -28,9 +28,24 @@ var high_priority_first: bool = true:
 
 # --- 私有变量 ---
 
+## 按二叉堆顺序保存 value、priority、order 和插入序号。
+## [br]
+## @api private
 var _entries: Array[Dictionary] = []
+
+## 普通同优先级条目使用的下一个顺序值。
+## [br]
+## @api private
 var _next_order: int = 0
+
+## front 条目使用的递减顺序值。
+## [br]
+## @api private
 var _next_front_order: int = 0
+
+## 同优先级且同 order 时使用的入队序号。
+## [br]
+## @api private
 var _next_insertion_sequence: int = 0
 
 
@@ -73,7 +88,11 @@ static func from_array(
 	if priority_queue == null:
 		return null
 	for value: Variant in values:
-		var _push_result: Variant = priority_queue.call("push", value, priority)
+		var _push_result: Variant = priority_queue.call(
+			"push",
+			value,
+			priority
+		)
 	return priority_queue
 
 
@@ -88,16 +107,26 @@ static func from_array(
 ## @param priority: 数值优先级。
 ## [br]
 ## @param front: 为 true 时会排在相同 priority 的既有元素之前。
+## 显式负 order 和 int 下界也遵守该规则；多次 front 操作以后执行者优先。
 ## [br]
 ## @return priority 有限并成功入队时返回 true。
 ## [br]
 ## @schema value: Variant queue value.
-func push(value: Variant, priority: float = 0.0, front: bool = false) -> bool:
+func push(
+	value: Variant,
+	priority: float = 0.0,
+	front: bool = false
+) -> bool:
 	if not is_finite(priority):
 		return false
 	_reset_order_if_empty()
 	var order: int = _make_order(front)
-	_push_entry(value, priority, order)
+	_push_entry(
+		value,
+		priority,
+		order,
+		front
+	)
 	return true
 
 
@@ -112,16 +141,25 @@ func push(value: Variant, priority: float = 0.0, front: bool = false) -> bool:
 ## @param priority: 数值优先级。
 ## [br]
 ## @param order: 相同 priority 下的稳定排序值，数值越小越先弹出。
-## 相同 priority 和 order 的条目按本次队列实例中的入队先后保持稳定。
+## 相同 priority 和 order 的显式条目按本次队列实例中的入队先后保持稳定；front 操作优先于既有条目。
 ## [br]
 ## @return priority 有限并成功入队时返回 true。
 ## [br]
 ## @schema value: Variant queue value.
-func push_with_order(value: Variant, priority: float = 0.0, order: int = 0) -> bool:
+func push_with_order(
+	value: Variant,
+	priority: float = 0.0,
+	order: int = 0
+) -> bool:
 	if not is_finite(priority):
 		return false
 	_reset_order_if_empty()
-	_push_entry(value, priority, order)
+	_next_front_order = mini(_next_front_order, order)
+	_push_entry(
+		value,
+		priority,
+		order
+	)
 	return true
 
 
@@ -143,7 +181,11 @@ func pop(default_value: Variant = null) -> Variant:
 		return default_value
 	var entry: Dictionary = _pop_entry_from(_entries)
 	_reset_order_if_empty()
-	return GFVariantData.get_option_value(entry, "value", default_value)
+	return GFVariantData.get_option_value(
+		entry,
+		"value",
+		default_value
+	)
 
 
 ## 读取当前最高优先级值但不移除。
@@ -162,7 +204,11 @@ func pop(default_value: Variant = null) -> Variant:
 func peek(default_value: Variant = null) -> Variant:
 	if _entries.is_empty():
 		return default_value
-	return GFVariantData.get_option_value(_entries[0], "value", default_value)
+	return GFVariantData.get_option_value(
+		_entries[0],
+		"value",
+		default_value
+	)
 
 
 ## 读取当前最高优先级。
@@ -177,7 +223,11 @@ func peek(default_value: Variant = null) -> Variant:
 func peek_priority(default_value: float = 0.0) -> float:
 	if _entries.is_empty():
 		return default_value
-	return GFVariantData.get_option_float(_entries[0], "priority", default_value)
+	return GFVariantData.get_option_float(
+		_entries[0],
+		"priority",
+		default_value
+	)
 
 
 ## 移除第一个等于 value 的队列值。
@@ -193,7 +243,13 @@ func peek_priority(default_value: float = 0.0) -> float:
 ## @schema value: Variant queue value.
 func remove_value(value: Variant) -> bool:
 	for index: int in range(_entries.size()):
-		if _values_equal(GFVariantData.get_option_value(_entries[index], "value"), value):
+		if _values_equal(
+			GFVariantData.get_option_value(
+				_entries[index],
+				"value"
+			),
+			value
+		):
 			_remove_entry_at(index)
 			_reset_order_if_empty()
 			return true
@@ -213,8 +269,18 @@ func remove_value(value: Variant) -> bool:
 ## @schema value: Variant queue value.
 func remove_all(value: Variant) -> int:
 	var removed_count: int = 0
-	for index: int in range(_entries.size() - 1, -1, -1):
-		if _values_equal(GFVariantData.get_option_value(_entries[index], "value"), value):
+	for index: int in range(
+		_entries.size() - 1,
+		-1,
+		-1
+	):
+		if _values_equal(
+			GFVariantData.get_option_value(
+				_entries[index],
+				"value"
+			),
+			value
+		):
 			_entries.remove_at(index)
 			removed_count += 1
 	if removed_count > 0:
@@ -236,7 +302,10 @@ func remove_all(value: Variant) -> int:
 ## @schema value: Variant queue value.
 func has_value(value: Variant) -> bool:
 	for entry: Dictionary in _entries:
-		if _values_equal(GFVariantData.get_option_value(entry, "value"), value):
+		if _values_equal(
+			GFVariantData.get_option_value(entry, "value"),
+			value
+		):
 			return true
 	return false
 
@@ -256,14 +325,27 @@ func has_value(value: Variant) -> bool:
 ## @return 找到并更新时返回 true。
 ## [br]
 ## @schema value: Variant queue value.
-func set_priority(value: Variant, priority: float, front: bool = false) -> bool:
+func set_priority(
+	value: Variant,
+	priority: float,
+	front: bool = false
+) -> bool:
 	if not is_finite(priority):
 		return false
 	for index: int in range(_entries.size()):
-		if _values_equal(GFVariantData.get_option_value(_entries[index], "value"), value):
+		if _values_equal(
+			GFVariantData.get_option_value(
+				_entries[index],
+				"value"
+			),
+			value
+		):
 			_entries[index]["priority"] = priority
 			if front:
 				_entries[index]["order"] = _make_order(true)
+				_entries[index]["front"] = true
+				_entries[index]["insertion_sequence"] = _next_insertion_sequence
+				_next_insertion_sequence += 1
 			_heapify()
 			return true
 	return false
@@ -341,11 +423,13 @@ func to_entry_array(deep: bool = false) -> Array[Dictionary]:
 	while not entries.is_empty():
 		var entry: Dictionary = _pop_entry_from(entries)
 		var value: Variant = GFVariantData.get_option_value(entry, "value")
-		result.append({
-			"value": GFVariantData.duplicate_variant(value) if deep else value,
-			"priority": GFVariantData.get_option_float(entry, "priority"),
-			"order": GFVariantData.get_option_int(entry, "order"),
-		})
+		result.append(
+			{
+				"value": GFVariantData.duplicate_variant(value) if deep else value,
+				"priority": GFVariantData.get_option_float(entry, "priority"),
+				"order": GFVariantData.get_option_int(entry, "order"),
+			}
+		)
 	return result
 
 
@@ -364,7 +448,10 @@ func duplicate_priority_queue(deep: bool = false) -> RefCounted:
 	var priority_queue: RefCounted = _new_queue_instance(high_priority_first)
 	if priority_queue == null:
 		return null
-	priority_queue.set("_entries", _duplicate_entries(deep))
+	priority_queue.set(
+		"_entries",
+		_duplicate_entries(deep)
+	)
 	priority_queue.set("_next_order", _next_order)
 	priority_queue.set("_next_front_order", _next_front_order)
 	priority_queue.set("_next_insertion_sequence", _next_insertion_sequence)
@@ -390,26 +477,44 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 为 front 条目分配低于已接纳显式 order 的顺序值；int 下界保持饱和并由 front 入队序打破平局。
+## [br]
+## @api private
 func _make_order(front: bool) -> int:
 	if front:
-		_next_front_order -= 1
+		if _next_front_order > -9223372036854775807 - 1:
+			_next_front_order -= 1
 		return _next_front_order
 	var order: int = _next_order
 	_next_order += 1
 	return order
 
 
-func _push_entry(value: Variant, priority: float, order: int) -> void:
-	_entries.append({
-		"value": value,
-		"priority": priority,
-		"order": order,
-		"insertion_sequence": _next_insertion_sequence,
-	})
+## 追加完整堆条目、分配入队序号并向上恢复堆序。
+## [br]
+## @api private
+func _push_entry(
+	value: Variant,
+	priority: float,
+	order: int,
+	front: bool = false
+) -> void:
+	_entries.append(
+		{
+			"value": value,
+			"priority": priority,
+			"order": order,
+			"front": front,
+			"insertion_sequence": _next_insertion_sequence,
+		}
+	)
 	_next_insertion_sequence += 1
 	_sift_up(_entries.size() - 1)
 
 
+## 队列变空时重置稳定排序使用的三个序号计数器。
+## [br]
+## @api private
 func _reset_order_if_empty() -> void:
 	if not _entries.is_empty():
 		return
@@ -418,31 +523,53 @@ func _reset_order_if_empty() -> void:
 	_next_insertion_sequence = 0
 
 
+## 从最后一个非叶节点开始向下调整，重建整个堆。
+## [br]
+## @api private
 func _heapify() -> void:
 	var start_index: int = floori(float(_entries.size()) / 2.0) - 1
-	for index: int in range(start_index, -1, -1):
+	for index: int in range(
+		start_index,
+		-1,
+		-1
+	):
 		_sift_down(index)
 
 
+## 将指定条目沿父节点方向移动，直到满足堆序。
+## [br]
+## @api private
 func _sift_up(index: int) -> void:
 	var current_index: int = index
 	while current_index > 0:
 		var parent_index: int = floori(float(current_index - 1) / 2.0)
-		if not _entry_is_before(_entries[current_index], _entries[parent_index]):
+		if not _entry_is_before(
+			_entries[current_index],
+			_entries[parent_index]
+		):
 			return
 		_swap_entries(current_index, parent_index)
 		current_index = parent_index
 
 
+## 将指定条目沿子节点方向移动，直到满足堆序。
+## [br]
+## @api private
 func _sift_down(index: int) -> void:
 	var current_index: int = index
 	while true:
 		var left_index: int = current_index * 2 + 1
 		var right_index: int = left_index + 1
 		var best_index: int = current_index
-		if left_index < _entries.size() and _entry_is_before(_entries[left_index], _entries[best_index]):
+		if left_index < _entries.size() and _entry_is_before(
+			_entries[left_index],
+			_entries[best_index]
+		):
 			best_index = left_index
-		if right_index < _entries.size() and _entry_is_before(_entries[right_index], _entries[best_index]):
+		if right_index < _entries.size() and _entry_is_before(
+			_entries[right_index],
+			_entries[best_index]
+		):
 			best_index = right_index
 		if best_index == current_index:
 			return
@@ -450,6 +577,9 @@ func _sift_down(index: int) -> void:
 		current_index = best_index
 
 
+## 移除指定堆索引，并对替换到该位置的条目恢复堆序。
+## [br]
+## @api private
 func _remove_entry_at(index: int) -> void:
 	if index < 0 or index >= _entries.size():
 		return
@@ -463,6 +593,9 @@ func _remove_entry_at(index: int) -> void:
 	_sift_up(index)
 
 
+## 从传入堆数组弹出根条目，并调整数组使根仍符合优先顺序。
+## [br]
+## @api private
 func _pop_entry_from(entries: Array[Dictionary]) -> Dictionary:
 	if entries.is_empty():
 		return {}
@@ -477,15 +610,24 @@ func _pop_entry_from(entries: Array[Dictionary]) -> Dictionary:
 	return entry
 
 
+## 在传入的堆数组中向下调整条目。
+## [br]
+## @api private
 func _sift_down_entries(entries: Array[Dictionary], index: int) -> void:
 	var current_index: int = index
 	while true:
 		var left_index: int = current_index * 2 + 1
 		var right_index: int = left_index + 1
 		var best_index: int = current_index
-		if left_index < entries.size() and _entry_is_before(entries[left_index], entries[best_index]):
+		if left_index < entries.size() and _entry_is_before(
+			entries[left_index],
+			entries[best_index]
+		):
 			best_index = left_index
-		if right_index < entries.size() and _entry_is_before(entries[right_index], entries[best_index]):
+		if right_index < entries.size() and _entry_is_before(
+			entries[right_index],
+			entries[best_index]
+		):
 			best_index = right_index
 		if best_index == current_index:
 			return
@@ -495,6 +637,9 @@ func _sift_down_entries(entries: Array[Dictionary], index: int) -> void:
 		current_index = best_index
 
 
+## 依次比较 priority 和 order；饱和下界的 front 优先且后插先出，其余相同键保持入队顺序。
+## [br]
+## @api private
 func _entry_is_before(left: Dictionary, right: Dictionary) -> bool:
 	var left_priority: float = GFVariantData.get_option_float(left, "priority")
 	var right_priority: float = GFVariantData.get_option_float(right, "priority")
@@ -506,37 +651,55 @@ func _entry_is_before(left: Dictionary, right: Dictionary) -> bool:
 	var right_order: int = GFVariantData.get_option_int(right, "order")
 	if left_order != right_order:
 		return left_order < right_order
-	return (
-		GFVariantData.get_option_int(left, "insertion_sequence")
-		< GFVariantData.get_option_int(right, "insertion_sequence")
-	)
+	var left_front: bool = GFVariantData.get_option_bool(left, "front")
+	var right_front: bool = GFVariantData.get_option_bool(right, "front")
+	if left_front != right_front:
+		return left_front
+	if left_front:
+		return (GFVariantData.get_option_int(left, "insertion_sequence") > GFVariantData.get_option_int(right, "insertion_sequence"))
+	return (GFVariantData.get_option_int(left, "insertion_sequence") < GFVariantData.get_option_int(right, "insertion_sequence"))
 
 
+## 交换堆数组中两个索引的条目。
+## [br]
+## @api private
 func _swap_entries(left_index: int, right_index: int) -> void:
 	var temporary: Dictionary = _entries[left_index]
 	_entries[left_index] = _entries[right_index]
 	_entries[right_index] = temporary
 
 
+## 导出完整堆条目；deep 为 true 时通过 Variant 辅助函数处理 value。
+## [br]
+## @api private
 func _duplicate_entries(deep: bool) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry: Dictionary in _entries:
 		var value: Variant = GFVariantData.get_option_value(entry, "value")
-		result.append({
-			"value": GFVariantData.duplicate_variant(value) if deep else value,
-			"priority": GFVariantData.get_option_float(entry, "priority"),
-			"order": GFVariantData.get_option_int(entry, "order"),
-			"insertion_sequence": GFVariantData.get_option_int(entry, "insertion_sequence"),
-		})
+		result.append(
+			{
+				"value": GFVariantData.duplicate_variant(value) if deep else value,
+				"priority": GFVariantData.get_option_float(entry, "priority"),
+				"order": GFVariantData.get_option_int(entry, "order"),
+				"front": GFVariantData.get_option_bool(entry, "front"),
+				"insertion_sequence": GFVariantData.get_option_int(entry, "insertion_sequence"),
+			}
+		)
 	return result
 
 
+## 对象参与比较时使用 `==`，其余 Variant 使用共享值比较器。
+## [br]
+## @api private
 func _values_equal(left: Variant, right: Variant) -> bool:
 	if left is Object or right is Object:
 		return left == right
 	return GFVariantData.values_equal(left, right)
 
 
+## 创建优先队列实例并设置优先方向。
+## [br]
+## @api private
 static func _new_queue_instance(p_high_priority_first: bool) -> RefCounted:
 	var priority_queue: GFPriorityQueue = GFPriorityQueue.new(p_high_priority_first)
 	return priority_queue

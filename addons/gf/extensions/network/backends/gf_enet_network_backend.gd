@@ -30,10 +30,34 @@ var max_packets_per_poll: int = 64
 
 # --- 私有变量 ---
 
+## 当前使用的 ENet 多人 Peer。
+## [br]
+## @api private
+## [br]
 var _peer: ENetMultiplayerPeer
+
+## 上次观测到的连接状态，用于识别状态转换。
+## [br]
+## @api private
+## [br]
 var _last_status: int = MultiplayerPeer.CONNECTION_DISCONNECTED
+
+## 当前主机或客户端端点地址。
+## [br]
+## @api private
+## [br]
 var _endpoint: String = ""
+
+## 标记当前 Peer 是否以服务器模式运行。
+## [br]
+## @api private
+## [br]
 var _is_server: bool = false
+
+## 当前仍处于连接状态的远端 peer ID 集合。
+## [br]
+## @api private
+## [br]
 var _connected_peer_ids: Dictionary = {}
 
 
@@ -58,7 +82,11 @@ func host(options: Dictionary = {}) -> Error:
 	_peer = ENetMultiplayerPeer.new()
 	var error: Error = _peer.create_server(
 		port,
-		GFVariantData.get_option_int(options, "max_clients", 32),
+		GFVariantData.get_option_int(
+			options,
+			"max_clients",
+			32
+		),
 		GFVariantData.get_option_int(options, "max_channels"),
 		GFVariantData.get_option_int(options, "in_bandwidth"),
 		GFVariantData.get_option_int(options, "out_bandwidth")
@@ -108,7 +136,10 @@ func connect_to_endpoint(endpoint: String, options: Dictionary = {}) -> Error:
 		_peer = null
 		return error
 
-	_endpoint = "%s:%d" % [address, port]
+	_endpoint = (
+		"%s:%d"
+		% [address, port]
+	)
 	_is_server = false
 	_connect_peer_signals()
 	_last_status = _peer.get_connection_status()
@@ -127,6 +158,8 @@ func disconnect_backend() -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param peer_id: 目标网络 peer 标识。
 ## [br]
 ## @param bytes: 要发送的字节数据。
@@ -136,7 +169,11 @@ func disconnect_backend() -> void:
 ## @return Godot 错误码。
 ## [br]
 ## @schema options: Dictionary，支持 reliable、transfer_mode、channel。
-func send_bytes(peer_id: int, bytes: PackedByteArray, options: Dictionary = {}) -> Error:
+func send_bytes(
+	peer_id: int,
+	bytes: PackedByteArray,
+	options: Dictionary = {}
+) -> Error:
 	if _peer == null:
 		return ERR_UNCONFIGURED
 	if bytes.is_empty():
@@ -167,7 +204,10 @@ func poll(_delta: float) -> void:
 	while (
 		_peer != null
 		and _peer.get_available_packet_count() > 0
-		and (max_packets_per_poll <= 0 or processed_packets < max_packets_per_poll)
+		and (
+			max_packets_per_poll <= 0
+			or processed_packets < max_packets_per_poll
+		)
 	):
 		var peer_id: int = _peer.get_packet_peer()
 		var bytes: PackedByteArray = _peer.get_packet()
@@ -184,20 +224,26 @@ func poll(_delta: float) -> void:
 ## @schema return: Dictionary，包含 backend、available、endpoint、is_server、connection_status、connection_status_name、available_packet_count、max_packets_per_poll。
 func get_debug_snapshot() -> Dictionary:
 	var status: int = MultiplayerPeer.CONNECTION_DISCONNECTED if _peer == null else _peer.get_connection_status()
-	return GFNetworkDebugTools.sanitize_debug_dictionary({
-		"backend": "GFENetNetworkBackend",
-		"available": _peer != null,
-		"endpoint": _endpoint,
-		"is_server": _is_server,
-		"connection_status": status,
-		"connection_status_name": _get_status_name(status),
-		"available_packet_count": 0 if _peer == null else _peer.get_available_packet_count(),
-		"max_packets_per_poll": max_packets_per_poll,
-	})
+	return GFNetworkDebugTools.sanitize_debug_dictionary(
+		{
+			"backend": "GFENetNetworkBackend",
+			"available": _peer != null,
+			"endpoint": _endpoint,
+			"is_server": _is_server,
+			"connection_status": status,
+			"connection_status_name": _get_status_name(status),
+			"available_packet_count": 0 if _peer == null else _peer.get_available_packet_count(),
+			"max_packets_per_poll": max_packets_per_poll,
+		}
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 将 Peer 的远端连接与断开信号连接到后端处理函数。
+## [br]
+## @api private
+## [br]
 func _connect_peer_signals() -> void:
 	if _peer == null:
 		return
@@ -207,6 +253,10 @@ func _connect_peer_signals() -> void:
 		var _peer_disconnected_error: int = _peer.peer_disconnected.connect(_on_peer_disconnected)
 
 
+## 移除后端安装的 Peer 信号连接。
+## [br]
+## @api private
+## [br]
 func _disconnect_peer_signals() -> void:
 	if _peer == null:
 		return
@@ -216,6 +266,10 @@ func _disconnect_peer_signals() -> void:
 		_peer.peer_disconnected.disconnect(_on_peer_disconnected)
 
 
+## 关闭并清空当前 Peer，同时按需通知连接断开。
+## [br]
+## @api private
+## [br]
 func _close_peer(should_emit_signal: bool) -> void:
 	if _peer == null:
 		_emit_tracked_peer_disconnections()
@@ -232,14 +286,24 @@ func _close_peer(should_emit_signal: bool) -> void:
 		_emit_disconnected("closed")
 
 
+## 从端点和选项解析主机地址与端口。
+## [br]
+## @api private
+## [br]
 func _parse_endpoint(endpoint: String, options: Dictionary) -> Dictionary:
 	var address: String = endpoint.strip_edges()
 	var port: int = GFVariantData.get_option_int(options, "port")
 	if address.begins_with("["):
 		var bracket_index: int = address.find("]")
 		if bracket_index > 0:
-			var parsed_host: String = address.substr(1, bracket_index - 1)
-			if bracket_index < address.length() - 2 and address.substr(bracket_index + 1, 1) == ":":
+			var parsed_host: String = address.substr(
+				1,
+				bracket_index - 1
+			)
+			if bracket_index < address.length() - 2 and address.substr(
+				bracket_index + 1,
+				1
+			) == ":":
 				port = int(address.substr(bracket_index + 2))
 			address = parsed_host
 	elif port <= 0:
@@ -251,26 +315,39 @@ func _parse_endpoint(endpoint: String, options: Dictionary) -> Dictionary:
 		):
 			port = int(address.substr(separator_index + 1))
 			address = address.substr(0, separator_index)
-	return {
-		"address": address,
-		"port": port,
-	}
+	return { "address": address, "port": port, }
 
 
+## 将框架广播标识转换为 MultiplayerPeer 广播目标。
+## [br]
+## @api private
+## [br]
 func _map_target_peer(peer_id: int) -> int:
 	if peer_id == BROADCAST_PEER_ID:
 		return MultiplayerPeer.TARGET_PEER_BROADCAST
 	return peer_id
 
 
+## 根据显式模式或 reliable 选项确定传输模式。
+## [br]
+## @api private
+## [br]
 func _get_transfer_mode(options: Dictionary) -> MultiplayerPeer.TransferMode:
 	if options.has("transfer_mode"):
 		return _to_transfer_mode(GFVariantData.to_int(options["transfer_mode"]))
-	if GFVariantData.get_option_bool(options, "reliable", true):
+	if GFVariantData.get_option_bool(
+		options,
+		"reliable",
+		true
+	):
 		return MultiplayerPeer.TRANSFER_MODE_RELIABLE
 	return MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
 
 
+## 将整数值限制为 ENet 支持的传输模式。
+## [br]
+## @api private
+## [br]
 func _to_transfer_mode(value: int) -> MultiplayerPeer.TransferMode:
 	match value:
 		MultiplayerPeer.TRANSFER_MODE_UNRELIABLE:
@@ -281,6 +358,10 @@ func _to_transfer_mode(value: int) -> MultiplayerPeer.TransferMode:
 			return MultiplayerPeer.TRANSFER_MODE_RELIABLE
 
 
+## 检查 Peer 连接状态变化并发出对应连接信号。
+## [br]
+## @api private
+## [br]
 func _update_connection_status() -> void:
 	if _peer == null:
 		return
@@ -298,6 +379,10 @@ func _update_connection_status() -> void:
 			_emit_disconnected("connection_status_disconnected")
 
 
+## 将 MultiplayerPeer 连接状态转换为调试名称。
+## [br]
+## @api private
+## [br]
 func _get_status_name(status: int) -> String:
 	match status:
 		MultiplayerPeer.CONNECTION_DISCONNECTED:
@@ -310,16 +395,10 @@ func _get_status_name(status: int) -> String:
 			return "unknown"
 
 
-func _on_peer_connected(peer_id: int) -> void:
-	_connected_peer_ids[peer_id] = true
-	_emit_peer_connected(peer_id)
-
-
-func _on_peer_disconnected(peer_id: int) -> void:
-	var _erased_peer: bool = _connected_peer_ids.erase(peer_id)
-	_emit_peer_disconnected(peer_id)
-
-
+## 按 ID 顺序通知并清除所有仍被跟踪的 peer 断开状态。
+## [br]
+## @api private
+## [br]
 func _emit_tracked_peer_disconnections() -> void:
 	var peer_ids: Array[int] = []
 	for peer_id_value: Variant in _connected_peer_ids.keys():
@@ -328,3 +407,23 @@ func _emit_tracked_peer_disconnections() -> void:
 	_connected_peer_ids.clear()
 	for peer_id: int in peer_ids:
 		_emit_peer_disconnected(peer_id)
+
+
+# --- 信号处理函数 ---
+
+## 记录刚连接的 peer 并转发连接信号。
+## [br]
+## @api private
+## [br]
+func _on_peer_connected(peer_id: int) -> void:
+	_connected_peer_ids[peer_id] = true
+	_emit_peer_connected(peer_id)
+
+
+## 移除已断开的 peer 记录并转发断开信号。
+## [br]
+## @api private
+## [br]
+func _on_peer_disconnected(peer_id: int) -> void:
+	var _erased_peer: bool = _connected_peer_ids.erase(peer_id)
+	_emit_peer_disconnected(peer_id)

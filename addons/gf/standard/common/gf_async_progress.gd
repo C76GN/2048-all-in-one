@@ -27,7 +27,11 @@ extends RefCounted
 ## @param metadata: 当前进度元数据。
 ## [br]
 ## @schema metadata: Dictionary，调用方定义的进度上下文。
-signal progressed(value: float, message: String, metadata: Dictionary)
+signal progressed(
+	value: float,
+	message: String,
+	metadata: Dictionary
+)
 
 
 # --- 公共变量 ---
@@ -60,12 +64,39 @@ var emit_on_message_change: bool = true
 
 # --- 私有变量 ---
 
+## 当前进度值。
+## [br]
+## @api private
 var _value: float = 0.0
+
+## 当前进度消息。
+## [br]
+## @api private
 var _message: String = ""
+
+## 当前进度元数据。
+## [br]
+## @api private
 var _metadata: Dictionary = {}
+
+## 最近一次发出信号时的进度值，用于比较 min_delta。
+## [br]
+## @api private
 var _last_emitted_value: float = 0.0
+
+## 最近一次发出信号时的消息，用于判断消息变化。
+## [br]
+## @api private
 var _last_emitted_message: String = ""
+
+## 最近一次发出信号时的毫秒 tick。
+## [br]
+## @api private
 var _last_emitted_msec: int = 0
+
+## 是否已至少发出过一次进度信号。
+## [br]
+## @api private
 var _has_emitted: bool = false
 
 
@@ -84,8 +115,16 @@ var _has_emitted: bool = false
 ## @param initial_metadata: 初始元数据。
 ## [br]
 ## @schema initial_metadata: Dictionary，调用方定义的进度上下文。
-func _init(initial_value: float = 0.0, initial_message: String = "", initial_metadata: Dictionary = {}) -> void:
-	_value = clampf(initial_value, 0.0, 1.0)
+func _init(
+	initial_value: float = 0.0,
+	initial_message: String = "",
+	initial_metadata: Dictionary = {}
+) -> void:
+	_value = clampf(
+		initial_value,
+		0.0,
+		1.0
+	)
 	_message = initial_message
 	_metadata = initial_metadata.duplicate(true)
 
@@ -107,8 +146,16 @@ func _init(initial_value: float = 0.0, initial_message: String = "", initial_met
 ## @return 本次更新是否发出了 progressed。
 ## [br]
 ## @schema metadata: Dictionary，调用方定义的进度上下文。
-func update(value: float, message: String = "", metadata: Dictionary = {}) -> bool:
-	_value = clampf(value, 0.0, 1.0)
+func update(
+	value: float,
+	message: String = "",
+	metadata: Dictionary = {}
+) -> bool:
+	_value = clampf(
+		value,
+		0.0,
+		1.0
+	)
 	_message = message
 	_metadata = metadata.duplicate(true)
 	if not _should_emit(false):
@@ -163,8 +210,16 @@ func complete(message: String = "", metadata: Dictionary = {}) -> bool:
 ## @param metadata: 新元数据。
 ## [br]
 ## @schema metadata: Dictionary，调用方定义的进度上下文。
-func reset(value: float = 0.0, message: String = "", metadata: Dictionary = {}) -> void:
-	_value = clampf(value, 0.0, 1.0)
+func reset(
+	value: float = 0.0,
+	message: String = "",
+	metadata: Dictionary = {}
+) -> void:
+	_value = clampf(
+		value,
+		0.0,
+		1.0
+	)
 	_message = message
 	_metadata = metadata.duplicate(true)
 	_last_emitted_value = _value
@@ -234,6 +289,9 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 按强制/首次发布、最小间隔、数值变化阈值和消息变化判断是否发布。
+## [br]
+## @api private
 func _should_emit(force: bool) -> bool:
 	if force or not _has_emitted:
 		return true
@@ -248,9 +306,16 @@ func _should_emit(force: bool) -> bool:
 	return false
 
 
+## 更新最近发布状态后发出 progressed，并传递元数据副本。
+## [br]
+## @api private
 func _emit_progress() -> void:
 	_last_emitted_value = _value
 	_last_emitted_message = _message
 	_last_emitted_msec = Time.get_ticks_msec()
 	_has_emitted = true
-	progressed.emit(_value, _message, _metadata.duplicate(true))
+	progressed.emit(
+		_value,
+		_message,
+		_metadata.duplicate(true)
+	)

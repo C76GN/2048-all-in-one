@@ -47,7 +47,14 @@ extends Resource
 
 # --- 私有变量 ---
 
+## 未注册物品的单堆叠容量存储值，由导出属性访问器限制为至少 1。
+## [br]
+## @api private
 var _default_max_stack_amount: int = 99
+
+## 未注册物品的堆叠数量上限存储值，由导出属性访问器限制为非负数。
+## [br]
+## @api private
 var _default_max_stack_count: int = 0
 
 
@@ -108,7 +115,10 @@ func get_definition(item_id: StringName) -> GFInventoryItemDefinition:
 	if definition != null and definition.item_id == item_id:
 		return definition
 	definition = _get_item_definition_value(
-		GFVariantData.get_option_value(definitions, String(item_id))
+		GFVariantData.get_option_value(
+			definitions,
+			String(item_id)
+		)
 	)
 	if definition != null and definition.item_id == item_id:
 		return definition
@@ -243,9 +253,21 @@ func apply_dict(data: Dictionary) -> void:
 		if definition.item_id == &"":
 			definition.item_id = StringName(GFVariantData.to_text(key))
 		set_definition(definition)
-	default_max_stack_amount = GFVariantData.get_option_int(data, "default_max_stack_amount", default_max_stack_amount)
-	default_max_stack_count = GFVariantData.get_option_int(data, "default_max_stack_count", default_max_stack_count)
-	allow_unregistered_items = GFVariantData.get_option_bool(data, "allow_unregistered_items", allow_unregistered_items)
+	default_max_stack_amount = GFVariantData.get_option_int(
+		data,
+		"default_max_stack_amount",
+		default_max_stack_amount
+	)
+	default_max_stack_count = GFVariantData.get_option_int(
+		data,
+		"default_max_stack_count",
+		default_max_stack_count
+	)
+	allow_unregistered_items = GFVariantData.get_option_bool(
+		data,
+		"allow_unregistered_items",
+		allow_unregistered_items
+	)
 
 
 ## 从字典创建注册表。
@@ -265,6 +287,9 @@ static func from_dict(data: Dictionary) -> GFInventoryItemRegistry:
 
 # --- 私有/辅助方法 ---
 
+## 将任意值收窄为 GFInventoryItemDefinition 实例，否则返回 null。
+## [br]
+## @api private
 func _get_item_definition_value(value: Variant) -> GFInventoryItemDefinition:
 	if value is GFInventoryItemDefinition:
 		var definition: GFInventoryItemDefinition = value

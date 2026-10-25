@@ -345,6 +345,10 @@ func dispose() -> void:
 	_active_profile = null
 	_active_profile_id = &""
 	_registered_profiles.clear()
+	for provider: GFSaveSectionProvider in _get_ordered_profile_providers():
+		if provider is ManifestBackedSaveSectionProvider:
+			var manifest_provider: ManifestBackedSaveSectionProvider = provider
+			manifest_provider.clear_operation_contexts()
 	_section_providers.clear()
 	_profile_section_providers.clear()
 	_section_definitions.clear()
@@ -2777,12 +2781,16 @@ func _prepare_chunk_load_context_async(
 				&"error": "Feature chunk codec rejected the materialized stream.",
 			}
 		materialization_leases[manifest_provider.section_id] = lease
+	var materialization_tokens: Dictionary = {}
+	for manifest_provider: ManifestBackedSaveSectionProvider in manifest_providers:
+		var lease: ChunkMaterializationLease = materialization_leases[manifest_provider.section_id]
+		materialization_tokens[manifest_provider.section_id] = manifest_provider.retain_load_context(lease)
 	return {
 		&"ok": true,
 		&"error_code": OK,
 		_CHUNK_LOAD_CONTEXT_RECOVERY_KEY: {
 			ManifestBackedSaveSectionProvider.LOAD_LEASES_CONTEXT_KEY: (
-				materialization_leases
+				materialization_tokens
 			),
 			ManifestBackedSaveSectionProvider.LOAD_MAIN_PROFILE_ID_CONTEXT_KEY: (
 				main_profile_id
@@ -3729,9 +3737,11 @@ func _request_save_active_profile(
 		return _make_rejected_profile_operation(
 			GFSaveProfileOperation.OPERATION_SAVE
 		)
-	var save_context: Dictionary = context.duplicate(true)
-	var save_metadata: Dictionary = metadata.duplicate(true)
+	# 这里只增加内部标量索引；有界深复制由 GFSaveProfileRequest.create() 执行。
+	var save_context: Dictionary = context.duplicate(false)
+	var save_metadata: Dictionary = metadata.duplicate(false)
 	var leases: Dictionary = {}
+	var lease_tokens: Dictionary = {}
 	var lease_ids: Array[StringName] = []
 	for provider: GFSaveSectionProvider in _get_ordered_profile_providers():
 		if not provider is ManifestBackedSaveSectionProvider:
@@ -3767,16 +3777,26 @@ func _request_save_active_profile(
 				GFSaveProfileOperation.OPERATION_SAVE
 			)
 		leases[manifest_provider.section_id] = lease
+		lease_tokens[manifest_provider.section_id] = manifest_provider.retain_save_context(lease)
 		lease_ids.append(lease.get_lease_id())
 	if not leases.is_empty():
 		save_context[ManifestBackedSaveSectionProvider.SAVE_LEASES_CONTEXT_KEY] = (
-			leases
+			lease_tokens
 		)
 		save_metadata[_CHUNK_SAVE_LEASE_IDS_METADATA_KEY] = lease_ids
 	var request: GFSaveProfileRequest = _make_save_profile_request(
 		save_metadata,
 		save_context
 	)
+	if request == null:
+		for lease_value: Variant in leases.values():
+			var rejected_lease: ChunkSaveLease = lease_value
+			var _failed_request: ChunkSaveLease = _chunk_profiles.fail_save_lease(
+				rejected_lease.get_lease_id(),
+				ERR_INVALID_DATA,
+				"Save request metadata is invalid or exceeds the GF snapshot budget."
+			)
+		return _make_rejected_profile_operation(GFSaveProfileOperation.OPERATION_SAVE)
 	var operation: GFSaveProfileOperation = _profile_utility.save_profile(
 		_active_profile_id,
 		request
@@ -3968,10 +3988,7 @@ func _await_profile_operation_async(
 ) -> GFSaveProfileResult:
 	if operation == null:
 		return null
-	if operation.is_completed():
-		_untrack_async_handle(operation)
-		return operation.get_result()
-	var result: GFSaveProfileResult = await operation.completed
+	var result: GFSaveProfileResult = await operation.wait_result_async()
 	_untrack_async_handle(operation)
 	return result
 
@@ -4019,10 +4036,7 @@ func _await_storage_operation_async(
 ) -> GFStorageAsyncResult:
 	if operation == null:
 		return null
-	if operation.is_completed():
-		return operation.get_result()
-	var result: GFStorageAsyncResult = await operation.completed
-	return result
+	return await operation.wait_physical_result_async()
 
 
 func _result_to_error(result: GFSaveProfileResult) -> Error:
@@ -4089,6 +4103,10 @@ func _on_chunk_save_lease_settled(lease_id: StringName) -> void:
 	_commit_chunk_lease_if_available(
 		_chunk_profiles.get_save_lease(lease_id)
 	)
+	for provider: GFSaveSectionProvider in _get_ordered_profile_providers():
+		if provider is ManifestBackedSaveSectionProvider:
+			var manifest_provider: ManifestBackedSaveSectionProvider = provider
+			manifest_provider.release_save_context(lease_id)
 	_try_rearm_parked_chunk_save()
 	_try_advance_quiesce()
 
@@ -4248,18 +4266,16 @@ func _build_profile_metadata() -> Dictionary:
 ## 创建一次性 Save 请求并隔离调用方仍然拥有的临时字典。
 ##
 ## 文档只持有稳定的持久化元数据；调用原因、事务 ID 等诊断字段只进入结果。
-## GFSaveProfileRequest 接管三个输入图后，本方法不再访问它们。
+## GF12 在创建时隔离普通纯数据元数据；失败必须拒绝提交，不能传 null 默认请求。
 func _make_save_profile_request(
 	result_metadata: Dictionary = {},
 	context: Dictionary = {}
 ) -> GFSaveProfileRequest:
 	var document_metadata: Dictionary = _build_profile_metadata()
-	var owned_context: Dictionary = context.duplicate(true)
-	var owned_result_metadata: Dictionary = result_metadata.duplicate(true)
-	return GFSaveProfileRequest.take_ownership(
+	return GFSaveProfileRequest.create(
 		document_metadata,
-		owned_context,
-		owned_result_metadata
+		context,
+		result_metadata
 	)
 
 
@@ -4315,6 +4331,10 @@ func _begin_profile_transition(action: StringName) -> bool:
 
 
 func _finish_profile_transition(error_code: Error) -> void:
+	for provider: GFSaveSectionProvider in _get_ordered_profile_providers():
+		if provider is ManifestBackedSaveSectionProvider:
+			var manifest_provider: ManifestBackedSaveSectionProvider = provider
+			manifest_provider.clear_load_contexts()
 	_finish_profile_transition_diagnostic(error_code)
 	if _profile_transition_lease != null:
 		var _released: bool = _profile_transition_gate.release_lease(

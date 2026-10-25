@@ -56,11 +56,11 @@ func test_release_closure_and_preset_are_exact_and_complete() -> void:
 		"内容资源数量必须保持稳定。"
 	)
 	assert_true(
-		_int_value(counts.get("raw_dependency_closure", -1), -1) == 794,
+		_int_value(counts.get("raw_dependency_closure", -1), -1) == 825,
 		"原始依赖闭包数量必须保持稳定。"
 	)
 	assert_true(
-		_int_value(counts.get("closure", -1), -1) == 793,
+		_int_value(counts.get("closure", -1), -1) == 824,
 		"正式资源闭包数量必须保持稳定。"
 	)
 	assert_true(
@@ -124,22 +124,22 @@ func test_release_closure_and_preset_are_exact_and_complete() -> void:
 		"运行时字面量允许目录数量必须保持稳定。"
 	)
 	assert_true(
-		_int_value(literal_evidence.get("observed_literal_count", -1), -1) == 304,
+		_int_value(literal_evidence.get("observed_literal_count", -1), -1) == 319,
 		"运行时字面量观测数量必须保持稳定。"
 	)
 	assert_true(
-		_int_value(literal_evidence.get("literal_count", -1), -1) == 304,
+		_int_value(literal_evidence.get("literal_count", -1), -1) == 319,
 		"运行时资源字面量数量必须保持稳定。"
 	)
 	assert_true(
-		_int_value(literal_evidence.get("explicit_rule_count", -1), -1) == 20,
+		_int_value(literal_evidence.get("explicit_rule_count", -1), -1) == 21,
 		"运行时字面量显式规则数量必须保持稳定。"
 	)
 	var covered_counts: Dictionary = _dictionary_value(
 		literal_evidence.get("covered_counts", {})
 	)
 	assert_true(
-		_int_value(covered_counts.get("explicit_rule", -1), -1) == 34,
+		_int_value(covered_counts.get("explicit_rule", -1), -1) == 35,
 		"显式规则覆盖数量必须保持稳定。"
 	)
 	assert_true(_int_value(literal_evidence.get("literal_count", 0)) > 250)

@@ -4,7 +4,7 @@
 
 ## 目录契约
 
-`gf_project_profile.json` 复制并收紧了 GF 内置 `feature_cohesive_v1.json`：
+`gf_project_profile.json` 采用 GF 12 的 schema 2，并收紧了内置 `feature_cohesive_v2.json`：
 
 - `app/`：启动入口、Composition Root 和跨 Feature 装配。
 - `features/<feature_id>/`：单个业务能力拥有的脚本、场景、资源、文档和局部工具。
@@ -254,7 +254,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 
 ## GF 扩展
 
-当前启用扩展只以 `project.godot` 的 `gf/extensions/enabled` 为真相来源，必需包、可选包和能力采用状态只以 `.gf/project_contract.json` 为真相来源，本架构文档不复制清单。
+当前启用扩展只以 `project.godot` 的 `gf/extensions/enabled` 为真相来源，包安装要求、API 使用权限和能力采用状态只以 `.gf/project_contract.json` 为真相来源；schema 6 的 `package_presence` 与 `package_usage` 分别约束安装和使用，本架构文档不复制清单。
 
 Installer 不得重复绑定已启用扩展拥有的模块。启用扩展但不使用其核心能力时，应明确采用或关闭，不能用自动注册数量虚增 GF 利用率。
 
@@ -265,7 +265,7 @@ Installer 不得重复绑定已启用扩展拥有的模块。启用扩展但不�
 - `addons/gf/**` 是由 `.gf/vendor.lock.json` 锁定的上游快照，项目开发中视为只读；不得在项目功能提交中直接修补、格式化或重构 GF 源码。
 - 发现 GF 缺陷或通用能力缺口时，必须先在 `C76GN/gf-framework` 创建可复现的 GitHub issue，明确影响版本、最小复现、期望契约和验证标准。
 - GF 实现只能在独立 `gf-pr` 工作区的非 `main` 分支完成，并通过 GF 自身测试与维护门禁；`gf-pr` 只是隔离工作区名称，不代表授权创建 GitHub PR。对应 GitHub issue 是协作与验收的唯一记录，不得把 issue 转成 PR，也禁止直接向 GF `main` 提交或推送框架改动。
-- 项目调用侧迁移不得伪装成 GF 源码实现，也不得在 vendor 中携带临时补丁。稳定示例线只同步正式发布；独立开发兼容线只同步 GF 官方 `main` 上游门禁通过的精确 commit，失败时冻结上一绿色身份并在隔离工作区定位。
+- 项目调用侧迁移不得伪装成 GF 源码实现，也不得在 vendor 中携带临时补丁。游戏项目统一在 `main` 维护，可采用正式发布或 GF 官方 `main` 上游门禁通过的精确开发 commit，渠道由 vendor lock 声明；验证失败时不得宣称可发布，应完成项目误用排查、必要适配与二分。
 - 同步 GF 时必须更新 `.gf/vendor.lock.json` 的渠道、官方仓库、ref、commit、Git tree、上游 CI 和内容哈希，运行 vendor 完整性、GUT、LSP、Feature-Cohesive 和退出泄漏验证，并记录对应发布或开发身份。
 - 用户自有 `gf` 工作区只对本项目自动化与协作者开放只读分析；不得代替所有者整理、覆盖、提交或推送其中改动，但不限制用户本人继续维护。需要开发框架修复时只使用独立 `gf-pr` 工作区。
 

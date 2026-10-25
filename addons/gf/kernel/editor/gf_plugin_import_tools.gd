@@ -16,10 +16,29 @@ const GFExtensionSettingsBase = preload("res://addons/gf/kernel/extension/gf_ext
 
 # --- 私有变量 ---
 
+## 最近一次安装中未能创建的贡献原因。
+## [br]
+## @api private
+var _setup_issues: Array[String] = []
+
+## 保存已交给 EditorPlugin 注册的导入插件实例，供 cleanup(plugin) 移除。
+## [br]
+## @api private
 var _import_plugins: Array[EditorImportPlugin] = []
 
 
 # --- 公共方法 ---
+
+## 返回本次安装失败原因，不把跳过贡献报告为完整应用。
+## [br]
+## @api framework_internal
+## [br]
+## @layer kernel/editor
+## [br]
+## @return: 安装失败原因副本。
+func get_setup_issues() -> Array[String]:
+	return _setup_issues.duplicate()
+
 
 ## 注册当前启用扩展声明的 EditorImportPlugin。
 ## [br]
@@ -29,7 +48,9 @@ var _import_plugins: Array[EditorImportPlugin] = []
 ## [br]
 ## @param plugin: 当前 EditorPlugin 实例。
 func setup(plugin: EditorPlugin) -> void:
+	_setup_issues.clear()
 	if plugin == null:
+		_setup_issues.append("import:plugin_unavailable")
 		return
 
 	cleanup(plugin)
@@ -56,6 +77,9 @@ func cleanup(plugin: EditorPlugin) -> void:
 
 # --- 私有/辅助方法 ---
 
+## 从脚本路径创建导入插件，注册到传入的 EditorPlugin 后保存实例。
+## [br]
+## @api private
 func _add_import_plugin(plugin: EditorPlugin, script_path: String) -> void:
 	var import_plugin: EditorImportPlugin = _load_import_plugin(script_path)
 	if import_plugin == null:
@@ -65,20 +89,28 @@ func _add_import_plugin(plugin: EditorPlugin, script_path: String) -> void:
 	_import_plugins.append(import_plugin)
 
 
+## 加载并实例化导入插件脚本；脚本无效或实例类型不符时记录错误并返回 null。
+## [br]
+## @api private
 func _load_import_plugin(script_path: String) -> EditorImportPlugin:
 	var import_script: Script = _load_script(script_path)
 	if import_script == null or not import_script.can_instantiate():
-		push_error("[GF Framework] 导入插件脚本加载失败：%s" % script_path)
+		_setup_issues.append("import:load_failed:%s" % script_path)
+		push_error("[GFPluginImportTools][plugin_import_tools.plugin_load_failed] Could not load the import plugin script: %s." % script_path)
 		return null
 
 	var import_plugin: EditorImportPlugin = _instantiate_import_plugin(import_script)
 	if import_plugin == null:
-		push_error("[GF Framework] 导入插件实例化失败：%s" % script_path)
+		push_error("[GFPluginImportTools][plugin_import_tools.plugin_instantiation_failed] Could not instantiate the import plugin: %s." % script_path)
+		_setup_issues.append("import:instantiation_failed:%s" % script_path)
 		return null
 
 	return import_plugin
 
 
+## 加载路径对应的资源，仅在结果是 Script 时返回脚本。
+## [br]
+## @api private
 func _load_script(script_path: String) -> Script:
 	var resource: Resource = load(script_path)
 	if resource is Script:
@@ -87,6 +119,9 @@ func _load_script(script_path: String) -> Script:
 	return null
 
 
+## 调用脚本的 new()，并仅返回 EditorImportPlugin 类型的实例。
+## [br]
+## @api private
 func _instantiate_import_plugin(script: Script) -> EditorImportPlugin:
 	var instance: Variant = script.call("new")
 	if instance is EditorImportPlugin:

@@ -16,36 +16,149 @@ extends Resource
 
 # --- 常量 ---
 
+## validate_properties() 未提供 max_depth 时使用的默认值。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_DEPTH: int = 16
+
+## validate_properties() 未提供 max_property_count 时使用的默认值。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_PROPERTY_COUNT: int = 128
+
+## validate_properties() 未提供 max_string_length 时使用的默认值。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_STRING_LENGTH: int = 4096
+
+## validate_properties() 未提供 max_collection_items 时使用的默认值。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_COLLECTION_ITEMS: int = 256
+
+## validate_properties() 未提供 max_total_nodes 时使用的默认值。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_TOTAL_NODES: int = 8192
+
+## validate_properties() 未提供 max_total_bytes 时使用的默认值。
+## [br]
+## @api private
+## [br]
 const _DEFAULT_MAX_TOTAL_BYTES: int = 256 * 1024
+
+## 属性遍历 max_depth 选项允许设置的硬上限。
+## [br]
+## @api private
+## [br]
 const _HARD_MAX_DEPTH: int = 64
+
+## 属性遍历 max_property_count 选项允许设置的硬上限。
+## [br]
+## @api private
+## [br]
 const _HARD_MAX_PROPERTY_COUNT: int = 4096
+
+## 属性字符串 max_string_length 选项允许设置的硬上限。
+## [br]
+## @api private
+## [br]
 const _HARD_MAX_STRING_LENGTH: int = 65_536
+
+## 属性集合 max_collection_items 选项允许设置的硬上限。
+## [br]
+## @api private
+## [br]
 const _HARD_MAX_COLLECTION_ITEMS: int = 4096
+
+## 属性遍历 max_total_nodes 选项允许设置的硬上限。
+## [br]
+## @api private
+## [br]
 const _HARD_MAX_TOTAL_NODES: int = 1_000_000
+
+## 属性遍历 max_total_bytes 选项允许设置的硬上限。
+## [br]
+## @api private
+## [br]
 const _HARD_MAX_TOTAL_BYTES: int = 16 * 1024 * 1024
+
+## 事件名和 schema 文本字段共同使用的字符长度上限。
+## [br]
+## @api private
+## [br]
 const _MAX_EVENT_NAME_LENGTH: int = 4096
+
+## schema_version 可接受的最大 int32 正整数值。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_VERSION: int = 2_147_483_647
+
+## Schema/字段图遍历允许的最大嵌套深度。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_GRAPH_DEPTH: int = 64
+
+## Schema/字段图遍历允许排入的节点总数上限。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_GRAPH_NODES: int = 4096
+
+## 单个 schema 容器允许的字段、元素或规则数量上限。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_CONTAINER_ITEMS: int = 4096
+
+## 单个字段允许声明的 validation rule 数量上限。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_RULES_PER_FIELD: int = 64
+
+## Schema metadata/default 辅助值递归允许的最大深度。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_AUXILIARY_DEPTH: int = 32
+
+## Schema metadata/default 辅助值遍历的节点总数上限。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_AUXILIARY_NODES: int = 8192
+
+## Schema 名称、说明和其他辅助文本累计允许的 UTF-8 字节数。
+## [br]
+## @api private
+## [br]
 const _MAX_SCHEMA_TOTAL_TEXT_BYTES: int = 4 * 1024 * 1024
-const _GF_VALIDATION_CONSTRAINT_RULE_SCRIPT = preload(
-	"res://addons/gf/standard/foundation/validation/gf_validation_constraint_rule.gd"
-)
-const _GF_DICTIONARY_SCHEMA_SCRIPT = preload(
-	"res://addons/gf/standard/foundation/schema/gf_dictionary_schema.gd"
-)
-const _GF_SCHEMA_FIELD_SCRIPT = preload(
-	"res://addons/gf/standard/foundation/schema/gf_schema_field.gd"
-)
+
+## Analytics 允许使用的内置 GFValidationConstraintRule 脚本资源。
+## [br]
+## @api private
+## [br]
+const _GF_VALIDATION_CONSTRAINT_RULE_SCRIPT = preload("res://addons/gf/standard/foundation/validation/gf_validation_constraint_rule.gd")
+
+## Analytics 允许使用的内置 GFDictionarySchema 脚本资源。
+## [br]
+## @api private
+## [br]
+const _GF_DICTIONARY_SCHEMA_SCRIPT = preload("res://addons/gf/standard/foundation/schema/gf_dictionary_schema.gd")
+
+## Analytics 允许使用的内置 GFSchemaField 脚本资源。
+## [br]
+## @api private
+## [br]
+const _GF_SCHEMA_FIELD_SCRIPT = preload("res://addons/gf/standard/foundation/schema/gf_schema_field.gd")
 
 
 # --- 导出变量 ---
@@ -76,6 +189,10 @@ const _GF_SCHEMA_FIELD_SCRIPT = preload(
 
 # --- 私有变量 ---
 
+## 最近一次成功完成 schema 图遍历时的节点与文本预算统计。
+## [br]
+## @api private
+## [br]
 var _last_definition_footprint: Dictionary = {}
 
 
@@ -120,7 +237,13 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 	_last_definition_footprint = {}
 	var report: GFValidationReport = _make_report(options)
 	if event_name == &"":
-		_add_error(report, &"empty_event_name", "Analytics event name cannot be empty.", "event_name", options)
+		_add_error(
+			report,
+			&"empty_event_name",
+			"Analytics event name cannot be empty.",
+			"event_name",
+			options
+		)
 	elif String(event_name).length() > _MAX_EVENT_NAME_LENGTH:
 		_add_error(
 			report,
@@ -128,10 +251,7 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 			"Analytics event name exceeds the supported length.",
 			"event_name",
 			options,
-			{
-				"max_length": _MAX_EVENT_NAME_LENGTH,
-				"actual_length": String(event_name).length(),
-			}
+			{ "max_length": _MAX_EVENT_NAME_LENGTH, "actual_length": String(event_name).length(), }
 		)
 	elif _contains_control_character(String(event_name)):
 		_add_error(
@@ -148,10 +268,7 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 			"Analytics schema_version must be greater than zero.",
 			"schema_version",
 			options,
-			{
-				"actual_value": schema_version,
-				"expected_value": "positive_integer",
-			}
+			{ "actual_value": schema_version, "expected_value": "positive_integer", }
 		)
 	elif schema_version > _MAX_SCHEMA_VERSION:
 		_add_error(
@@ -160,10 +277,7 @@ func validate_definition(options: Dictionary = {}) -> GFValidationReport:
 			"Analytics schema_version exceeds the supported int32 range.",
 			"schema_version",
 			options,
-			{
-				"actual_value": schema_version,
-				"maximum_value": _MAX_SCHEMA_VERSION,
-			}
+			{ "actual_value": schema_version, "maximum_value": _MAX_SCHEMA_VERSION, }
 		)
 	if properties_schema == null:
 		_add_error(
@@ -206,7 +320,11 @@ func validate_properties(properties: Dictionary, options: Dictionary = {}) -> GF
 	var report: GFValidationReport = validate_definition(options)
 	if not report.is_ok():
 		return report
-	return validate_registered_properties_for_framework(properties, options, report)
+	return validate_registered_properties_for_framework(
+		properties,
+		options,
+		report
+	)
 
 
 ## 创建隔离的事件 Schema 副本。
@@ -273,15 +391,16 @@ func validate_registered_properties_for_framework(
 	if result_report == null:
 		result_report = _make_report(options)
 
-	_validate_properties_budget_into(properties, result_report, options)
+	_validate_properties_budget_into(
+		properties,
+		result_report,
+		options
+	)
 	if not result_report.is_ok():
 		return result_report
 
 	var properties_options: Dictionary = _make_properties_context(options)
-	var properties_report: GFValidationReport = properties_schema.validate_dictionary(
-		properties,
-		properties_options
-	)
+	var properties_report: GFValidationReport = properties_schema.validate_dictionary(properties, properties_options)
 	var _merged_properties_report: RefCounted = result_report.merge(properties_report, false)
 	return result_report
 
@@ -301,20 +420,23 @@ func get_validated_definition_footprint_for_framework() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 用显式栈检查内建 schema/field 与声明式规则，预留图节点和辅助数据预算；当前路径重复身份跳过，避免循环展开。
+## 完整遍历后才更新定义占用快照；布尔值表示遍历完成，语义问题仍可能已写入 report。
+## [br]
+## @api private
 func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary) -> bool:
-	var stack: Array[Dictionary] = [{
-		"kind": "schema",
-		"value": properties_schema,
-		"path": _get_properties_path(options),
-		"depth": 0,
-		"exiting": false,
-	}]
+	var stack: Array[Dictionary] = [
+		{
+			"kind": "schema",
+			"value": properties_schema,
+			"path": _get_properties_path(options),
+			"depth": 0,
+			"exiting": false,
+		},
+	]
 	var active_ids: Dictionary = {}
 	var scheduled_work_count: int = 1
-	var auxiliary_state: Dictionary = {
-		"nodes": 0,
-		"text_bytes": String(event_name).to_utf8_buffer().size(),
-	}
+	var auxiliary_state: Dictionary = { "nodes": 0, "text_bytes": String(event_name).to_utf8_buffer().size(), }
 
 	while not stack.is_empty():
 		var record: Dictionary = stack.pop_back()
@@ -335,20 +457,19 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 				"Analytics schema definition exceeds the supported depth.",
 				record_path,
 				options,
-				{
-					"max_depth": _MAX_SCHEMA_GRAPH_DEPTH,
-					"actual_depth": record_depth,
-				}
+				{ "max_depth": _MAX_SCHEMA_GRAPH_DEPTH, "actual_depth": record_depth, }
 			)
 			return false
 		active_ids[identity] = true
-		stack.append({
-			"kind": record_kind,
-			"value": record_value,
-			"path": record_path,
-			"depth": record_depth,
-			"exiting": true,
-		})
+		stack.append(
+			{
+				"kind": record_kind,
+				"value": record_value,
+				"path": record_path,
+				"depth": record_depth,
+				"exiting": true,
+			}
+		)
 
 		if record_kind == "schema" and record_value is GFDictionarySchema:
 			var dictionary_schema: GFDictionarySchema = record_value
@@ -369,10 +490,7 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 				auxiliary_state
 			):
 				return false
-			if (
-				dictionary_schema.fields.size() > _MAX_SCHEMA_CONTAINER_ITEMS
-				or scheduled_work_count + dictionary_schema.fields.size() > _MAX_SCHEMA_GRAPH_NODES
-			):
+			if (dictionary_schema.fields.size() > _MAX_SCHEMA_CONTAINER_ITEMS or scheduled_work_count + dictionary_schema.fields.size() > _MAX_SCHEMA_GRAPH_NODES):
 				_add_schema_budget_error(
 					report,
 					record_path,
@@ -382,7 +500,11 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 				)
 				return false
 			scheduled_work_count += dictionary_schema.fields.size()
-			for index: int in range(dictionary_schema.fields.size() - 1, -1, -1):
+			for index: int in range(
+				dictionary_schema.fields.size() - 1,
+				-1,
+				-1
+			):
 				var field: GFSchemaField = dictionary_schema.fields[index]
 				if field == null:
 					continue
@@ -396,13 +518,15 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 						options
 					)
 					return false
-				stack.append({
-					"kind": "field",
-					"value": field,
-					"path": _join_path(record_path, field_name_text),
-					"depth": record_depth + 1,
-					"exiting": false,
-				})
+				stack.append(
+					{
+						"kind": "field",
+						"value": field,
+						"path": _join_path(record_path, field_name_text),
+						"depth": record_depth + 1,
+						"exiting": false,
+					}
+				)
 		elif record_kind == "field" and record_value is GFSchemaField:
 			var schema_field: GFSchemaField = record_value
 			if schema_field.get_script() != _GF_SCHEMA_FIELD_SCRIPT:
@@ -414,10 +538,7 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 					options
 				)
 				return false
-			if (
-				schema_field.validation_rules.size() > _MAX_SCHEMA_RULES_PER_FIELD
-				or scheduled_work_count + schema_field.validation_rules.size() > _MAX_SCHEMA_GRAPH_NODES
-			):
+			if (schema_field.validation_rules.size() > _MAX_SCHEMA_RULES_PER_FIELD or scheduled_work_count + schema_field.validation_rules.size() > _MAX_SCHEMA_GRAPH_NODES):
 				_add_schema_budget_error(
 					report,
 					record_path,
@@ -435,36 +556,46 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 				auxiliary_state
 			):
 				return false
-			if (
-				schema_field.value_type == GFSchemaField.ValueType.DICTIONARY
-				and schema_field.dictionary_schema != null
-			):
+			if (schema_field.value_type == GFSchemaField.ValueType.DICTIONARY and schema_field.dictionary_schema != null):
 				if scheduled_work_count >= _MAX_SCHEMA_GRAPH_NODES:
-					_add_schema_budget_error(report, record_path, options, "schema_edges", 1)
+					_add_schema_budget_error(
+						report,
+						record_path,
+						options,
+						"schema_edges",
+						1
+					)
 					return false
 				scheduled_work_count += 1
-				stack.append({
-					"kind": "schema",
-					"value": schema_field.dictionary_schema,
-					"path": record_path,
-					"depth": record_depth + 1,
-					"exiting": false,
-				})
-			elif (
-				schema_field.value_type == GFSchemaField.ValueType.ARRAY
-				and schema_field.array_item_schema != null
-			):
+				stack.append(
+					{
+						"kind": "schema",
+						"value": schema_field.dictionary_schema,
+						"path": record_path,
+						"depth": record_depth + 1,
+						"exiting": false,
+					}
+				)
+			elif (schema_field.value_type == GFSchemaField.ValueType.ARRAY and schema_field.array_item_schema != null):
 				if scheduled_work_count >= _MAX_SCHEMA_GRAPH_NODES:
-					_add_schema_budget_error(report, record_path, options, "schema_edges", 1)
+					_add_schema_budget_error(
+						report,
+						record_path,
+						options,
+						"schema_edges",
+						1
+					)
 					return false
 				scheduled_work_count += 1
-				stack.append({
-					"kind": "field",
-					"value": schema_field.array_item_schema,
-					"path": "%s[]" % record_path,
-					"depth": record_depth + 1,
-					"exiting": false,
-				})
+				stack.append(
+					{
+						"kind": "field",
+						"value": schema_field.array_item_schema,
+						"path": "%s[]" % record_path,
+						"depth": record_depth + 1,
+						"exiting": false,
+					}
+				)
 	_last_definition_footprint = {
 		"graph_nodes": scheduled_work_count,
 		"auxiliary_nodes": GFVariantData.get_option_int(auxiliary_state, "nodes"),
@@ -473,6 +604,10 @@ func _validate_schema_graph_into(report: GFValidationReport, options: Dictionary
 	return true
 
 
+## 检查字典 schema 禁止额外字段与 coercion，并计入 schema_id 和 metadata 预算。
+## [br]
+## @api private
+## [br]
 func _validate_dictionary_schema_contract(
 	dictionary_schema: GFDictionarySchema,
 	schema_path: String,
@@ -524,6 +659,10 @@ func _validate_dictionary_schema_contract(
 	return true
 
 
+## 校验字段类型、名称、嵌套 schema 配置、辅助值预算和声明式规则配置。
+## [br]
+## @api private
+## [br]
 func _validate_field_contract(
 	field: GFSchemaField,
 	field_path: String,
@@ -539,9 +678,7 @@ func _validate_field_contract(
 			"Analytics field value_type is outside the supported enum range.",
 			field_path,
 			options,
-			{
-				"actual_value": value_type,
-			}
+			{ "actual_value": value_type, }
 		)
 		return false
 	if String(field.field_name).length() > _MAX_EVENT_NAME_LENGTH:
@@ -626,9 +763,7 @@ func _validate_field_contract(
 				"Analytics schema rules cannot use runtime Callable callbacks.",
 				field_path,
 				options,
-				{
-					"rule_id": String(rule.rule_id),
-				}
+				{ "rule_id": String(rule.rule_id), }
 			)
 			return false
 		if rule.get_script() != _GF_VALIDATION_CONSTRAINT_RULE_SCRIPT:
@@ -638,9 +773,7 @@ func _validate_field_contract(
 				"Analytics schemas only accept built-in declarative constraint rules.",
 				field_path,
 				options,
-				{
-					"rule_id": String(rule.rule_id),
-				}
+				{ "rule_id": String(rule.rule_id), }
 			)
 			return false
 		if String(rule.rule_id).length() > _MAX_EVENT_NAME_LENGTH:
@@ -731,6 +864,10 @@ func _validate_field_contract(
 	return true
 
 
+## 检查规则是否启用、报告错误、适用于任意目标，并满足对应字段类型的约束配置。
+## [br]
+## @api private
+## [br]
 func _validate_constraint_rule_definition(
 	rule: GFValidationConstraintRule,
 	field: GFSchemaField,
@@ -745,9 +882,7 @@ func _validate_constraint_rule_definition(
 			"Analytics validation rules must be enabled.",
 			field_path,
 			options,
-			{
-				"rule_id": String(rule.rule_id),
-			}
+			{ "rule_id": String(rule.rule_id), }
 		)
 		return false
 	if rule.severity != GFValidationIssue.Severity.ERROR:
@@ -757,9 +892,7 @@ func _validate_constraint_rule_definition(
 			"Analytics validation rules must report errors so invalid events cannot be accepted.",
 			field_path,
 			options,
-			{
-				"rule_id": String(rule.rule_id),
-			}
+			{ "rule_id": String(rule.rule_id), }
 		)
 		return false
 	if rule.target_kind != GFValidationRule.TargetKind.ANY:
@@ -769,85 +902,185 @@ func _validate_constraint_rule_definition(
 			"Analytics validation rules must target ANY; field types already define applicability.",
 			field_path,
 			options,
-			{
-				"rule_id": String(rule.rule_id),
-			}
+			{ "rule_id": String(rule.rule_id), }
 		)
 		return false
 	var constraint_kind: int = int(rule.constraint_kind)
-	if (
-		constraint_kind < GFValidationConstraintRule.ConstraintKind.RANGE
-		or constraint_kind > GFValidationConstraintRule.ConstraintKind.SIZE
-	):
-		return _reject_constraint_configuration(rule, field_path, report, options)
+	if (constraint_kind < GFValidationConstraintRule.ConstraintKind.RANGE or constraint_kind > GFValidationConstraintRule.ConstraintKind.SIZE):
+		return _reject_constraint_configuration(
+			rule,
+			field_path,
+			report,
+			options
+		)
 	match rule.constraint_kind:
 		GFValidationConstraintRule.ConstraintKind.RANGE:
-			if field.value_type not in [
-				GFSchemaField.ValueType.ANY,
-				GFSchemaField.ValueType.INT,
-				GFSchemaField.ValueType.FLOAT,
-			]:
-				return _reject_constraint_configuration(rule, field_path, report, options)
-			if not rule.has_minimum and not rule.has_maximum:
-				return _reject_constraint_configuration(rule, field_path, report, options)
 			if (
-				(rule.has_minimum and (is_nan(rule.minimum) or is_inf(rule.minimum)))
-				or (rule.has_maximum and (is_nan(rule.maximum) or is_inf(rule.maximum)))
+				field.value_type
+				not in [
+					GFSchemaField.ValueType.ANY,
+					GFSchemaField.ValueType.INT,
+					GFSchemaField.ValueType.FLOAT,
+				]
 			):
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
+			if not rule.has_minimum and not rule.has_maximum:
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
+			if (
+				(
+					rule.has_minimum
+					and (
+						is_nan(rule.minimum)
+						or is_inf(rule.minimum)
+					)
+				)
+				or (
+					rule.has_maximum
+					and (
+						is_nan(rule.maximum)
+						or is_inf(rule.maximum)
+					)
+				)
+			):
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			if rule.has_minimum and rule.has_maximum:
 				if rule.minimum > rule.maximum:
-					return _reject_constraint_configuration(rule, field_path, report, options)
+					return _reject_constraint_configuration(
+						rule,
+						field_path,
+						report,
+						options
+					)
 				if (
 					rule.minimum == rule.maximum
-					and (not rule.inclusive_minimum or not rule.inclusive_maximum)
+					and (
+						not rule.inclusive_minimum
+						or not rule.inclusive_maximum
+					)
 				):
-					return _reject_constraint_configuration(rule, field_path, report, options)
+					return _reject_constraint_configuration(
+						rule,
+						field_path,
+						report,
+						options
+					)
 		GFValidationConstraintRule.ConstraintKind.SET:
-			if field.value_type in [
-				GFSchemaField.ValueType.DICTIONARY,
-				GFSchemaField.ValueType.ARRAY,
-			]:
-				return _reject_constraint_configuration(rule, field_path, report, options)
+			if (field.value_type in [GFSchemaField.ValueType.DICTIONARY, GFSchemaField.ValueType.ARRAY,]):
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			if rule.allowed_values.is_empty():
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			for allowed_value: Variant in rule.allowed_values:
 				if not field.is_value_valid(allowed_value):
-					return _reject_constraint_configuration(rule, field_path, report, options)
+					return _reject_constraint_configuration(
+						rule,
+						field_path,
+						report,
+						options
+					)
 		GFValidationConstraintRule.ConstraintKind.REGEX:
-			if field.value_type not in [
-				GFSchemaField.ValueType.ANY,
-				GFSchemaField.ValueType.STRING,
-				GFSchemaField.ValueType.STRING_NAME,
-			]:
-				return _reject_constraint_configuration(rule, field_path, report, options)
+			if (
+				field.value_type
+				not in [
+					GFSchemaField.ValueType.ANY,
+					GFSchemaField.ValueType.STRING,
+					GFSchemaField.ValueType.STRING_NAME,
+				]
+			):
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			if rule.pattern.is_empty():
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			var regex: RegEx = RegEx.new()
 			if regex.compile(rule.pattern) != OK:
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 		GFValidationConstraintRule.ConstraintKind.SIZE:
-			if field.value_type not in [
-				GFSchemaField.ValueType.ANY,
-				GFSchemaField.ValueType.STRING,
-				GFSchemaField.ValueType.STRING_NAME,
-				GFSchemaField.ValueType.DICTIONARY,
-				GFSchemaField.ValueType.ARRAY,
-			]:
-				return _reject_constraint_configuration(rule, field_path, report, options)
+			if (
+				field.value_type
+				not in [
+					GFSchemaField.ValueType.ANY,
+					GFSchemaField.ValueType.STRING,
+					GFSchemaField.ValueType.STRING_NAME,
+					GFSchemaField.ValueType.DICTIONARY,
+					GFSchemaField.ValueType.ARRAY,
+				]
+			):
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			if not rule.has_minimum_size and not rule.has_maximum_size:
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			if rule.minimum_size < 0 or rule.maximum_size < 0:
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 			if (
 				rule.has_minimum_size
 				and rule.has_maximum_size
 				and rule.minimum_size > rule.maximum_size
 			):
-				return _reject_constraint_configuration(rule, field_path, report, options)
+				return _reject_constraint_configuration(
+					rule,
+					field_path,
+					report,
+					options
+				)
 	return true
 
 
+## 为无效的约束规则配置添加错误项，并返回 false 供校验流程提前结束。
+## [br]
+## @api private
+## [br]
 func _reject_constraint_configuration(
 	rule: GFValidationConstraintRule,
 	field_path: String,
@@ -860,14 +1093,15 @@ func _reject_constraint_configuration(
 		"Analytics validation rule configuration is invalid.",
 		field_path,
 		options,
-		{
-			"rule_id": String(rule.rule_id),
-			"constraint_kind": int(rule.constraint_kind),
-		}
+		{ "rule_id": String(rule.rule_id), "constraint_kind": int(rule.constraint_kind), }
 	)
 	return false
 
 
+## 遍历元数据和默认值并共享辅助节点、文本预算，拒绝当前路径循环及对象、Callable 等运行时引用。
+## 显式入栈与退出记录允许无环共享集合；遇到首个不可继续检查的问题时记录诊断并返回 false。
+## [br]
+## @api private
 func _validate_schema_auxiliary_value(
 	value: Variant,
 	value_path: String,
@@ -883,18 +1117,18 @@ func _validate_schema_auxiliary_value(
 			"Analytics schema metadata/default values exceed the supported node budget.",
 			value_path,
 			options,
-			{
-				"max_total_nodes": _MAX_SCHEMA_AUXILIARY_NODES,
-			}
+			{ "max_total_nodes": _MAX_SCHEMA_AUXILIARY_NODES, }
 		)
 		return false
 	state["nodes"] = scheduled_nodes + 1
-	var stack: Array[Dictionary] = [{
-		"value": value,
-		"path": value_path,
-		"depth": 0,
-		"exiting": false,
-	}]
+	var stack: Array[Dictionary] = [
+		{
+			"value": value,
+			"path": value_path,
+			"depth": 0,
+			"exiting": false,
+		},
+	]
 	var active_collections: Array = []
 	while not stack.is_empty():
 		var record: Dictionary = stack.pop_back()
@@ -915,7 +1149,11 @@ func _validate_schema_auxiliary_value(
 				options
 			)
 			return false
-		if current_value is String or current_value is StringName or current_value is NodePath:
+		if (
+			current_value is String
+			or current_value is StringName
+			or current_value is NodePath
+		):
 			var text_value: String = GFVariantData.to_text(current_value)
 			if text_value.length() > _HARD_MAX_STRING_LENGTH:
 				_add_error(
@@ -955,10 +1193,7 @@ func _validate_schema_auxiliary_value(
 					options
 				)
 				return false
-			if (
-				GFVariantData.get_option_int(state, "nodes") + dictionary_value.size() * 2
-				> _MAX_SCHEMA_AUXILIARY_NODES
-			):
+			if (GFVariantData.get_option_int(state, "nodes") + dictionary_value.size() * 2 > _MAX_SCHEMA_AUXILIARY_NODES):
 				_add_schema_budget_error(
 					report,
 					current_path,
@@ -967,19 +1202,22 @@ func _validate_schema_auxiliary_value(
 					dictionary_value.size() * 2
 				)
 				return false
-			state["nodes"] = (
-				GFVariantData.get_option_int(state, "nodes")
-				+ dictionary_value.size() * 2
-			)
+			state["nodes"] = (GFVariantData.get_option_int(state, "nodes") + dictionary_value.size() * 2)
 			active_collections.append(dictionary_value)
-			stack.append({
-				"value": dictionary_value,
-				"path": current_path,
-				"depth": depth,
-				"exiting": true,
-			})
+			stack.append(
+				{
+					"value": dictionary_value,
+					"path": current_path,
+					"depth": depth,
+					"exiting": true,
+				}
+			)
 			var keys: Array = dictionary_value.keys()
-			for index: int in range(keys.size() - 1, -1, -1):
+			for index: int in range(
+				keys.size() - 1,
+				-1,
+				-1
+			):
 				var key: Variant = keys[index]
 				if not (key is String or key is StringName):
 					_add_error(
@@ -1001,18 +1239,22 @@ func _validate_schema_auxiliary_value(
 					)
 					return false
 				var child_path: String = _join_path(current_path, key_text)
-				stack.append({
-					"value": dictionary_value[key],
-					"path": child_path,
-					"depth": depth + 1,
-					"exiting": false,
-				})
-				stack.append({
-					"value": key,
-					"path": child_path,
-					"depth": depth + 1,
-					"exiting": false,
-				})
+				stack.append(
+					{
+						"value": dictionary_value[key],
+						"path": child_path,
+						"depth": depth + 1,
+						"exiting": false,
+					}
+				)
+				stack.append(
+					{
+						"value": key,
+						"path": child_path,
+						"depth": depth + 1,
+						"exiting": false,
+					}
+				)
 		elif current_value is Array:
 			var array_value: Array = current_value
 			if array_value.size() > _MAX_SCHEMA_CONTAINER_ITEMS:
@@ -1033,10 +1275,7 @@ func _validate_schema_auxiliary_value(
 					options
 				)
 				return false
-			if (
-				GFVariantData.get_option_int(state, "nodes") + array_value.size()
-				> _MAX_SCHEMA_AUXILIARY_NODES
-			):
+			if GFVariantData.get_option_int(state, "nodes") + array_value.size() > _MAX_SCHEMA_AUXILIARY_NODES:
 				_add_schema_budget_error(
 					report,
 					current_path,
@@ -1045,24 +1284,30 @@ func _validate_schema_auxiliary_value(
 					array_value.size()
 				)
 				return false
-			state["nodes"] = (
-				GFVariantData.get_option_int(state, "nodes")
-				+ array_value.size()
-			)
+			state["nodes"] = (GFVariantData.get_option_int(state, "nodes") + array_value.size())
 			active_collections.append(array_value)
-			stack.append({
-				"value": array_value,
-				"path": current_path,
-				"depth": depth,
-				"exiting": true,
-			})
-			for index: int in range(array_value.size() - 1, -1, -1):
-				stack.append({
-					"value": array_value[index],
-					"path": "%s[%d]" % [current_path, index],
-					"depth": depth + 1,
-					"exiting": false,
-				})
+			stack.append(
+				{
+					"value": array_value,
+					"path": current_path,
+					"depth": depth,
+					"exiting": true,
+				}
+			)
+			for index: int in range(
+				array_value.size() - 1,
+				-1,
+				-1
+			):
+				stack.append(
+					{
+						"value": array_value[index],
+						"path": "%s[%d]"
+						% [current_path, index],
+						"depth": depth + 1,
+						"exiting": false,
+					}
+				)
 		else:
 			var packed_size: int = _get_packed_array_size(current_value)
 			if packed_size >= 0:
@@ -1075,10 +1320,7 @@ func _validate_schema_auxiliary_value(
 						packed_size
 					)
 					return false
-				if (
-					GFVariantData.get_option_int(state, "nodes") + packed_size
-					> _MAX_SCHEMA_AUXILIARY_NODES
-				):
+				if GFVariantData.get_option_int(state, "nodes") + packed_size > _MAX_SCHEMA_AUXILIARY_NODES:
 					_add_schema_budget_error(
 						report,
 						current_path,
@@ -1120,14 +1362,16 @@ func _validate_schema_auxiliary_value(
 					"Analytics schema metadata/default values cannot retain runtime objects or callables.",
 					current_path,
 					options,
-					{
-						"actual_type": type_string(typeof(current_value)),
-					}
+					{ "actual_type": type_string(typeof(current_value)), }
 				)
 				return false
 	return true
 
 
+## 将文本 UTF-8 字节数累计到共享定义预算，超限时添加错误并返回 false。
+## [br]
+## @api private
+## [br]
 func _reserve_schema_text(
 	text_value: String,
 	value_path: String,
@@ -1155,6 +1399,10 @@ func _reserve_schema_text(
 	return true
 
 
+## 统一添加 schema 图预算错误，并附上预算名、节点硬上限和实际值。
+## [br]
+## @api private
+## [br]
 func _add_schema_budget_error(
 	report: GFValidationReport,
 	value_path: String,
@@ -1176,6 +1424,10 @@ func _add_schema_budget_error(
 	)
 
 
+## 在正式属性规则前以显式栈检查深度、宽度、节点及估算工作字节预算，包含字典键和打包数组元素。
+## 当前路径循环或首个预算越界立即写入报告并停止；此处工作字节额度不等同于最终上报 JSON 长度。
+## [br]
+## @api private
 func _validate_properties_budget_into(
 	properties: Dictionary,
 	report: GFValidationReport,
@@ -1225,20 +1477,19 @@ func _validate_properties_budget_into(
 			"Analytics properties exceed the top-level property budget.",
 			root_path,
 			options,
-			{
-				"max_property_count": max_property_count,
-				"actual_count": properties.size(),
-			}
+			{ "max_property_count": max_property_count, "actual_count": properties.size(), }
 		)
 		return
 
-	var stack: Array[Dictionary] = [{
-		"value": properties,
-		"path": root_path,
-		"depth": 0,
-		"root": true,
-		"exiting": false,
-	}]
+	var stack: Array[Dictionary] = [
+		{
+			"value": properties,
+			"path": root_path,
+			"depth": 0,
+			"root": true,
+			"exiting": false,
+		},
+	]
 	var active_collections: Array = []
 	var scheduled_node_count: int = 1
 	var scheduled_work_bytes: int = _estimate_property_scheduled_bytes(properties)
@@ -1276,7 +1527,11 @@ func _validate_properties_budget_into(
 				depth
 			)
 			return
-		if value is String or value is StringName or value is NodePath:
+		if (
+			value is String
+			or value is StringName
+			or value is NodePath
+		):
 			var text_value: String = GFVariantData.to_text(value)
 			if text_value.length() > max_string_length:
 				_add_budget_error(
@@ -1341,15 +1596,21 @@ func _validate_properties_budget_into(
 				return
 			scheduled_node_count += dictionary_child_count
 			active_collections.append(dictionary_value)
-			stack.append({
-				"value": dictionary_value,
-				"path": value_path,
-				"depth": depth,
-				"root": is_root,
-				"exiting": true,
-			})
+			stack.append(
+				{
+					"value": dictionary_value,
+					"path": value_path,
+					"depth": depth,
+					"root": is_root,
+					"exiting": true,
+				}
+			)
 			var keys: Array = dictionary_value.keys()
-			for index: int in range(keys.size() - 1, -1, -1):
+			for index: int in range(
+				keys.size() - 1,
+				-1,
+				-1
+			):
 				var key: Variant = keys[index]
 				if not (key is String or key is StringName):
 					_add_error(
@@ -1358,9 +1619,7 @@ func _validate_properties_budget_into(
 						"Analytics property keys must be String or StringName.",
 						value_path,
 						options,
-						{
-							"actual_type": type_string(typeof(key)),
-						}
+						{ "actual_type": type_string(typeof(key)), }
 					)
 					return
 				var key_text: String = GFVariantData.to_text(key)
@@ -1376,11 +1635,7 @@ func _validate_properties_budget_into(
 						key_text.length()
 					)
 					return
-				var added_work_bytes: int = (
-					key_text.to_utf8_buffer().size()
-					+ 2
-					+ _estimate_property_scheduled_bytes(dictionary_value[key])
-				)
+				var added_work_bytes: int = (key_text.to_utf8_buffer().size() + 2 + _estimate_property_scheduled_bytes(dictionary_value[key]))
 				if scheduled_work_bytes + added_work_bytes > max_total_bytes:
 					_add_budget_error(
 						report,
@@ -1395,13 +1650,15 @@ func _validate_properties_budget_into(
 					return
 				scheduled_work_bytes += added_work_bytes
 				var child_path: String = _join_path(value_path, key_text)
-				stack.append({
-					"value": dictionary_value[key],
-					"path": child_path,
-					"depth": depth + 1,
-					"root": false,
-					"exiting": false,
-				})
+				stack.append(
+					{
+						"value": dictionary_value[key],
+						"path": child_path,
+						"depth": depth + 1,
+						"root": false,
+						"exiting": false,
+					}
+				)
 		elif value is Array:
 			var array_value: Array = value
 			if _contains_same_reference(active_collections, array_value):
@@ -1436,14 +1693,20 @@ func _validate_properties_budget_into(
 				return
 			scheduled_node_count += array_value.size()
 			active_collections.append(array_value)
-			stack.append({
-				"value": array_value,
-				"path": value_path,
-				"depth": depth,
-				"root": false,
-				"exiting": true,
-			})
-			for index: int in range(array_value.size() - 1, -1, -1):
+			stack.append(
+				{
+					"value": array_value,
+					"path": value_path,
+					"depth": depth,
+					"root": false,
+					"exiting": true,
+				}
+			)
+			for index: int in range(
+				array_value.size() - 1,
+				-1,
+				-1
+			):
 				var added_work_bytes: int = _estimate_property_scheduled_bytes(array_value[index])
 				if scheduled_work_bytes + added_work_bytes > max_total_bytes:
 					_add_budget_error(
@@ -1458,13 +1721,16 @@ func _validate_properties_budget_into(
 					)
 					return
 				scheduled_work_bytes += added_work_bytes
-				stack.append({
-					"value": array_value[index],
-					"path": "%s[%d]" % [value_path, index],
-					"depth": depth + 1,
-					"root": false,
-					"exiting": false,
-				})
+				stack.append(
+					{
+						"value": array_value[index],
+						"path": "%s[%d]"
+						% [value_path, index],
+						"depth": depth + 1,
+						"root": false,
+						"exiting": false,
+					}
+				)
 		else:
 			var packed_size: int = _get_packed_array_size(value)
 			if packed_size < 0:
@@ -1538,22 +1804,34 @@ func _validate_properties_budget_into(
 				scheduled_work_bytes += packed_work_bytes
 
 
+## 创建带事件名和版本 metadata 的报告；subject 未给出时使用事件名与版本组合。
+## [br]
+## @api private
+## [br]
 func _make_report(options: Dictionary) -> GFValidationReport:
 	var subject: String = _read_context_text(options, "subject")
 	if subject.is_empty():
-		subject = "analytics:%s@%d" % [String(event_name), schema_version]
-	return GFValidationReport.new(subject, {
-		"event_name": String(event_name),
-		"schema_version": schema_version,
-	})
+		subject = (
+			"analytics:%s@%d"
+			% [String(event_name), schema_version]
+		)
+	return GFValidationReport.new(
+		subject,
+		{ "event_name": String(event_name), "schema_version": schema_version, }
+	)
 
 
+## 整理 properties Schema 校验所需的 subject、path、source 和可选行列上下文。
+## [br]
+## @api private
+## [br]
 func _make_properties_context(options: Dictionary) -> Dictionary:
 	var context: Dictionary = {}
 	context["subject"] = _read_context_text(
 		options,
 		"subject",
-		"analytics:%s@%d" % [String(event_name), schema_version]
+		"analytics:%s@%d"
+		% [String(event_name), schema_version]
 	)
 	context["path"] = _get_properties_path(options)
 	var source_path: String = _read_context_text(options, "source_path")
@@ -1569,37 +1847,76 @@ func _make_properties_context(options: Dictionary) -> Dictionary:
 	return context
 
 
+## 读取校验上下文 path；未提供时使用 properties 作为根路径。
+## [br]
+## @api private
+## [br]
 func _get_properties_path(options: Dictionary) -> String:
-	return _read_context_text(options, "path", "properties")
+	return _read_context_text(
+		options,
+		"path",
+		"properties"
+	)
 
 
+## 读取文本上下文选项，并将长度截断到辅助文本硬上限。
+## [br]
+## @api private
+## [br]
 func _read_context_text(
 	options: Dictionary,
 	key: String,
 	fallback: String = ""
 ) -> String:
-	var value: String = GFVariantData.get_option_string(options, key, fallback)
+	var value: String = GFVariantData.get_option_string(
+		options,
+		key,
+		fallback
+	)
 	if value.length() <= _HARD_MAX_STRING_LENGTH:
 		return value
 	return value.left(_HARD_MAX_STRING_LENGTH)
 
 
+## 读取整数预算选项并限制在 1 到指定硬上限之间。
+## [br]
+## @api private
+## [br]
 func _read_bounded_option(
 	options: Dictionary,
 	key: String,
 	default_value: int,
 	hard_maximum: int
 ) -> int:
-	return clampi(GFVariantData.get_option_int(options, key, default_value), 1, hard_maximum)
+	return clampi(
+		GFVariantData.get_option_int(
+			options,
+			key,
+			default_value
+		),
+		1,
+		hard_maximum
+	)
 
 
+## 为对象图节点生成 kind 与 instance ID 组合的键；非 Object 值使用 kind:null。
+## [br]
+## @api private
+## [br]
 func _make_graph_identity(record_kind: String, value: Variant) -> String:
 	if value is Object:
 		var object_value: Object = value
-		return "%s:%d" % [record_kind, object_value.get_instance_id()]
+		return (
+			"%s:%d"
+			% [record_kind, object_value.get_instance_id()]
+		)
 	return "%s:null" % record_kind
 
 
+## 使用 is_same() 检查遍历栈中是否已有与 value 相同的集合引用。
+## [br]
+## @api private
+## [br]
 func _contains_same_reference(active_collections: Array, value: Variant) -> bool:
 	for active_value: Variant in active_collections:
 		if is_same(active_value, value):
@@ -1607,6 +1924,10 @@ func _contains_same_reference(active_collections: Array, value: Variant) -> bool
 	return false
 
 
+## 返回支持的 Packed 数组长度；其他 Variant 类型返回 -1。
+## [br]
+## @api private
+## [br]
 func _get_packed_array_size(value: Variant) -> int:
 	match typeof(value):
 		TYPE_PACKED_BYTE_ARRAY:
@@ -1642,8 +1963,16 @@ func _get_packed_array_size(value: Variant) -> int:
 	return -1
 
 
+## 按值类型返回属性遍历使用的预估字节数，供入栈前预算检查。
+## [br]
+## @api private
+## [br]
 func _estimate_property_scheduled_bytes(value: Variant) -> int:
-	if value is String or value is StringName or value is NodePath:
+	if (
+		value is String
+		or value is StringName
+		or value is NodePath
+	):
 		return 2
 	if value is Dictionary or value is Array:
 		return 2
@@ -1661,6 +1990,10 @@ func _estimate_property_scheduled_bytes(value: Variant) -> int:
 			return 256
 
 
+## 将集合元素超限转换为统一的 property_collection_too_large 错误项。
+## [br]
+## @api private
+## [br]
 func _add_collection_budget_error(
 	report: GFValidationReport,
 	value_path: String,
@@ -1680,6 +2013,10 @@ func _add_collection_budget_error(
 	)
 
 
+## 检查文本中是否包含 C0 控制码点或 DEL。
+## [br]
+## @api private
+## [br]
 func _contains_control_character(value: String) -> bool:
 	for index: int in range(value.length()):
 		var codepoint: int = value.unicode_at(index)
@@ -1688,6 +2025,10 @@ func _contains_control_character(value: String) -> bool:
 	return false
 
 
+## 将预算名、上限与实际值写入 metadata，并委托通用错误构造方法。
+## [br]
+## @api private
+## [br]
 func _add_budget_error(
 	report: GFValidationReport,
 	kind: StringName,
@@ -1698,13 +2039,24 @@ func _add_budget_error(
 	budget_value: int,
 	actual_value: int
 ) -> void:
-	_add_error(report, kind, message, value_path, options, {
-		"budget": budget_name,
-		"budget_value": budget_value,
-		"actual_value": actual_value,
-	})
+	_add_error(
+		report,
+		kind,
+		message,
+		value_path,
+		options,
+		{
+			"budget": budget_name,
+			"budget_value": budget_value,
+			"actual_value": actual_value,
+		}
+	)
 
 
+## 复制并补充事件名/版本 metadata，追加错误并填写报告 issue 的来源与 subject。
+## [br]
+## @api private
+## [br]
 func _add_error(
 	report: GFValidationReport,
 	kind: StringName,
@@ -1716,7 +2068,13 @@ func _add_error(
 	var metadata: Dictionary = issue_metadata.duplicate(true)
 	metadata["event_name"] = String(event_name)
 	metadata["schema_version"] = schema_version
-	var issue: RefCounted = report.add_error(kind, message, issue_path, issue_path, metadata)
+	var issue: RefCounted = report.add_error(
+		kind,
+		message,
+		issue_path,
+		issue_path,
+		metadata
+	)
 	if issue is GFValidationIssue:
 		var validation_issue: GFValidationIssue = issue
 		validation_issue.source_path = _read_context_text(options, "source_path")
@@ -1725,6 +2083,10 @@ func _add_error(
 		validation_issue.subject = report.subject
 
 
+## 拼接路径片段；任一片段为空时直接返回另一片段。
+## [br]
+## @api private
+## [br]
 func _join_path(base_path: String, child_path: String) -> String:
 	if base_path.is_empty():
 		return child_path

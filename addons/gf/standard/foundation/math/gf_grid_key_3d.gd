@@ -49,14 +49,49 @@ const ORIENTATION_MAX: int = 63
 ## @api public
 const INVALID_KEY: int = -1
 
+## 每个坐标分量编码所覆盖的无符号取值数。
+## [br]
+## @api private
 const _COORDINATE_SPAN: int = 1 << COORDINATE_BITS
+
+## 将有符号坐标平移到无符号编码区间的偏移量。
+## [br]
+## @api private
 const _COORDINATE_OFFSET: int = _COORDINATE_SPAN >> 1
+
+## 提取单个坐标编码低位所用的掩码。
+## [br]
+## @api private
 const _COORDINATE_MASK: int = _COORDINATE_SPAN - 1
+
+## X 坐标字段在打包 key 中的位移量。
+## [br]
+## @api private
 const _X_SHIFT: int = 0
+
+## Y 坐标字段在打包 key 中的位移量。
+## [br]
+## @api private
 const _Y_SHIFT: int = COORDINATE_BITS
+
+## Z 坐标字段在打包 key 中的位移量。
+## [br]
+## @api private
 const _Z_SHIFT: int = COORDINATE_BITS * 2
+
+## 方向字段在打包 key 中的位移量。
+## [br]
+## @api private
 const _ORIENTATION_SHIFT: int = COORDINATE_BITS * 3
+
+## 被视为可能有效的最大非负 key 值。
+## [br]
+## @api private
 const _MAX_PACKED_KEY: int = 9223372036854775807
+
+## 量化时单轴格尺寸允许的最小绝对值。
+## [br]
+## @api private
 const _MIN_CELL_SIZE: float = 0.000001
 
 
@@ -97,12 +132,7 @@ static func pack_cell(cell: Vector3i, orientation: int = 0) -> int:
 	if not can_pack_cell(cell, orientation):
 		return INVALID_KEY
 
-	return (
-		(_encode_coordinate(cell.x) << _X_SHIFT)
-		| (_encode_coordinate(cell.y) << _Y_SHIFT)
-		| (_encode_coordinate(cell.z) << _Z_SHIFT)
-		| (orientation << _ORIENTATION_SHIFT)
-	)
+	return ((_encode_coordinate(cell.x) << _X_SHIFT) | (_encode_coordinate(cell.y) << _Y_SHIFT) | (_encode_coordinate(cell.z) << _Z_SHIFT) | (orientation << _ORIENTATION_SHIFT))
 
 
 ## 判断整数是否可能是 GFGridKey3D 生成的 key。
@@ -184,7 +214,11 @@ static func can_quantize_position(
 	cell_size: Vector3 = Vector3.ONE,
 	origin: Vector3 = Vector3.ZERO
 ) -> bool:
-	return _is_finite_vector3(position) and _is_finite_vector3(cell_size) and _is_finite_vector3(origin)
+	return (
+		_is_finite_vector3(position)
+		and _is_finite_vector3(cell_size)
+		and _is_finite_vector3(origin)
+	)
 
 
 ## 尝试将世界位置量化为格坐标。
@@ -207,7 +241,11 @@ static func try_position_to_cell(
 	cell_size: Vector3 = Vector3.ONE,
 	origin: Vector3 = Vector3.ZERO
 ) -> Dictionary:
-	if not can_quantize_position(position, cell_size, origin):
+	if not can_quantize_position(
+		position,
+		cell_size,
+		origin
+	):
 		return {
 			"ok": false,
 			"error": "position, cell_size, and origin must contain finite values.",
@@ -216,7 +254,11 @@ static func try_position_to_cell(
 	return {
 		"ok": true,
 		"error": "",
-		"cell": _quantize_position_to_cell(position, cell_size, origin),
+		"cell": _quantize_position_to_cell(
+			position,
+			cell_size,
+			origin
+		),
 	}
 
 
@@ -238,8 +280,16 @@ static func position_to_cell(
 	cell_size: Vector3 = Vector3.ONE,
 	origin: Vector3 = Vector3.ZERO
 ) -> Vector3i:
-	var report: Dictionary = try_position_to_cell(position, cell_size, origin)
-	var cell: Variant = GFVariantData.get_option_value(report, "cell", Vector3i.ZERO)
+	var report: Dictionary = try_position_to_cell(
+		position,
+		cell_size,
+		origin
+	)
+	var cell: Variant = GFVariantData.get_option_value(
+		report,
+		"cell",
+		Vector3i.ZERO
+	)
 	if cell is Vector3i:
 		return cell
 	return Vector3i.ZERO
@@ -266,10 +316,18 @@ static func pack_position(
 	origin: Vector3 = Vector3.ZERO,
 	orientation: int = 0
 ) -> int:
-	var report: Dictionary = try_position_to_cell(position, cell_size, origin)
+	var report: Dictionary = try_position_to_cell(
+		position,
+		cell_size,
+		origin
+	)
 	if not GFVariantData.get_option_bool(report, "ok"):
 		return INVALID_KEY
-	var cell: Variant = GFVariantData.get_option_value(report, "cell", Vector3i.ZERO)
+	var cell: Variant = GFVariantData.get_option_value(
+		report,
+		"cell",
+		Vector3i.ZERO
+	)
 	if cell is Vector3i:
 		var cell_value: Vector3i = cell
 		return pack_cell(cell_value, orientation)
@@ -278,14 +336,23 @@ static func pack_position(
 
 # --- 私有/辅助方法 ---
 
+## 将有符号格坐标加偏移量编码到无符号字段。
+## [br]
+## @api private
 static func _encode_coordinate(value: int) -> int:
 	return value + _COORDINATE_OFFSET
 
 
+## 将无符号坐标字段减去偏移量还原为有符号值。
+## [br]
+## @api private
 static func _decode_coordinate(value: int) -> int:
 	return value - _COORDINATE_OFFSET
 
 
+## 以安全格尺寸逐轴计算 position 相对 origin 的 floor 格坐标。
+## [br]
+## @api private
 static func _quantize_position_to_cell(
 	position: Vector3,
 	cell_size: Vector3,
@@ -299,17 +366,39 @@ static func _quantize_position_to_cell(
 	)
 
 
+## 将格尺寸各轴取绝对值并限制在最小尺寸以上。
+## [br]
+## @api private
 static func _get_safe_cell_size(cell_size: Vector3) -> Vector3:
 	return Vector3(
-		maxf(absf(cell_size.x), _MIN_CELL_SIZE),
-		maxf(absf(cell_size.y), _MIN_CELL_SIZE),
-		maxf(absf(cell_size.z), _MIN_CELL_SIZE)
+		maxf(
+			absf(cell_size.x),
+			_MIN_CELL_SIZE
+		),
+		maxf(
+			absf(cell_size.y),
+			_MIN_CELL_SIZE
+		),
+		maxf(
+			absf(cell_size.z),
+			_MIN_CELL_SIZE
+		)
 	)
 
 
+## 仅当 Vector3 的三个分量都通过有限数检查时返回 true。
+## [br]
+## @api private
 static func _is_finite_vector3(value: Vector3) -> bool:
-	return _is_finite_float(value.x) and _is_finite_float(value.y) and _is_finite_float(value.z)
+	return (
+		_is_finite_float(value.x)
+		and _is_finite_float(value.y)
+		and _is_finite_float(value.z)
+	)
 
 
+## 排除 NaN 和正负无穷大的浮点数。
+## [br]
+## @api private
 static func _is_finite_float(value: float) -> bool:
 	return not is_nan(value) and not is_inf(value)

@@ -43,6 +43,10 @@ func _ready() -> void:
 	var _connect_result_43: int = focus_entered.connect(_on_focus_entered)
 
 
+func _exit_tree() -> void:
+	reset_for_reuse()
+
+
 # --- 公共方法 ---
 
 ## 设置此列表项关联的数据并刷新显示。
@@ -76,14 +80,15 @@ func get_data() -> Resource:
 	return _item_data
 
 
-## 列表项被复用时调用，确保节点没有残留选中态。
-func on_gf_pool_acquire() -> void:
-	button_pressed = false
-	set_selected(false)
+## 每次节点池借用前清除选中态；首次入树前不依赖 @onready 引用。
+## @param _context: 当前列表项不消费额外借用数据。
+func on_gf_pool_prepare(_context: Dictionary) -> Error:
+	reset_for_reuse()
+	return OK
 
 
-## 列表项退出复用池时调用，清理资源引用和视觉状态。
-func on_gf_pool_release() -> void:
+## 列表 Binder 归还条目前显式清理资源引用和视觉状态。
+func reset_for_reuse() -> void:
 	_item_data = null
 	button_pressed = false
 	set_selected(false)

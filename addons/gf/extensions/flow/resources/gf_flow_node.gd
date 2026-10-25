@@ -13,9 +13,10 @@ extends Resource
 
 # --- 常量 ---
 
-const _REPORT_SCHEMA_PROJECTION = preload(
-	"res://addons/gf/kernel/core/gf_report_schema_projection.gd"
-)
+## 为节点运行时状态报告提供 schema 投影工具。
+## [br]
+## @api private
+const _REPORT_SCHEMA_PROJECTION = preload("res://addons/gf/kernel/core/gf_report_schema_projection.gd")
 
 
 # --- 导出变量 ---
@@ -121,9 +122,24 @@ var runtime_state: Dictionary:
 
 # --- 私有变量 ---
 
+## 保存节点运行时状态租约的运行时状态。
+## [br]
+## @api private
 var _runtime_state: Dictionary = {}
+
+## 保存节点运行时状态租约的运行时状态租约序号。
+## [br]
+## @api private
 var _runtime_state_lease_serial: int = 0
+
+## 保存节点运行时状态租约的运行时状态租约ID。
+## [br]
+## @api private
 var _runtime_state_lease_id: int = 0
+
+## 保存节点运行时状态租约的运行时状态租约写入深度。
+## [br]
+## @api private
 var _runtime_state_lease_write_depth: int = 0
 
 
@@ -232,10 +248,7 @@ func get_output_port(port_id: StringName) -> GFFlowPort:
 ## [br]
 ## @schema return: 包含 inputs 和 outputs 字段的 Dictionary；每个字段为端口描述数组。
 func describe_ports() -> Dictionary:
-	return {
-		"inputs": _describe_ports(input_ports),
-		"outputs": _describe_ports(output_ports),
-	}
+	return { "inputs": _describe_ports(input_ports), "outputs": _describe_ports(output_ports), }
 
 
 ## 描述节点编辑器元数据。
@@ -315,7 +328,11 @@ func set_runtime_value(key: StringName, value: Variant) -> void:
 ## @schema return: 找到的运行态值，或传入的 default_value。
 func get_runtime_value(key: StringName, default_value: Variant = null) -> Variant:
 	return GFVariantData.duplicate_variant(
-		GFVariantData.get_option_value(_runtime_state, key, default_value)
+		GFVariantData.get_option_value(
+			_runtime_state,
+			key,
+			default_value
+		)
 	)
 
 
@@ -343,9 +360,10 @@ func clear_runtime_state() -> void:
 ## @schema return: runtime_state 的深拷贝 Dictionary。
 func serialize_runtime_state(json_compatible: bool = false) -> Dictionary:
 	if json_compatible:
-		return _REPORT_SCHEMA_PROJECTION.to_report_dictionary(_runtime_state, {
-			"path_redaction": "basename",
-		})
+		return _REPORT_SCHEMA_PROJECTION.to_report_dictionary(
+			_runtime_state,
+			{ "path_redaction": "basename", }
+		)
 	return _runtime_state.duplicate(true)
 
 
@@ -450,16 +468,19 @@ func is_runtime_state_leased() -> bool:
 
 # --- 私有/辅助方法 ---
 
-
+## 运行时状态处于租约保护时拒绝外部写入并记录错误。
+## [br]
+## @api private
 func _reject_runtime_state_write(operation: String) -> bool:
 	if not is_runtime_state_leased() or _runtime_state_lease_write_depth > 0:
 		return false
-	push_error(
-		"[GFFlowNode] %s 失败：节点运行态已由隔离执行租约保护，必须通过当前 GFFlowContext 写入运行态。"
-		% operation
-	)
+	push_error("[GFFlowNode][flow_node.runtime_lease_protected] %s failed: node runtime state is protected by an isolated execution lease; write runtime state through the current GFFlowContext." % operation)
 	return true
 
+
+## 按端口 ID 在指定端口数组中查找端口。
+## [br]
+## @api private
 func _find_port(ports: Array[GFFlowPort], port_id: StringName) -> GFFlowPort:
 	for port: GFFlowPort in ports:
 		if port != null and _get_port_id(port) == port_id:
@@ -467,6 +488,9 @@ func _find_port(ports: Array[GFFlowPort], port_id: StringName) -> GFFlowPort:
 	return null
 
 
+## 将非空端口资源转换为描述字典数组。
+## [br]
+## @api private
 func _describe_ports(ports: Array[GFFlowPort]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for port: GFFlowPort in ports:
@@ -475,6 +499,9 @@ func _describe_ports(ports: Array[GFFlowPort]) -> Array[Dictionary]:
 	return result
 
 
+## 提取端口属性并构造描述字典。
+## [br]
+## @api private
 func _describe_port(port: GFFlowPort) -> Dictionary:
 	var port_id: StringName = _get_port_id(port)
 	return {
@@ -491,6 +518,9 @@ func _describe_port(port: GFFlowPort) -> Dictionary:
 	}
 
 
+## 读取端口稳定 ID。
+## [br]
+## @api private
 func _get_port_id(port: GFFlowPort) -> StringName:
 	if port == null:
 		return &""
@@ -499,6 +529,9 @@ func _get_port_id(port: GFFlowPort) -> StringName:
 	return &""
 
 
+## 读取端口显示名，缺省时回退到端口 ID、资源名或通用名称。
+## [br]
+## @api private
 func _get_port_display_name(port: GFFlowPort, port_id: StringName) -> String:
 	if port == null:
 		return "Flow Port"

@@ -49,17 +49,55 @@ enum Operator {
 
 # --- 常量 ---
 
+## 用于整数与浮点数比较的 int64 最小值浮点边界。
+## [br]
+## @api private
+## [br]
 const _INT64_MIN_AS_FLOAT: float = -9223372036854775808.0
+
+## 用于整数与浮点数比较的 int64 上界浮点边界。
+## [br]
+## @api private
+## [br]
 const _INT64_MAX_EXCLUSIVE_AS_FLOAT: float = 9223372036854775808.0
 
 
 # --- 私有变量 ---
 
+## 当前查询使用的记录数组。
+## [br]
+## @api private
+## [br]
 var _records: Array[Dictionary] = []
+
+## 当前查询累积的过滤条件。
+## [br]
+## @api private
+## [br]
 var _filters: Array[Dictionary] = []
+
+## 排序时读取的记录字段路径。
+## [br]
+## @api private
+## [br]
 var _sort_path: String = ""
+
+## 记录排序是否按升序排列。
+## [br]
+## @api private
+## [br]
 var _sort_ascending: bool = true
+
+## 结果记录数上限；负值表示不限制。
+## [br]
+## @api private
+## [br]
 var _limit: int = -1
+
+## 从匹配结果开头跳过的记录数。
+## [br]
+## @api private
+## [br]
 var _offset: int = 0
 
 
@@ -79,7 +117,10 @@ var _offset: int = 0
 static func from_table(table: GFConfigTableResource, duplicate_records: bool = true) -> GFConfigTableQuery:
 	var query: GFConfigTableQuery = GFConfigTableQuery.new()
 	if table != null:
-		var _set_records_result: GFConfigTableQuery = query.set_records(table.get_records(duplicate_records), false)
+		var _set_records_result: GFConfigTableQuery = query.set_records(
+			table.get_records(duplicate_records),
+			false
+		)
 	return query
 
 
@@ -152,7 +193,11 @@ func clear_query() -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_eq(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.EQ, path, value)
+	return _add_value_filter(
+		Operator.EQ,
+		path,
+		value
+	)
 
 
 ## 添加不等值过滤。
@@ -169,7 +214,11 @@ func where_eq(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_ne(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.NE, path, value)
+	return _add_value_filter(
+		Operator.NE,
+		path,
+		value
+	)
 
 
 ## 添加大于过滤。
@@ -186,7 +235,11 @@ func where_ne(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_gt(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.GT, path, value)
+	return _add_value_filter(
+		Operator.GT,
+		path,
+		value
+	)
 
 
 ## 添加大于等于过滤。
@@ -203,7 +256,11 @@ func where_gt(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_gte(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.GTE, path, value)
+	return _add_value_filter(
+		Operator.GTE,
+		path,
+		value
+	)
 
 
 ## 添加小于过滤。
@@ -220,7 +277,11 @@ func where_gte(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_lt(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.LT, path, value)
+	return _add_value_filter(
+		Operator.LT,
+		path,
+		value
+	)
 
 
 ## 添加小于等于过滤。
@@ -237,7 +298,11 @@ func where_lt(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_lte(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.LTE, path, value)
+	return _add_value_filter(
+		Operator.LTE,
+		path,
+		value
+	)
 
 
 ## 添加集合包含过滤。
@@ -254,7 +319,11 @@ func where_lte(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @schema candidate_values: Array，筛选候选值。
 func where_in(path: String, candidate_values: Array) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.IN, path, candidate_values.duplicate(true))
+	return _add_value_filter(
+		Operator.IN,
+		path,
+		candidate_values.duplicate(true)
+	)
 
 
 ## 添加字段包含过滤。
@@ -271,7 +340,11 @@ func where_in(path: String, candidate_values: Array) -> GFConfigTableQuery:
 ## [br]
 ## @schema value: Variant，筛选目标值。
 func where_contains(path: String, value: Variant) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.CONTAINS, path, value)
+	return _add_value_filter(
+		Operator.CONTAINS,
+		path,
+		value
+	)
 
 
 ## 添加字段存在性过滤。
@@ -286,7 +359,11 @@ func where_contains(path: String, value: Variant) -> GFConfigTableQuery:
 ## [br]
 ## @return 当前查询器。
 func where_exists(path: String, exists: bool = true) -> GFConfigTableQuery:
-	return _add_value_filter(Operator.EXISTS, path, exists)
+	return _add_value_filter(
+		Operator.EXISTS,
+		path,
+		exists
+	)
 
 
 ## 添加自定义记录过滤。
@@ -303,12 +380,14 @@ func where_exists(path: String, exists: bool = true) -> GFConfigTableQuery:
 func where_predicate(predicate: Callable, description: StringName = &"") -> GFConfigTableQuery:
 	if not predicate.is_valid():
 		return self
-	_filters.append({
-		"operator": Operator.PREDICATE,
-		"path": "",
-		"value": predicate,
-		"description": description,
-	})
+	_filters.append(
+		{
+			"operator": Operator.PREDICATE,
+			"path": "",
+			"value": predicate,
+			"description": description,
+		}
+	)
 	return self
 
 
@@ -340,7 +419,11 @@ static func condition(
 	return {
 		"operator": operator,
 		"path": path,
-		"value": GFVariantData.duplicate_variant(value, true, false),
+		"value": GFVariantData.duplicate_variant(
+			value,
+			true,
+			false
+		),
 		"description": description,
 	}
 
@@ -378,7 +461,11 @@ func where_filter(condition_data: Dictionary) -> GFConfigTableQuery:
 ## [br]
 ## @schema conditions: Array[Dictionary]，每个元素通常由 condition() 创建。
 func where_any(conditions: Array[Dictionary], description: StringName = &"") -> GFConfigTableQuery:
-	return _add_condition_group(Operator.ANY, conditions, description)
+	return _add_condition_group(
+		Operator.ANY,
+		conditions,
+		description
+	)
 
 
 ## 添加所有条件都不匹配过滤。
@@ -395,7 +482,11 @@ func where_any(conditions: Array[Dictionary], description: StringName = &"") -> 
 ## [br]
 ## @schema conditions: Array[Dictionary]，每个元素通常由 condition() 创建。
 func where_none(conditions: Array[Dictionary], description: StringName = &"") -> GFConfigTableQuery:
-	return _add_condition_group(Operator.NONE, conditions, description)
+	return _add_condition_group(
+		Operator.NONE,
+		conditions,
+		description
+	)
 
 
 ## 设置排序字段。
@@ -526,7 +617,11 @@ func values(path: String = "", duplicate_values: bool = true) -> Array:
 ## @schema default_value: Variant，路径不存在时返回的默认值。
 ## [br]
 ## @schema return: Variant，读取到的值或默认值。
-static func read_path(source: Variant, path: String, default_value: Variant = null) -> Variant:
+static func read_path(
+	source: Variant,
+	path: String,
+	default_value: Variant = null
+) -> Variant:
 	var read_result: Dictionary = _read_path(source, path)
 	if GFVariantData.get_option_bool(read_result, "found"):
 		return GFVariantData.get_option_value(read_result, "value")
@@ -559,19 +654,37 @@ func describe_query() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
-func _add_value_filter(operator: Operator, path: String, value: Variant) -> GFConfigTableQuery:
+## 将指定路径、运算符和值追加为查询条件。
+## [br]
+## @api private
+## [br]
+func _add_value_filter(
+	operator: Operator,
+	path: String,
+	value: Variant
+) -> GFConfigTableQuery:
 	var normalized_path: String = path.strip_edges()
 	if normalized_path.is_empty():
 		return self
-	_filters.append({
-		"operator": operator,
-		"path": normalized_path,
-		"value": GFVariantData.duplicate_variant(value, true, false),
-		"description": &"",
-	})
+	_filters.append(
+		{
+			"operator": operator,
+			"path": normalized_path,
+			"value": GFVariantData.duplicate_variant(
+				value,
+				true,
+				false
+			),
+			"description": &"",
+		}
+	)
 	return self
 
 
+## 将一组子条件作为组合条件追加到查询。
+## [br]
+## @api private
+## [br]
 func _add_condition_group(
 	operator: Operator,
 	conditions: Array[Dictionary],
@@ -580,16 +693,22 @@ func _add_condition_group(
 	var normalized_filters: Array[Dictionary] = _normalize_condition_array(conditions)
 	if normalized_filters.is_empty():
 		return self
-	_filters.append({
-		"operator": operator,
-		"path": "",
-		"value": null,
-		"filters": normalized_filters,
-		"description": description,
-	})
+	_filters.append(
+		{
+			"operator": operator,
+			"path": "",
+			"value": null,
+			"filters": normalized_filters,
+			"description": description,
+		}
+	)
 	return self
 
 
+## 筛选符合当前所有条件的记录。
+## [br]
+## @api private
+## [br]
 func _collect_matched_records() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for record: Dictionary in _records:
@@ -598,6 +717,10 @@ func _collect_matched_records() -> Array[Dictionary]:
 	return result
 
 
+## 检查记录是否通过当前查询中的全部顶层过滤条件。
+## [br]
+## @api private
+## [br]
 func _record_matches(record: Dictionary) -> bool:
 	for filter: Dictionary in _filters:
 		if not _filter_matches(record, filter):
@@ -605,17 +728,38 @@ func _record_matches(record: Dictionary) -> bool:
 	return true
 
 
+## 按条件字典中的运算符判断记录字段是否匹配。
+## [br]
+## @api private
+## [br]
 func _filter_matches(record: Dictionary, filter: Dictionary) -> bool:
-	var operator: int = GFVariantData.get_option_int(filter, "operator", Operator.EQ)
+	var operator: int = GFVariantData.get_option_int(
+		filter,
+		"operator",
+		Operator.EQ
+	)
 	if operator == Operator.PREDICATE:
 		var predicate: Callable = _variant_to_callable(GFVariantData.get_option_value(filter, "value"))
-		return predicate.is_valid() and GFVariantData.to_bool(predicate.call(record.duplicate(true)), false)
+		return predicate.is_valid() and GFVariantData.to_bool(
+			predicate.call(record.duplicate(true)),
+			false
+		)
 	if operator == Operator.ANY:
-		return _any_child_filter_matches(record, GFVariantData.get_option_array(filter, "filters"))
+		return _any_child_filter_matches(
+			record,
+			GFVariantData.get_option_array(filter, "filters")
+		)
 	if operator == Operator.NONE:
-		return not _any_child_filter_matches(record, GFVariantData.get_option_array(filter, "filters"))
+		return not _any_child_filter_matches(
+			record,
+			GFVariantData.get_option_array(filter, "filters")
+		)
 
-	var path: String = GFVariantData.get_option_string(filter, "path", "")
+	var path: String = GFVariantData.get_option_string(
+		filter,
+		"path",
+		""
+	)
 	var value: Variant = GFVariantData.get_option_value(filter, "value")
 	var read_result: Dictionary = _read_path(record, path)
 	var found: bool = GFVariantData.get_option_bool(read_result, "found")
@@ -646,6 +790,10 @@ func _filter_matches(record: Dictionary, filter: Dictionary) -> bool:
 			return false
 
 
+## 检查一组子过滤条件中是否至少有一个匹配记录。
+## [br]
+## @api private
+## [br]
 func _any_child_filter_matches(record: Dictionary, child_filters: Array) -> bool:
 	for child_filter_value: Variant in child_filters:
 		var child_filter: Dictionary = GFVariantData.as_dictionary(child_filter_value)
@@ -654,6 +802,10 @@ func _any_child_filter_matches(record: Dictionary, child_filters: Array) -> bool
 	return false
 
 
+## 按配置的排序路径比较两条记录的先后顺序。
+## [br]
+## @api private
+## [br]
 func _compare_records(left_record: Dictionary, right_record: Dictionary) -> bool:
 	var left_read: Dictionary = _read_path(left_record, _sort_path)
 	var right_read: Dictionary = _read_path(right_record, _sort_path)
@@ -671,24 +823,46 @@ func _compare_records(left_record: Dictionary, right_record: Dictionary) -> bool
 	return comparison < 0 if _sort_ascending else comparison > 0
 
 
+## 按 offset 和 limit 截取记录，并按参数决定是否复制记录。
+## [br]
+## @api private
+## [br]
 func _slice_records(records: Array[Dictionary], duplicate_records: bool) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	var start_index: int = mini(_offset, records.size())
+	var start_index: int = mini(
+		_offset,
+		records.size()
+	)
 	var end_index: int = records.size()
 	if _limit >= 0:
-		end_index = mini(start_index + _limit, records.size())
+		end_index = mini(
+			start_index + _limit,
+			records.size()
+		)
 	for index: int in range(start_index, end_index):
 		var record: Dictionary = records[index]
 		result.append(record.duplicate(true) if duplicate_records else record)
 	return result
 
 
+## 校验并规范化单个过滤条件字典。
+## [br]
+## @api private
+## [br]
 func _normalize_filter_condition(condition_data: Dictionary) -> Dictionary:
 	if condition_data.is_empty():
 		return {}
 
-	var operator: int = GFVariantData.get_option_int(condition_data, "operator", Operator.EQ)
-	var description: StringName = GFVariantData.get_option_string_name(condition_data, "description", &"")
+	var operator: int = GFVariantData.get_option_int(
+		condition_data,
+		"operator",
+		Operator.EQ
+	)
+	var description: StringName = GFVariantData.get_option_string_name(
+		condition_data,
+		"description",
+		&""
+	)
 	if operator == Operator.PREDICATE:
 		var predicate: Callable = _variant_to_callable(GFVariantData.get_option_value(condition_data, "value"))
 		if not predicate.is_valid():
@@ -723,11 +897,19 @@ func _normalize_filter_condition(condition_data: Dictionary) -> Dictionary:
 	return {
 		"operator": operator,
 		"path": path,
-		"value": GFVariantData.duplicate_variant(GFVariantData.get_option_value(condition_data, "value"), true, false),
+		"value": GFVariantData.duplicate_variant(
+			GFVariantData.get_option_value(condition_data, "value"),
+			true,
+			false
+		),
 		"description": description,
 	}
 
 
+## 筛选并规范化条件数组中的有效条件。
+## [br]
+## @api private
+## [br]
 func _normalize_condition_array(conditions: Array) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for condition_value: Variant in conditions:
@@ -738,13 +920,29 @@ func _normalize_condition_array(conditions: Array) -> Array[Dictionary]:
 	return result
 
 
+## 构造过滤条件的可读描述字典。
+## [br]
+## @api private
+## [br]
 func _describe_filter(filter: Dictionary) -> Dictionary:
-	var operator: int = GFVariantData.get_option_int(filter, "operator", Operator.EQ)
+	var operator: int = GFVariantData.get_option_int(
+		filter,
+		"operator",
+		Operator.EQ
+	)
 	var description: Dictionary = {
 		"operator": operator,
 		"operator_name": Operator.keys()[operator] if operator >= 0 and operator < Operator.size() else "UNKNOWN",
-		"path": GFVariantData.get_option_string(filter, "path", ""),
-		"description": GFVariantData.get_option_string_name(filter, "description", &""),
+		"path": GFVariantData.get_option_string(
+			filter,
+			"path",
+			""
+		),
+		"description": GFVariantData.get_option_string_name(
+			filter,
+			"description",
+			&""
+		),
 	}
 	if operator == Operator.ANY or operator == Operator.NONE:
 		var child_descriptions: Array[Dictionary] = []
@@ -756,60 +954,44 @@ func _describe_filter(filter: Dictionary) -> Dictionary:
 	return description
 
 
+## 沿点分隔路径读取 Variant 中的字段，并返回 found/value 结果。
+## [br]
+## @api private
+## [br]
 static func _read_path(source: Variant, path: String) -> Dictionary:
 	var normalized_path: String = path.strip_edges()
 	if normalized_path.is_empty():
-		return {
-			"found": true,
-			"value": source,
-		}
+		return { "found": true, "value": source, }
 
 	var current: Variant = source
 	for segment: String in normalized_path.split(".", false):
 		var segment_result: Dictionary = _read_segment(current, segment)
 		if not GFVariantData.get_option_bool(segment_result, "found"):
-			return {
-				"found": false,
-				"value": null,
-			}
+			return { "found": false, "value": null, }
 		current = GFVariantData.get_option_value(segment_result, "value")
-	return {
-		"found": true,
-		"value": current,
-	}
+	return { "found": true, "value": current, }
 
 
+## 从字典、数组或对象中读取一个字段路径片段。
+## [br]
+## @api private
+## [br]
 static func _read_segment(source: Variant, segment: String) -> Dictionary:
 	if typeof(source) == TYPE_OBJECT and not is_instance_valid(source):
-		return {
-			"found": false,
-			"value": null,
-		}
+		return { "found": false, "value": null, }
 
 	if source is Dictionary:
 		var dictionary: Dictionary = source
 		if _dictionary_has_key(dictionary, segment):
-			return {
-				"found": true,
-				"value": _get_dictionary_value(dictionary, segment),
-			}
-		return {
-			"found": false,
-			"value": null,
-		}
+			return { "found": true, "value": _get_dictionary_value(dictionary, segment), }
+		return { "found": false, "value": null, }
 
 	if source is Array:
 		var source_array: Array = source
 		var array_index: int = _parse_non_negative_index(segment)
 		if array_index >= 0 and array_index < source_array.size():
-			return {
-				"found": true,
-				"value": source_array[array_index],
-			}
-		return {
-			"found": false,
-			"value": null,
-		}
+			return { "found": true, "value": source_array[array_index], }
+		return { "found": false, "value": null, }
 
 	if typeof(source) == TYPE_OBJECT:
 		var object_ref: Object = source
@@ -817,26 +999,32 @@ static func _read_segment(source: Variant, segment: String) -> Dictionary:
 			var raw_property_name: Variant = GFVariantData.get_option_value(property_info, "name")
 			var property_name: String = GFVariantData.to_text(raw_property_name)
 			if property_name == segment:
-				return {
-					"found": true,
-					"value": object_ref.get(segment),
-				}
-	return {
-		"found": false,
-		"value": null,
-	}
+				return { "found": true, "value": object_ref.get(segment), }
+	return { "found": false, "value": null, }
 
 
+## 检查字典是否含 String 键或对应的 StringName 键。
+## [br]
+## @api private
+## [br]
 static func _dictionary_has_key(dictionary: Dictionary, key: String) -> bool:
 	return dictionary.has(key) or dictionary.has(StringName(key))
 
 
+## 按 String 键或对应的 StringName 键读取字典值。
+## [br]
+## @api private
+## [br]
 static func _get_dictionary_value(dictionary: Dictionary, key: String) -> Variant:
 	if dictionary.has(key):
 		return dictionary[key]
 	return dictionary[StringName(key)]
 
 
+## 将文本解析为非负数组索引；无效输入返回 -1。
+## [br]
+## @api private
+## [br]
 static func _parse_non_negative_index(text: String) -> int:
 	if text.is_empty() or not text.is_valid_int():
 		return -1
@@ -844,8 +1032,16 @@ static func _parse_non_negative_index(text: String) -> int:
 	return index if index >= 0 else -1
 
 
+## 比较两个值并返回排序关系结果。
+## [br]
+## @api private
+## [br]
 static func _compare_values(left: Variant, right: Variant) -> int:
-	if GFVariantData.values_equal(left, right, { "match_string_names": true }):
+	if GFVariantData.values_equal(
+		left,
+		right,
+		{ "match_string_names": true }
+	):
 		return 0
 
 	if _is_number(left) and _is_number(right):
@@ -891,6 +1087,10 @@ static func _compare_values(left: Variant, right: Variant) -> int:
 	return -1 if left_fallback_text < right_fallback_text else 1
 
 
+## 在避免浮点精度损失的情况下比较 int64 与 float。
+## [br]
+## @api private
+## [br]
 static func _compare_integer_to_float(integer_value: int, float_value: float) -> int:
 	if is_nan(float_value) or float_value == INF:
 		return -1
@@ -913,6 +1113,10 @@ static func _compare_integer_to_float(integer_value: int, float_value: float) ->
 	return -1 if truncated_as_float < float_value else 1
 
 
+## 检查源数组或文本值是否包含给定值。
+## [br]
+## @api private
+## [br]
 static func _matches_contains(source_value: Variant, value: Variant) -> bool:
 	if source_value is Array:
 		var source_array: Array = source_value
@@ -932,14 +1136,26 @@ static func _matches_contains(source_value: Variant, value: Variant) -> bool:
 	return false
 
 
+## 判断 Variant 值是否为 int 或 float。
+## [br]
+## @api private
+## [br]
 static func _is_number(value: Variant) -> bool:
 	return value is int or value is float
 
 
+## 判断 Variant 值是否为 String 或 StringName。
+## [br]
+## @api private
+## [br]
 static func _is_text_value(value: Variant) -> bool:
 	return value is String or value is StringName
 
 
+## 仅当 Variant 值为 Callable 时返回该回调。
+## [br]
+## @api private
+## [br]
 func _variant_to_callable(value: Variant) -> Callable:
 	if value is Callable:
 		var callable_value: Callable = value

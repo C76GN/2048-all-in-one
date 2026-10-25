@@ -607,6 +607,9 @@ func test_resume_request_synchronizes_gf_time_without_closing_ui_stack() -> void
 	var architecture: GFArchitecture = GFArchitecture.new()
 	await _register_pause_utilities(architecture)
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var flow_system: TestGameFlowSystemSpy = TestGameFlowSystemSpy.new()
 	await architecture.register_utility(GFUIUtility, ui_utility)
 	await architecture.register_utility(GFNotificationUtility, GFNotificationUtility.new())
@@ -640,6 +643,9 @@ func test_restart_request_preserves_ui_stack_and_delegates_restart() -> void:
 	var architecture: GFArchitecture = GFArchitecture.new()
 	await _register_pause_utilities(architecture)
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var flow_system: TestGameFlowSystemSpy = TestGameFlowSystemSpy.new()
 	await architecture.register_utility(GFUIUtility, ui_utility)
 	await architecture.register_utility(GFNotificationUtility, GFNotificationUtility.new())
@@ -666,6 +672,9 @@ func test_return_to_main_menu_request_preserves_ui_stack_unpauses_and_routes() -
 	var architecture: GFArchitecture = GFArchitecture.new()
 	await _register_pause_utilities(architecture)
 	var ui_utility: GFUIUtility = GFUIUtility.new()
+	var _ui_context: TestArchitectureContext = TestArchitectureContext.create_ui_host(
+		self, architecture, ui_utility
+	)
 	var flow_system: TestGameFlowSystemSpy = TestGameFlowSystemSpy.new()
 	var router: TestSceneRouterSystemSpy = TestSceneRouterSystemSpy.new()
 	await architecture.register_utility(GFUIUtility, ui_utility)

@@ -362,7 +362,7 @@ func test_serialization_failure_updates_health_once_before_storage_write() -> vo
 	var save_error: Error = settings.save_settings()
 	var health: Dictionary = settings.get_persistence_health_snapshot()
 	assert_push_error(
-		"设置数据包含循环引用",
+		"[settings_utility.persistence_cycle]",
 		"GF 序列化边界应明确报告拒绝循环引用。"
 	)
 

@@ -160,6 +160,8 @@ func dispose() -> void:
 			"Chunk Profile Utility disposed before quiesce converged."
 		)
 	_active_stage = null
+	if _executor != null:
+		_executor.clear_providers()
 	_registered_profiles.clear()
 	_pending_unregister.clear()
 	_scope_basis_states.clear()
@@ -460,8 +462,10 @@ func materialize_chunks_async(
 
 		var profile_id: StringName = profile.profile_id
 		var sink: ChunkProfileLoadSink = ChunkProfileLoadSink.new()
+		var blob_provider: ChunkBlobSaveSectionProvider = profile.providers[0]
+		var sink_token: StringName = blob_provider.retain_load_sink(sink)
 		var context: Dictionary = {
-			ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: sink,
+			ChunkBlobSaveSectionProvider.LOAD_SINK_CONTEXT_KEY: sink_token,
 		}
 		var metadata: Dictionary = {
 			&"read_kind": &"chunk_materialization",
@@ -475,6 +479,7 @@ func materialize_chunks_async(
 		var result: GFSaveProfileResult = await _await_profile_operation(
 			operation
 		)
+		blob_provider.release_load_sink(sink_token)
 		_queue_profile_unregister(profile_id)
 		_drain_pending_unregisters()
 		if not _is_successful_chunk_load(result, profile_id):
@@ -711,8 +716,10 @@ func _fail_stage_before_operation(
 
 
 func _register_profile(profile: GFSaveProfile) -> Error:
-	if _profile_utility == null or profile == null:
+	if _profile_utility == null or _executor == null or profile == null:
 		return ERR_UNAVAILABLE
+	if profile.providers.size() != 1 or not profile.providers[0] is ChunkBlobSaveSectionProvider:
+		return ERR_INVALID_DATA
 	if _registered_profiles.has(profile.profile_id):
 		return ERR_ALREADY_IN_USE
 	var report: Dictionary = _profile_utility.register_profile(profile)
@@ -721,6 +728,10 @@ func _register_profile(profile: GFSaveProfile) -> Error:
 		return ERR_CANT_CREATE
 	var registered: bool = registered_value
 	if not registered:
+		return ERR_CANT_CREATE
+	var provider: ChunkBlobSaveSectionProvider = profile.providers[0]
+	if not _executor.register_provider(profile.profile_id, provider):
+		var _unregistered: bool = _profile_utility.unregister_profile(profile.profile_id)
 		return ERR_CANT_CREATE
 	_registered_profiles[profile.profile_id] = true
 	return OK
@@ -747,12 +758,14 @@ func _drain_pending_unregisters() -> void:
 			_profile_utility.get_profile_state_snapshot(profile_id)
 		)
 		if snapshot.is_empty():
+			_executor.unregister_provider(profile_id)
 			var _erased_missing: bool = _pending_unregister.erase(profile_id)
 			var _forgotten_missing: bool = _registered_profiles.erase(profile_id)
 			continue
 		if not _is_profile_known_idle(snapshot, profile_id):
 			continue
 		if _profile_utility.unregister_profile(profile_id):
+			_executor.unregister_provider(profile_id)
 			var _erased: bool = _pending_unregister.erase(profile_id)
 			var _forgotten: bool = _registered_profiles.erase(profile_id)
 
@@ -1366,12 +1379,7 @@ func _await_profile_operation(
 ) -> GFSaveProfileResult:
 	if operation == null:
 		return null
-	if operation.is_completed():
-		return operation.get_result()
-	var completed_value: Variant = await operation.completed
-	if completed_value is GFSaveProfileResult:
-		return completed_value
-	return operation.get_result()
+	return await operation.wait_result_async()
 
 
 func _is_successful_chunk_load(

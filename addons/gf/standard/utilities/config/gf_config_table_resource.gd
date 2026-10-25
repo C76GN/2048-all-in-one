@@ -1,3 +1,5 @@
+@tool
+
 ## GFConfigTableResource: 可保存为 Godot Resource 的通用配置表。
 ##
 ## 用于承载导表工具生成的单表数据，保留稳定顺序、可选 schema、可选 ID 索引和元数据。
@@ -139,11 +141,17 @@ func get_records_by_id(duplicate_records: bool = true) -> Dictionary:
 func get_index_ids() -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for index_id: Variant in records_by_index.keys():
-		_append_index_id(result, GFVariantData.to_string_name(index_id))
+		_append_index_id(
+			result,
+			GFVariantData.to_string_name(index_id)
+		)
 	if schema != null:
 		for index: GFConfigTableIndexDefinition in schema.indexes:
 			if index != null and index.is_valid_definition():
-				_append_index_id(result, index.get_index_id())
+				_append_index_id(
+					result,
+					index.get_index_id()
+				)
 	result.sort()
 	return result
 
@@ -218,7 +226,11 @@ func make_index_key(index_id: StringName, record: Dictionary) -> String:
 ## @return: 存在返回 true。
 func has_index_key(index_id: StringName, index_key: String) -> bool:
 	var index_data: Dictionary = _get_index_data(index_id)
-	var value: Variant = GFVariantData.get_option_value(index_data, index_key, null)
+	var value: Variant = GFVariantData.get_option_value(
+		index_data,
+		index_key,
+		null
+	)
 	return value is Array and not GFVariantData.as_array(value).is_empty()
 
 
@@ -237,12 +249,23 @@ func has_index_key(index_id: StringName, index_key: String) -> bool:
 ## @return: 命中的记录列表；未命中时返回空数组。
 ## [br]
 ## @schema return: Array[Dictionary]，每个 Dictionary 是一条配置记录。
-func get_index_records(index_id: StringName, index_key: String, duplicate_records: bool = true) -> Array[Dictionary]:
+func get_index_records(
+	index_id: StringName,
+	index_key: String,
+	duplicate_records: bool = true
+) -> Array[Dictionary]:
 	var index_data: Dictionary = _get_index_data(index_id)
-	var value: Variant = GFVariantData.get_option_value(index_data, index_key, [])
+	var value: Variant = GFVariantData.get_option_value(
+		index_data,
+		index_key,
+		[]
+	)
 	if not (value is Array):
 		return []
-	return _duplicate_record_array(GFVariantData.as_array(value), duplicate_records)
+	return _duplicate_record_array(
+		GFVariantData.as_array(value),
+		duplicate_records
+	)
 
 
 ## 根据命名索引获取第一条记录。
@@ -260,9 +283,17 @@ func get_index_records(index_id: StringName, index_key: String, duplicate_record
 ## @return: 找到时返回第一条记录 Dictionary，否则返回 null。
 ## [br]
 ## @schema return: Variant，找到时为 Dictionary，未命中时为 null。
-func get_index_record(index_id: StringName, index_key: String, duplicate_record: bool = true) -> Variant:
+func get_index_record(
+	index_id: StringName,
+	index_key: String,
+	duplicate_record: bool = true
+) -> Variant:
 	var index_data: Dictionary = _get_index_data(index_id)
-	var value: Variant = GFVariantData.get_option_value(index_data, index_key, [])
+	var value: Variant = GFVariantData.get_option_value(
+		index_data,
+		index_key,
+		[]
+	)
 	if not (value is Array):
 		return null
 	var matches: Array = GFVariantData.as_array(value)
@@ -314,10 +345,12 @@ func rebuild_indexes() -> int:
 ## @schema return: GFConfigValidationReport 兼容 Dictionary。
 func validate_records(options: Dictionary = {}) -> Dictionary:
 	if schema == null:
-		return GFConfigValidationReport.new().make_error_report(
-			get_table_key(),
-			"missing_schema",
-			"配置表资源缺少 schema：%s。" % String(get_table_key())
+		return (
+			GFConfigValidationReport.new().make_error_report(
+				get_table_key(),
+				"missing_schema",
+				"配置表资源缺少 schema：%s。" % String(get_table_key())
+			)
 		)
 	return schema.validate_table(records, options)
 
@@ -328,11 +361,13 @@ func validate_records(options: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @since 5.2.0
 ## [br]
-## @return: 新配置表资源。
+## @return 新配置表资源；原有 schema 无法复制时返回 null，不返回丢失 schema 的表。
 func duplicate_table() -> GFConfigTableResource:
 	var table: GFConfigTableResource = GFConfigTableResource.new()
 	table.table_name = table_name
 	table.schema = schema.duplicate_schema() if schema != null else null
+	if schema != null and table.schema == null:
+		return null
 	table.records = get_records(true)
 	table.records_by_id = _duplicate_record_index(records_by_id, true)
 	table.records_by_index = _duplicate_records_by_index(records_by_index, true)
@@ -342,6 +377,10 @@ func duplicate_table() -> GFConfigTableResource:
 
 # --- 私有/辅助方法 ---
 
+## 根据表 ID 字段为当前记录构建查找索引。
+## [br]
+## @api private
+## [br]
 func _build_index_from_records() -> Dictionary:
 	var id_field: StringName = get_id_field()
 	if id_field == &"":
@@ -356,6 +395,10 @@ func _build_index_from_records() -> Dictionary:
 	return result
 
 
+## 按 schema 中的索引定义构建所有有效索引。
+## [br]
+## @api private
+## [br]
 func _build_indexes_from_records() -> Dictionary:
 	var result: Dictionary = {}
 	if schema == null:
@@ -368,18 +411,32 @@ func _build_indexes_from_records() -> Dictionary:
 	return result
 
 
+## 按指定索引定义为表记录生成复合键查找索引。
+## [br]
+## @api private
+## [br]
 func _build_index_from_definition(index: GFConfigTableIndexDefinition) -> Dictionary:
 	var result: Dictionary = {}
 	for record: Dictionary in records:
 		var index_key: String = index.make_key(record)
 		if index_key.is_empty():
 			continue
-		var bucket: Array = GFVariantData.as_array(GFVariantData.get_option_value(result, index_key, []))
+		var bucket: Array = GFVariantData.as_array(
+			GFVariantData.get_option_value(
+				result,
+				index_key,
+				[]
+			)
+		)
 		bucket.append(record)
 		result[index_key] = bucket
 	return result
 
 
+## 按配置表 ID 字段检查记录是否匹配给定 ID。
+## [br]
+## @api private
+## [br]
 func _record_matches_id(record: Dictionary, record_id: Variant) -> bool:
 	var id_field: StringName = get_id_field()
 	if id_field == &"" or not _record_has_id_field(record, id_field):
@@ -387,14 +444,26 @@ func _record_matches_id(record: Dictionary, record_id: Variant) -> bool:
 	return GFVariantData.get_option_value(record, id_field) == record_id
 
 
+## 检查记录是否包含指定 StringName 或文本形式的 ID 字段。
+## [br]
+## @api private
+## [br]
 func _record_has_id_field(record: Dictionary, id_field: StringName) -> bool:
 	return record.has(id_field) or record.has(String(id_field))
 
 
+## 深复制单条记录字典。
+## [br]
+## @api private
+## [br]
 func _duplicate_record(record: Dictionary) -> Dictionary:
 	return record.duplicate(true)
 
 
+## 复制 ID 索引，并按参数决定是否复制索引中的记录。
+## [br]
+## @api private
+## [br]
 func _duplicate_record_index(source_index: Dictionary, duplicate_records: bool) -> Dictionary:
 	var result: Dictionary = {}
 	for record_id: Variant in source_index.keys():
@@ -407,6 +476,10 @@ func _duplicate_record_index(source_index: Dictionary, duplicate_records: bool) 
 	return result
 
 
+## 复制复合索引，并按参数决定是否复制索引中的记录。
+## [br]
+## @api private
+## [br]
 func _duplicate_records_by_index(source_index: Dictionary, duplicate_records: bool) -> Dictionary:
 	var result: Dictionary = {}
 	for index_id: Variant in source_index.keys():
@@ -420,13 +493,20 @@ func _duplicate_records_by_index(source_index: Dictionary, duplicate_records: bo
 		for index_key: Variant in source_records_by_key.keys():
 			var rows: Variant = source_records_by_key[index_key]
 			if rows is Array:
-				records_by_key[index_key] = _duplicate_record_array(GFVariantData.as_array(rows), duplicate_records)
+				records_by_key[index_key] = _duplicate_record_array(
+					GFVariantData.as_array(rows),
+					duplicate_records
+				)
 			else:
 				records_by_key[index_key] = rows
 		result[index_id] = records_by_key
 	return result
 
 
+## 复制记录数组中的字典项。
+## [br]
+## @api private
+## [br]
 func _duplicate_record_array(source_records: Array, duplicate_records: bool) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for value: Variant in source_records:
@@ -436,24 +516,40 @@ func _duplicate_record_array(source_records: Array, duplicate_records: bool) -> 
 	return result
 
 
+## 从当前 schema 读取指定索引定义。
+## [br]
+## @api private
+## [br]
 func _get_index_definition(index_id: StringName) -> GFConfigTableIndexDefinition:
 	if schema == null:
 		return null
 	return schema.get_index(index_id)
 
 
+## 读取或按定义构建指定索引的数据。
+## [br]
+## @api private
+## [br]
 func _get_index_data(index_id: StringName) -> Dictionary:
 	var index: GFConfigTableIndexDefinition = _get_index_definition(index_id)
 	if index != null and index.is_valid_definition():
 		return _build_index_from_definition(index)
 
-	var value: Variant = GFVariantData.get_option_value(records_by_index, index_id, null)
+	var value: Variant = GFVariantData.get_option_value(
+		records_by_index,
+		index_id,
+		null
+	)
 	if value is Dictionary:
 		var index_data: Dictionary = value
 		return index_data
 	return {}
 
 
+## 将非空且未重复的索引 ID 追加到数组。
+## [br]
+## @api private
+## [br]
 func _append_index_id(target: PackedStringArray, index_id: StringName) -> void:
 	if index_id == &"" or target.has(String(index_id)):
 		return

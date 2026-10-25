@@ -49,8 +49,19 @@ const STATUS_FAILED: StringName = &"failed"
 
 # --- 私有变量 ---
 
+## 不强持有调用目标的弱引用。
+## [br]
+## @api private
 var _owner_ref: WeakRef = null
+
+## 创建记录时捕获的稳定目标 ID；调用前与弱引用当前对象核对，结果报告仍保留此初始身份。
+## [br]
+## @api private
 var _initial_owner_instance_id: int = 0
+
+## invoke() 要解析并调用的方法名。
+## [br]
+## @api private
 var _method_name: StringName = &""
 
 
@@ -93,28 +104,62 @@ func _init(owner: Object = null, method_name: StringName = &"") -> void:
 ## @schema return: Dictionary with status, invoked, value, error_code, initial_owner_instance_id, and method_name.
 func invoke(arguments: Array = []) -> Dictionary:
 	if not _has_valid_definition():
-		return _make_result(STATUS_FAILED, null, ERR_INVALID_PARAMETER)
+		return _make_result(
+			STATUS_FAILED,
+			null,
+			ERR_INVALID_PARAMETER
+		)
 
 	var owner_value: Variant = _owner_ref.get_ref()
 	if not (owner_value is Object):
-		return _make_result(STATUS_OWNER_RELEASED, null, ERR_DOES_NOT_EXIST)
+		return _make_result(
+			STATUS_OWNER_RELEASED,
+			null,
+			ERR_DOES_NOT_EXIST
+		)
 	var owner: Object = owner_value
 	if not is_instance_valid(owner):
-		return _make_result(STATUS_OWNER_RELEASED, null, ERR_DOES_NOT_EXIST)
+		return _make_result(
+			STATUS_OWNER_RELEASED,
+			null,
+			ERR_DOES_NOT_EXIST
+		)
 	if owner.get_instance_id() != _initial_owner_instance_id:
-		return _make_result(STATUS_OWNER_RELEASED, null, ERR_DOES_NOT_EXIST)
+		return _make_result(
+			STATUS_OWNER_RELEASED,
+			null,
+			ERR_DOES_NOT_EXIST
+		)
 	if not owner.has_method(_method_name):
-		return _make_result(STATUS_METHOD_MISSING, null, ERR_DOES_NOT_EXIST)
-	var argument_validation_error: Error = _validate_argument_count(owner, arguments.size())
+		return _make_result(
+			STATUS_METHOD_MISSING,
+			null,
+			ERR_DOES_NOT_EXIST
+		)
+	var argument_validation_error: Error = _validate_argument_count(
+		owner,
+		arguments.size()
+	)
 	if argument_validation_error != OK:
-		return _make_result(STATUS_FAILED, null, argument_validation_error)
+		return _make_result(
+			STATUS_FAILED,
+			null,
+			argument_validation_error
+		)
 
 	var value: Variant = owner.callv(_method_name, arguments)
-	return _make_result(STATUS_INVOKED, value, OK)
+	return _make_result(
+		STATUS_INVOKED,
+		value,
+		OK
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 检查目标引用、初始实例 ID 和方法名是否已完成初始化。
+## [br]
+## @api private
 func _has_valid_definition() -> bool:
 	return (
 		_owner_ref != null
@@ -123,7 +168,14 @@ func _has_valid_definition() -> bool:
 	)
 
 
-func _make_result(status: StringName, value: Variant, error_code: Error) -> Dictionary:
+## 按统一字段构造调用状态结果字典。
+## [br]
+## @api private
+func _make_result(
+	status: StringName,
+	value: Variant,
+	error_code: Error
+) -> Dictionary:
 	return {
 		"status": status,
 		"invoked": status == STATUS_INVOKED,
@@ -134,6 +186,11 @@ func _make_result(status: StringName, value: Variant, error_code: Error) -> Dict
 	}
 
 
+## 在同名反射记录中寻找接受该参数数量的签名；默认参数降低下限，VARARG 取消上限。
+## [br]
+## @api private
+## [br]
+## @return: 匹配为 OK；有可读签名但数量不符为 ERR_INVALID_PARAMETER，无可读签名为 ERR_INVALID_DATA。
 func _validate_argument_count(owner: Object, argument_count: int) -> Error:
 	var found_valid_signature: bool = false
 	for method_record: Dictionary in owner.get_method_list():

@@ -45,7 +45,14 @@ const METADATA_STATE_EMPTY: StringName = &"empty"
 ## @since 8.0.0
 const METADATA_STATE_VALID: StringName = &"valid"
 
+## 自定义来源键后用于分隔来源前缀与键名编码的文本。
+## [br]
+## @api private
 const _CUSTOM_SOURCE_KEY_SEPARATOR: String = "__"
+
+## 将 UTF-8 字节转换为小写十六进制文本时使用的数字表。
+## [br]
+## @api private
 const _HEX_DIGITS: String = "0123456789abcdef"
 
 
@@ -67,9 +74,7 @@ static func normalize_metadata(value: Variant) -> Dictionary:
 		return {}
 	if value is Dictionary:
 		return GFVariantData.to_dictionary(value)
-	return {
-		"value": GFVariantData.duplicate_variant(value),
-	}
+	return { "value": GFVariantData.duplicate_variant(value), }
 
 
 ## 写入对象资产元数据。
@@ -99,12 +104,20 @@ func write_object_metadata(
 
 	var metadata_key: StringName = _get_metadata_key(options)
 	var normalized_metadata: Dictionary = normalize_metadata(metadata)
-	if normalized_metadata.is_empty() and not GFVariantData.get_option_bool(options, "mark_scanned_empty", false):
-		clear_object_metadata(target, {
-			"metadata_key": metadata_key,
-			"clear_source": true,
-		})
-		return _make_record_for_object(target, normalized_metadata, options)
+	if normalized_metadata.is_empty() and not GFVariantData.get_option_bool(
+		options,
+		"mark_scanned_empty",
+		false
+	):
+		clear_object_metadata(
+			target,
+			{ "metadata_key": metadata_key, "clear_source": true, }
+		)
+		return _make_record_for_object(
+			target,
+			normalized_metadata,
+			options
+		)
 
 	target.set_meta(metadata_key, normalized_metadata)
 
@@ -115,7 +128,11 @@ func write_object_metadata(
 	elif target.has_meta(source_key):
 		target.remove_meta(source_key)
 
-	return _make_record_for_object(target, normalized_metadata, options)
+	return _make_record_for_object(
+		target,
+		normalized_metadata,
+		options
+	)
 
 
 ## 读取对象资产元数据。
@@ -170,9 +187,21 @@ func read_object_metadata_with_schema(
 	if schema == null:
 		return metadata
 
-	var include_optional: bool = GFVariantData.get_option_bool(options, "include_optional_defaults", true)
-	var should_coerce: bool = GFVariantData.get_option_bool(options, "coerce_values", schema.coerce_values)
-	return schema.apply_defaults(metadata, include_optional, should_coerce)
+	var include_optional: bool = GFVariantData.get_option_bool(
+		options,
+		"include_optional_defaults",
+		true
+	)
+	var should_coerce: bool = GFVariantData.get_option_bool(
+		options,
+		"coerce_values",
+		schema.coerce_values
+	)
+	return schema.apply_defaults(
+		metadata,
+		include_optional,
+		should_coerce
+	)
 
 
 ## 用通用 Dictionary schema 校验对象资产元数据。
@@ -199,22 +228,19 @@ func validate_object_metadata(
 ) -> Dictionary:
 	if schema == null:
 		var missing_schema_report: GFValidationReport = GFValidationReport.new("Asset metadata")
-		var _missing_schema_issue: RefCounted = missing_schema_report.add_error(
-			&"missing_schema",
-			"Metadata schema is null."
-		)
+		var _missing_schema_issue: RefCounted = missing_schema_report.add_error(&"missing_schema", "Metadata schema is null.")
 		return _encode_report(missing_schema_report.to_dict())
 	if target == null:
 		var missing_target_report: GFValidationReport = GFValidationReport.new("Asset metadata")
-		var _missing_target_issue: RefCounted = missing_target_report.add_error(
-			&"missing_target",
-			"Metadata target is null."
-		)
+		var _missing_target_issue: RefCounted = missing_target_report.add_error(&"missing_target", "Metadata target is null.")
 		return _encode_report(missing_target_report.to_dict())
 
 	var metadata: Dictionary = read_object_metadata(target, options)
 	return _encode_report(
-		schema.validate_dictionary(metadata, _make_schema_validation_options(target, options)).to_dict()
+		schema.validate_dictionary(
+			metadata,
+			_make_schema_validation_options(target, options)
+		).to_dict()
 	)
 
 
@@ -281,7 +307,11 @@ func clear_object_metadata(target: Object, options: Dictionary = {}) -> void:
 		if target.has_meta(metadata_key):
 			target.remove_meta(metadata_key)
 		var source_key: StringName = _get_metadata_source_key(metadata_key)
-		if GFVariantData.get_option_bool(options, "clear_source", true) and target.has_meta(source_key):
+		if GFVariantData.get_option_bool(
+			options,
+			"clear_source",
+			true
+		) and target.has_meta(source_key):
 			target.remove_meta(source_key)
 
 
@@ -323,7 +353,11 @@ func collect_node_tree_dicts(root: Node, options: Dictionary = {}) -> Array[Dict
 	var collection: Dictionary = _collect_node_tree_data(root, options)
 	for record: GFAssetMetadataRecord in _get_record_array(collection):
 		var record_data: Dictionary = record.to_dict()
-		if GFVariantData.get_option_bool(options, "json_safe", false):
+		if GFVariantData.get_option_bool(
+			options,
+			"json_safe",
+			false
+		):
 			record_data = _to_json_safe_dictionary(record_data)
 		result.append(record_data)
 	return result
@@ -348,42 +382,73 @@ func build_node_tree_report(root: Node, options: Dictionary = {}) -> Dictionary:
 	var report: GFValidationReport = GFValidationReport.new("Asset metadata")
 	if root == null:
 		var _add_error_result_207: Variant = report.add_error(&"missing_root", "Root node is null.")
-		return _encode_report(report.to_dict({}, _get_report_options()))
+		return _encode_report(
+			report.to_dict(
+				{},
+				_get_report_options()
+			)
+		)
 
 	var collect_options: Dictionary = options.duplicate(true)
 	collect_options["json_safe"] = false
 	var collection: Dictionary = _collect_node_tree_data(root, collect_options)
-	var entries: Array[Dictionary] = _records_to_dicts(_get_record_array(collection), collect_options)
-	return _encode_report(report.to_dict({
-		"source_path": _get_source_path(root, options),
-		"entry_count": entries.size(),
-		"entries": entries,
-		"visited_node_count": GFVariantData.get_option_int(collection, "visited_node_count"),
-		"max_nodes": GFVariantData.get_option_int(collection, "max_nodes", -1),
-		"truncated": GFVariantData.get_option_bool(collection, "truncated"),
-	}, _get_report_options()))
+	var entries: Array[Dictionary] = _records_to_dicts(
+		_get_record_array(collection),
+		collect_options
+	)
+	return _encode_report(
+		report.to_dict(
+			{
+				"source_path": _get_source_path(root, options),
+				"entry_count": entries.size(),
+				"entries": entries,
+				"visited_node_count": GFVariantData.get_option_int(collection, "visited_node_count"),
+				"max_nodes": GFVariantData.get_option_int(
+					collection,
+					"max_nodes",
+					-1
+				),
+				"truncated": GFVariantData.get_option_bool(collection, "truncated"),
+			},
+			_get_report_options()
+		)
+	)
 
 
 # --- 私有/辅助方法 ---
 
+## 遍历节点树并收集记录，同时返回访问数量和节点限制状态。
+## [br]
+## @api private
 func _collect_node_tree_data(root: Node, options: Dictionary) -> Dictionary:
 	var records: Array[GFAssetMetadataRecord] = []
 	if root == null:
 		return {
 			"records": records,
 			"visited_node_count": 0,
-			"max_nodes": GFVariantData.get_option_int(options, "max_nodes", -1),
+			"max_nodes": GFVariantData.get_option_int(
+				options,
+				"max_nodes",
+				-1
+			),
 			"truncated": false,
 		}
 
-	var max_depth: int = GFVariantData.get_option_int(options, "max_depth", -1)
-	var max_nodes: int = GFVariantData.get_option_int(options, "max_nodes", -1)
+	var max_depth: int = GFVariantData.get_option_int(
+		options,
+		"max_depth",
+		-1
+	)
+	var max_nodes: int = GFVariantData.get_option_int(
+		options,
+		"max_nodes",
+		-1
+	)
 	var visited_node_count: int = 0
 	var truncated: bool = false
-	var stack: Array[Dictionary] = [{
-		"node": root,
-		"depth": 0,
-	}]
+	var stack: Array[Dictionary] = [
+		{ "node": root, "depth": 0, },
+	]
 
 	while not stack.is_empty():
 		if max_nodes >= 0 and visited_node_count >= max_nodes:
@@ -401,20 +466,28 @@ func _collect_node_tree_data(root: Node, options: Dictionary) -> Dictionary:
 		var metadata_state: StringName = get_object_metadata_state(node, options)
 		if metadata_state != METADATA_STATE_ABSENT:
 			var metadata: Dictionary = read_object_metadata(node, options)
-			records.append(_make_record_for_node(root, node, metadata, options))
+			records.append(
+				_make_record_for_node(
+					root,
+					node,
+					metadata,
+					options
+				)
+			)
 
 		if max_depth >= 0 and depth >= max_depth:
 			continue
 
 		var children: Array = node.get_children()
-		for child_index: int in range(children.size() - 1, -1, -1):
+		for child_index: int in range(
+			children.size() - 1,
+			-1,
+			-1
+		):
 			var child: Node = _get_node_value(children[child_index])
 			if child == null:
 				continue
-			stack.append({
-				"node": child,
-				"depth": depth + 1,
-			})
+			stack.append({ "node": child, "depth": depth + 1, })
 
 	return {
 		"records": records,
@@ -424,6 +497,9 @@ func _collect_node_tree_data(root: Node, options: Dictionary) -> Dictionary:
 	}
 
 
+## 从集合结果中筛选并返回 GFAssetMetadataRecord 实例。
+## [br]
+## @api private
 func _get_record_array(collection: Dictionary) -> Array[GFAssetMetadataRecord]:
 	var records: Array[GFAssetMetadataRecord] = []
 	for record_value: Variant in GFVariantData.get_option_array(collection, "records"):
@@ -433,16 +509,26 @@ func _get_record_array(collection: Dictionary) -> Array[GFAssetMetadataRecord]:
 	return records
 
 
+## 将记录转换为字典，并按选项选择是否编码为 JSON 安全字典。
+## [br]
+## @api private
 func _records_to_dicts(records: Array[GFAssetMetadataRecord], options: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for record: GFAssetMetadataRecord in records:
 		var record_data: Dictionary = record.to_dict()
-		if GFVariantData.get_option_bool(options, "json_safe", false):
+		if GFVariantData.get_option_bool(
+			options,
+			"json_safe",
+			false
+		):
 			record_data = _to_json_safe_dictionary(record_data)
 		result.append(record_data)
 	return result
 
 
+## 为节点创建记录，保存相对根路径和来源场景信息。
+## [br]
+## @api private
 func _make_record_for_node(
 	root: Node,
 	node: Node,
@@ -457,12 +543,19 @@ func _make_record_for_node(
 	var _configure_result_249: Variant = record.configure(
 		_normalize_source_path(_get_source_path(root, options)),
 		subject_path,
-		GFVariantData.get_option_string_name(options, "subject_kind", &"node"),
+		GFVariantData.get_option_string_name(
+			options,
+			"subject_kind",
+			&"node"
+		),
 		metadata
 	)
 	return record
 
 
+## 按选项中的来源和对象路径信息创建元数据记录。
+## [br]
+## @api private
 func _make_record_for_object(
 	_target: Object,
 	metadata: Dictionary,
@@ -471,13 +564,26 @@ func _make_record_for_object(
 	var record: GFAssetMetadataRecord = GFAssetMetadataRecord.new()
 	var _configure_result_264: Variant = record.configure(
 		_normalize_source_path(GFVariantData.get_option_string(options, "source_path")),
-		NodePath(GFVariantData.get_option_string(options, "subject_path", ".")),
-		GFVariantData.get_option_string_name(options, "subject_kind", &"object"),
+		NodePath(
+			GFVariantData.get_option_string(
+				options,
+				"subject_path",
+				"."
+			)
+		),
+		GFVariantData.get_option_string_name(
+			options,
+			"subject_kind",
+			&"object"
+		),
 		metadata
 	)
 	return record
 
 
+## 优先返回显式来源路径，否则使用根场景路径或空字符串。
+## [br]
+## @api private
 func _get_source_path(root: Node, options: Dictionary) -> String:
 	var explicit_source_path: String = GFVariantData.get_option_string(options, "source_path")
 	if not explicit_source_path.is_empty():
@@ -487,6 +593,9 @@ func _get_source_path(root: Node, options: Dictionary) -> String:
 	return ""
 
 
+## 读取非空 metadata_key 选项，否则返回默认元数据键。
+## [br]
+## @api private
 func _get_metadata_key(options: Dictionary) -> StringName:
 	if options.has("metadata_key"):
 		var metadata_key: StringName = GFVariantData.get_option_string_name(options, "metadata_key")
@@ -495,6 +604,9 @@ func _get_metadata_key(options: Dictionary) -> StringName:
 	return META_ASSET_METADATA
 
 
+## 生成去重后的元数据键列表；缺少有效列表时使用单个默认键。
+## [br]
+## @api private
 func _get_metadata_keys(options: Dictionary) -> Array[StringName]:
 	if options.has("metadata_keys"):
 		var configured_keys: Array[StringName] = []
@@ -508,11 +620,17 @@ func _get_metadata_keys(options: Dictionary) -> Array[StringName]:
 	return result
 
 
+## 仅将非空且尚未出现的键追加到元数据键列表。
+## [br]
+## @api private
 func _append_metadata_key(result: Array[StringName], key: StringName) -> void:
 	if key != &"" and not result.has(key):
 		result.append(key)
 
 
+## 复制校验选项并补齐 subject、path 和可用的来源路径。
+## [br]
+## @api private
 func _make_schema_validation_options(target: Object, options: Dictionary) -> Dictionary:
 	var result: Dictionary = options.duplicate(true)
 	if not result.has("subject"):
@@ -529,11 +647,15 @@ func _make_schema_validation_options(target: Object, options: Dictionary) -> Dic
 	return result
 
 
+## 获取元数据来源键；自定义元数据键会编码后附加到来源前缀。
+## [br]
+## @api private
 func _get_metadata_source_key(metadata_key: StringName) -> StringName:
 	if metadata_key == META_ASSET_METADATA:
 		return META_ASSET_METADATA_SOURCE
 	return StringName(
-		"%s%s%s" % [
+		"%s%s%s"
+		% [
 			String(META_ASSET_METADATA_SOURCE),
 			_CUSTOM_SOURCE_KEY_SEPARATOR,
 			_utf8_hex(String(metadata_key)),
@@ -541,19 +663,34 @@ func _get_metadata_source_key(metadata_key: StringName) -> StringName:
 	)
 
 
+## 将字符串的 UTF-8 字节逐字节编码为小写十六进制文本。
+## [br]
+## @api private
 func _utf8_hex(value: String) -> String:
 	var bytes: PackedByteArray = value.to_utf8_buffer()
 	var result: String = ""
 	for byte: int in bytes:
-		result += _HEX_DIGITS.substr((byte >> 4) & 0x0f, 1)
-		result += _HEX_DIGITS.substr(byte & 0x0f, 1)
+		result += _HEX_DIGITS.substr(
+			(byte >> 4) & 0x0f,
+			1
+		)
+		result += _HEX_DIGITS.substr(
+			byte & 0x0f,
+			1
+		)
 	return result
 
 
+## 使用资源路径工具规范化来源路径。
+## [br]
+## @api private
 func _normalize_source_path(path: String) -> String:
 	return GFPathTools.normalize_resource_path(path)
 
 
+## 将 Variant 收窄为 Node；其他类型返回 null。
+## [br]
+## @api private
 func _get_node_value(value: Variant) -> Node:
 	if value is Node:
 		var node: Node = value
@@ -561,29 +698,42 @@ func _get_node_value(value: Variant) -> Node:
 	return null
 
 
+## 按报告编码选项转换字典以供 JSON 安全输出。
+## [br]
+## @api private
 func _to_json_safe_dictionary(data: Dictionary) -> Dictionary:
-	return GFReportValueCodec.to_report_dictionary(data, _get_report_encoding_options())
-
-
-func _encode_report(report: Dictionary) -> Dictionary:
-	return GFReportValueCodec.to_report_dictionary(report, _get_report_encoding_options())
-
-
-func _get_report_encoding_options() -> Dictionary:
-	return GFReportValueCodec.make_redaction_options(
-		GFReportValueCodec.REDACTION_PROFILE_PUBLIC,
-		{
-			"path_redaction": "none",
-			"include_resource_path": true,
-		}
+	return GFReportValueCodec.to_report_dictionary(
+		data,
+		_get_report_encoding_options()
 	)
 
 
+## 按报告编码选项将报告字典编码为标准输出字典。
+## [br]
+## @api private
+func _encode_report(report: Dictionary) -> Dictionary:
+	return GFReportValueCodec.to_report_dictionary(
+		report,
+		_get_report_encoding_options()
+	)
+
+
+## 创建保留资源路径字段的公开报告编码与脱敏选项。
+## [br]
+## @api private
+func _get_report_encoding_options() -> Dictionary:
+	return GFReportValueCodec.make_redaction_options(
+		GFReportValueCodec.REDACTION_PROFILE_PUBLIC,
+		{ "path_redaction": "none", "include_resource_path": true, }
+	)
+
+
+## 返回节点树报告使用的下一步建议和兜底说明。
+## [br]
+## @api private
 func _get_report_options() -> Dictionary:
 	return {
-		"next_actions": {
-			"missing_root": "Pass a valid Node root before collecting asset metadata.",
-		},
+		"next_actions": { "missing_root": "Pass a valid Node root before collecting asset metadata.", },
 		"fallback_action": "Review the first reported asset metadata issue.",
 		"no_action": "No action required.",
 	}

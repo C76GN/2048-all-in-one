@@ -32,12 +32,18 @@ signal job_started(job: GFJob)
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param job: 任务记录。
 ## [br]
 ## @param progress: 当前进度。
 ## [br]
 ## @param message: 进度说明。
-signal job_progressed(job: GFJob, progress: float, message: String)
+signal job_progressed(
+	job: GFJob,
+	progress: float,
+	message: String
+)
 
 ## 任务完成时发出。
 ## [br]
@@ -83,12 +89,46 @@ var max_cancelled_jobs: int = 64
 
 # --- 私有变量 ---
 
+## 为缺少独立 ID 的新任务递增的序号。
+## [br]
+## @api private
+## [br]
 var _job_serial: int = 0
+
+## 以队列名为键保存各队列的等待任务。
+## [br]
+## @api private
+## [br]
 var _queues: Dictionary = {}
+
+## 以 job_id 为键保存可查询任务记录。
+## [br]
+## @api private
+## [br]
 var _jobs: Dictionary = {}
+
+## 按配置保留的已完成任务历史。
+## [br]
+## @api private
+## [br]
 var _completed_jobs: Array[GFJob] = []
+
+## 按配置保留的失败任务历史。
+## [br]
+## @api private
+## [br]
 var _failed_jobs: Array[GFJob] = []
+
+## 按配置保留的取消任务历史。
+## [br]
+## @api private
+## [br]
 var _cancelled_jobs: Array[GFJob] = []
+
+## 以队列名为键记录暂停状态。
+## [br]
+## @api private
+## [br]
 var _paused_queues: Dictionary = {}
 
 
@@ -136,7 +176,10 @@ func enqueue(
 	var effective_queue: StringName = _normalize_queue_name(queue_name)
 	_job_serial += 1
 	var job: GFJob = GFJob.new()
-	job.job_id = StringName("%s:%d" % [String(effective_queue), _job_serial])
+	job.job_id = StringName(
+		"%s:%d"
+		% [String(effective_queue), _job_serial]
+	)
 	job.queue_name = effective_queue
 	job.data = data
 	job.metadata = metadata.duplicate(true)
@@ -191,16 +234,30 @@ func run_next_job(queue_name: StringName, processor: Callable) -> GFJob:
 	var job: GFJob = start_next_job(queue_name)
 	if job == null:
 		return null
+	if job.status != GFJob.Status.ACTIVE or get_job(job.job_id) != job:
+		return job
 
 	var value: Variant = processor.call(job)
 	if value is Dictionary:
 		var data: Dictionary = GFVariantData.as_dictionary(value)
-		if not GFVariantData.get_option_bool(data, "ok", true):
-			var _fail_job_result_191: Variant = fail_job(job.job_id, GFVariantData.get_option_string(data, "error"), value)
+		if not GFVariantData.get_option_bool(
+			data,
+			"ok",
+			true
+		):
+			var _fail_job_result_191: Variant = fail_job(
+				job.job_id,
+				GFVariantData.get_option_string(data, "error"),
+				value
+			)
 		else:
 			var _complete_job_result_193: Variant = complete_job(job.job_id, value)
 	elif value is bool and not GFVariantData.to_bool(value):
-		var _fail_job_result_195: Variant = fail_job(job.job_id, "", value)
+		var _fail_job_result_195: Variant = fail_job(
+			job.job_id,
+			"",
+			value
+		)
 	else:
 		var _complete_job_result_197: Variant = complete_job(job.job_id, value)
 	return job
@@ -210,6 +267,8 @@ func run_next_job(queue_name: StringName, processor: Callable) -> GFJob:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param job_id: 任务 ID。
 ## [br]
 ## @param progress: 当前进度。
@@ -217,12 +276,24 @@ func run_next_job(queue_name: StringName, processor: Callable) -> GFJob:
 ## @param message: 进度说明。
 ## [br]
 ## @return 更新成功返回 true。
-func update_job_progress(job_id: StringName, progress: float, message: String = "") -> bool:
+func update_job_progress(
+	job_id: StringName,
+	progress: float,
+	message: String = ""
+) -> bool:
 	var job: GFJob = get_job(job_id)
 	if job == null or job.is_finished():
 		return false
-	job.progress = clampf(progress, 0.0, 1.0)
-	job_progressed.emit(job, job.progress, message)
+	job.progress = clampf(
+		progress,
+		0.0,
+		1.0
+	)
+	job_progressed.emit(
+		job,
+		job.progress,
+		message
+	)
 	return true
 
 
@@ -247,7 +318,10 @@ func complete_job(job_id: StringName, result: Variant = null) -> bool:
 	job.result = result
 	job.finished_msec = Time.get_ticks_msec()
 	_completed_jobs.append(job)
-	_trim_finished_jobs(_completed_jobs, maxi(max_completed_jobs, 0))
+	_trim_finished_jobs(
+		_completed_jobs,
+		maxi(max_completed_jobs, 0)
+	)
 	job_completed.emit(job)
 	return true
 
@@ -255,6 +329,8 @@ func complete_job(job_id: StringName, result: Variant = null) -> bool:
 ## 标记任务失败。
 ## [br]
 ## @api public
+## [br]
+## @since 3.17.0
 ## [br]
 ## @param job_id: 任务 ID。
 ## [br]
@@ -265,7 +341,11 @@ func complete_job(job_id: StringName, result: Variant = null) -> bool:
 ## @return 标记成功返回 true。
 ## [br]
 ## @schema result: Variant，项目侧失败结果载荷。
-func fail_job(job_id: StringName, error_message: String = "", result: Variant = null) -> bool:
+func fail_job(
+	job_id: StringName,
+	error_message: String = "",
+	result: Variant = null
+) -> bool:
 	var job: GFJob = get_job(job_id)
 	if job == null or job.is_finished():
 		return false
@@ -275,7 +355,10 @@ func fail_job(job_id: StringName, error_message: String = "", result: Variant = 
 	job.result = result
 	job.finished_msec = Time.get_ticks_msec()
 	_failed_jobs.append(job)
-	_trim_finished_jobs(_failed_jobs, maxi(max_failed_jobs, 0))
+	_trim_finished_jobs(
+		_failed_jobs,
+		maxi(max_failed_jobs, 0)
+	)
 	job_failed.emit(job)
 	return true
 
@@ -295,7 +378,10 @@ func cancel_job(job_id: StringName) -> bool:
 	job.status = GFJob.Status.CANCELLED
 	job.finished_msec = Time.get_ticks_msec()
 	_cancelled_jobs.append(job)
-	_trim_finished_jobs(_cancelled_jobs, maxi(max_cancelled_jobs, 0))
+	_trim_finished_jobs(
+		_cancelled_jobs,
+		maxi(max_cancelled_jobs, 0)
+	)
 	job_cancelled.emit(job)
 	return true
 
@@ -326,7 +412,11 @@ func resume_queue(queue_name: StringName = &"default") -> void:
 ## [br]
 ## @return 暂停时返回 true。
 func is_queue_paused(queue_name: StringName = &"default") -> bool:
-	return GFVariantData.get_option_bool(_paused_queues, _normalize_queue_name(queue_name), false)
+	return GFVariantData.get_option_bool(
+		_paused_queues,
+		_normalize_queue_name(queue_name),
+		false
+	)
 
 
 ## 获取任务。
@@ -420,26 +510,52 @@ func get_debug_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 将空队列名映射为 default，其余名称原样返回。
+## [br]
+## @api private
+## [br]
 func _normalize_queue_name(queue_name: StringName) -> StringName:
 	return queue_name if queue_name != &"" else &"default"
 
 
+## 不存在时创建空等待队列，并返回指定名称对应的数组。
+## [br]
+## @api private
+## [br]
 func _ensure_queue(queue_name: StringName) -> Array:
 	if not _queues.has(queue_name):
 		_queues[queue_name] = []
 	return _get_queue(queue_name)
 
 
+## 读取指定队列数组；字典中缺少该队列时提供空数组默认值。
+## [br]
+## @api private
+## [br]
 func _get_queue(queue_name: StringName) -> Array:
-	return GFVariantData.as_array(GFVariantData.get_option_value(_queues, queue_name, []))
+	return GFVariantData.as_array(
+		GFVariantData.get_option_value(
+			_queues,
+			queue_name,
+			[]
+		)
+	)
 
 
+## 从所有等待队列中删除与给定任务相等的条目。
+## [br]
+## @api private
+## [br]
 func _remove_waiting_job_from_queue(job: GFJob) -> void:
 	for queue_value: Variant in _queues.values():
 		var queue: Array = GFVariantData.as_array(queue_value)
 		queue.erase(job)
 
 
+## 从历史数组队首移除超出 limit 的旧任务，并同步删除其 ID 索引。
+## [br]
+## @api private
+## [br]
 func _trim_finished_jobs(jobs: Array[GFJob], limit: int) -> void:
 	while jobs.size() > limit:
 		var removed: GFJob = jobs.pop_front()
@@ -447,6 +563,10 @@ func _trim_finished_jobs(jobs: Array[GFJob], limit: int) -> void:
 			var _removed: bool = _jobs.erase(removed.job_id)
 
 
+## 按输入顺序收集非空任务的字符串 ID。
+## [br]
+## @api private
+## [br]
 func _job_ids(jobs: Array[GFJob]) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for job: GFJob in jobs:
@@ -455,6 +575,10 @@ func _job_ids(jobs: Array[GFJob]) -> PackedStringArray:
 	return result
 
 
+## 从 Variant 数组筛选 GFJob 实例并组成类型化数组。
+## [br]
+## @api private
+## [br]
 func _job_array_from_values(values: Array) -> Array[GFJob]:
 	var jobs: Array[GFJob] = []
 	for value: Variant in values:
@@ -464,6 +588,10 @@ func _job_array_from_values(values: Array) -> Array[GFJob]:
 	return jobs
 
 
+## 仅当 Variant 为 GFJob 时返回强类型任务引用。
+## [br]
+## @api private
+## [br]
 func _variant_to_job(value: Variant) -> GFJob:
 	if value is GFJob:
 		var job: GFJob = value

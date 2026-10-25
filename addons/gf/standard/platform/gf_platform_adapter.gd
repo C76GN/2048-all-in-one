@@ -76,16 +76,76 @@ enum State {
 
 # --- 私有变量 ---
 
+## 配置时规范化并冻结的平台 adapter 标识。
+## [br]
+## @api private
+## [br]
 var _adapter_id: StringName = &""
+
+## 配置时规范化并冻结的平台标识。
+## [br]
+## @api private
+## [br]
 var _platform_id: StringName = &""
+
+## Adapter 声明支持的排序去重契约 ID。
+## [br]
+## @api private
+## [br]
 var _contract_ids: PackedStringArray = PackedStringArray()
+
+## 当前 Adapter 生命周期状态。
+## [br]
+## @api private
+## [br]
 var _state: State = State.CREATED
+
+## 注册后是否已禁止再次修改身份和契约配置。
+## [br]
+## @api private
+## [br]
+var _configuration_sealed: bool = false
+
+## 当前平台运行时上下文；对外读取和信号发布使用副本。
+## [br]
+## @api private
+## [br]
 var _context: GFPlatformRuntimeContext = GFPlatformRuntimeContext.new()
+
+## 当前初始化过程的共享完成句柄；初始化结束后清空。
+## [br]
+## @api private
+## [br]
 var _initialization: GFAsyncCompletion = null
+
+## 本 Adapter 已发布生命周期事件的单调序号。
+## [br]
+## @api private
+## [br]
 var _lifecycle_sequence: int = 0
+
+## 由 Platform Runtime 注入并供请求与生命周期时间戳使用的单调时钟。
+## [br]
+## @api private
+## [br]
 var _clock: GFClock = GFClock.new()
+
+## 以契约 ID 为键保存经验证并复制的契约描述符。
+## [br]
+## @api private
+## [br]
 var _contract_descriptors: Dictionary = {}
+
+## 以 request_id 为键保存当前由此 Adapter 持有的请求句柄。
+## [br]
+## @api private
+## [br]
 var _active_handles: Dictionary = {}
+
+## 按契约方法复合键统计当前活跃请求数，用于执行并发上限。
+## [br]
+## @api private
+## [br]
 var _active_method_counts: Dictionary = {}
 
 
@@ -93,7 +153,8 @@ var _active_method_counts: Dictionary = {}
 
 ## 配置 adapter 身份和支持的桥接契约。
 ##
-## 配置只允许在 CREATED 状态执行，防止运行期间改变路由身份。
+## 配置只允许在尚未注册的 CREATED 状态执行。首次注册后身份和契约永久冻结；
+## 注销后需要不同配置时，创建新 adapter 实例。
 ## [br]
 ## @api public
 ## [br]
@@ -119,17 +180,24 @@ func configure(
 	contract_descriptors: Array[GFPlatformContractDescriptor],
 	initial_context: GFPlatformRuntimeContext = null
 ) -> bool:
-	if _state != State.CREATED:
+	if _state != State.CREATED or _configuration_sealed:
 		return false
 	var normalized_adapter_id: StringName = StringName(String(adapter_id).strip_edges())
 	var normalized_platform_id: StringName = StringName(String(platform_id).strip_edges())
 	var normalized_contracts: PackedStringArray = _normalize_string_set(contract_ids)
-	if normalized_adapter_id == &"" or normalized_platform_id == &"" or normalized_contracts.is_empty():
+	if (
+		normalized_adapter_id == &""
+		or normalized_platform_id == &""
+		or normalized_contracts.is_empty()
+	):
 		return false
 	_adapter_id = normalized_adapter_id
 	_platform_id = normalized_platform_id
 	_contract_ids = normalized_contracts
-	_context = GFPlatformRuntimeContext.new().configure(_platform_id, {"adapter_id": _adapter_id})
+	_context = GFPlatformRuntimeContext.new().configure(
+		_platform_id,
+		{ "adapter_id": _adapter_id }
+	)
 	if not _apply_contract_descriptors(contract_descriptors):
 		_reset_configuration()
 		return false
@@ -188,9 +256,7 @@ func get_contract_descriptors() -> Array[GFPlatformContractDescriptor]:
 		var _appended: bool = descriptor_ids.append(str(key))
 	descriptor_ids.sort()
 	for descriptor_id: String in descriptor_ids:
-		var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(
-			StringName(descriptor_id)
-		)
+		var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(StringName(descriptor_id))
 		if descriptor != null:
 			result.append(descriptor.duplicate_descriptor())
 	return result
@@ -273,6 +339,8 @@ func initialize(options: Dictionary = {}) -> GFAsyncCompletion:
 	var completion: GFAsyncCompletion = GFAsyncCompletion.new()
 	_initialization = completion
 	_set_state(State.INITIALIZING)
+	if _state != State.INITIALIZING or _initialization != completion:
+		return completion
 	_initialize(options.duplicate(true))
 	return completion
 
@@ -329,9 +397,7 @@ func shutdown() -> void:
 	if _initialization != null and _initialization.is_pending():
 		var _cancelled: bool = _initialization.cancel(&"adapter_shutdown")
 	for request_key: Variant in _active_handles.keys().duplicate():
-		var active_handle: GFPlatformRequestHandle = _get_active_handle(
-			StringName(str(request_key))
-		)
+		var active_handle: GFPlatformRequestHandle = _get_active_handle(StringName(str(request_key)))
 		if active_handle != null:
 			var _request_cancelled: bool = active_handle.cancel(&"adapter_shutdown")
 	_shutdown()
@@ -351,9 +417,7 @@ func shutdown() -> void:
 func get_debug_snapshot() -> Dictionary:
 	var descriptor_entries: Array[Dictionary] = []
 	for contract_id: String in _contract_ids:
-		var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(
-			StringName(contract_id)
-		)
+		var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(StringName(contract_id))
 		if descriptor != null:
 			descriptor_entries.append(_make_contract_debug_summary(descriptor))
 	return {
@@ -479,7 +543,11 @@ func _shutdown() -> void:
 ## [br]
 ## @return 首次成功完成返回 true。
 func _complete_initialization(context: GFPlatformRuntimeContext) -> bool:
-	if _state != State.INITIALIZING or _initialization == null or not _apply_context(context):
+	if (
+		_state != State.INITIALIZING
+		or _initialization == null
+		or not _apply_context(context)
+	):
 		return false
 	_set_state(State.READY)
 	var completed: bool = _initialization.succeed(get_context())
@@ -504,7 +572,10 @@ func _fail_initialization(error: String, metadata: Dictionary = {}) -> bool:
 	if _state != State.INITIALIZING or _initialization == null:
 		return false
 	_set_state(State.FAILED)
-	var completed: bool = _initialization.fail(error.strip_edges(), metadata)
+	var completed: bool = _initialization.fail(
+		error.strip_edges(),
+		metadata
+	)
 	_initialization = null
 	return completed
 
@@ -618,11 +689,15 @@ func _succeed_request(
 			var invalid_completed: bool = handle.fail_from_platform_layer(
 				&"invalid_adapter_result",
 				"Platform adapter result does not satisfy its declared contract.",
-				{"validation": result_report.to_dict()}
+				{ "validation": result_report.to_dict() }
 			)
 			var _invalid_released: bool = _release_request(handle)
 			return invalid_completed
-	var completed: bool = handle.succeed_from_platform_layer(value, status, metadata)
+	var completed: bool = handle.succeed_from_platform_layer(
+		value,
+		status,
+		metadata
+	)
 	var _released: bool = _release_request(handle)
 	return completed
 
@@ -663,6 +738,17 @@ func _fail_request(
 
 # --- 层内方法 ---
 
+## 首次注册前冻结路由身份和契约集合。
+## [br]
+## @api layer_internal
+## [br]
+## @layer standard/platform
+## [br]
+## @since 11.0.0
+func seal_configuration_from_runtime() -> void:
+	_configuration_sealed = true
+
+
 ## 使用 Runtime 已捕获的单调起始时间发起桥接请求。
 ## [br]
 ## @api layer_internal
@@ -676,19 +762,16 @@ func _fail_request(
 ## @param started_at_msec: Runtime 在开始信号前捕获的同时钟域起始时间。
 ## [br]
 ## @return 一次性请求句柄。
-func invoke_from_runtime(
-	request: GFPlatformBridgeRequest,
-	started_at_msec: int
-) -> GFPlatformRequestHandle:
+func invoke_from_runtime(request: GFPlatformBridgeRequest, started_at_msec: int) -> GFPlatformRequestHandle:
 	var handle: GFPlatformRequestHandle = GFPlatformRequestHandle.new()
-	var canonical_request: GFPlatformBridgeRequest = (
-		request.duplicate_request()
-		if request != null
-		else null
-	)
+	var canonical_request: GFPlatformBridgeRequest = (request.duplicate_request() if request != null else null)
 	if (
 		canonical_request == null
-		or not handle.configure_from_platform_layer(canonical_request, _clock, started_at_msec)
+		or not handle.configure_from_platform_layer(
+			canonical_request,
+			_clock,
+			started_at_msec
+		)
 	):
 		var _invalid: bool = handle.reject_from_platform_layer(
 			canonical_request,
@@ -723,9 +806,7 @@ func invoke_from_runtime(
 			"Platform request ID is already pending in this adapter."
 		)
 		return handle
-	var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(
-		canonical_request.contract_id
-	)
+	var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(canonical_request.contract_id)
 	if descriptor == null:
 		var _invalid_contract: bool = _fail_request(
 			handle,
@@ -733,9 +814,7 @@ func invoke_from_runtime(
 			"Platform adapter is missing the descriptor for a declared contract."
 		)
 		return handle
-	var method: GFPlatformContractMethodDescriptor = descriptor.get_method(
-		canonical_request.method_id
-	)
+	var method: GFPlatformContractMethodDescriptor = descriptor.get_method(canonical_request.method_id)
 	if method == null:
 		var _unknown_method: bool = _fail_request(
 			handle,
@@ -743,27 +822,17 @@ func invoke_from_runtime(
 			"Platform contract does not declare the requested method."
 		)
 		return handle
-	var request_report: GFValidationReport = method.validate_request(
-		canonical_request.payload,
-		_context.capabilities
-	)
+	var request_report: GFValidationReport = method.validate_request(canonical_request.payload, _context.capabilities)
 	if not request_report.is_ok():
 		var _invalid_contract_request: bool = _fail_request(
 			handle,
 			&"invalid_contract_request",
 			"Platform request does not satisfy its declared contract.",
-			{"validation": request_report.to_dict()}
+			{ "validation": request_report.to_dict() }
 		)
 		return handle
-	var method_key: String = _make_method_key(
-		canonical_request.contract_id,
-		canonical_request.method_id
-	)
-	if (
-		method.max_concurrent_requests > 0
-		and GFVariantData.get_option_int(_active_method_counts, method_key)
-			>= method.max_concurrent_requests
-	):
+	var method_key: String = _make_method_key(canonical_request.contract_id, canonical_request.method_id)
+	if (method.max_concurrent_requests > 0 and GFVariantData.get_option_int(_active_method_counts, method_key) >= method.max_concurrent_requests):
 		var _concurrency_rejected: bool = _fail_request(
 			handle,
 			&"contract_concurrency_exceeded",
@@ -771,7 +840,10 @@ func invoke_from_runtime(
 		)
 		return handle
 	_track_handle(canonical_request, handle)
-	var accepted: bool = _dispatch(canonical_request.duplicate_request(), handle)
+	var accepted: bool = _dispatch(
+		canonical_request.duplicate_request(),
+		handle
+	)
 	if not accepted and handle.is_pending():
 		var _rejected: bool = _fail_request(
 			handle,
@@ -801,6 +873,10 @@ func set_runtime_clock(clock: GFClock) -> bool:
 
 # --- 私有/辅助方法 ---
 
+## 构造不暴露自由 metadata 值的上下文摘要，并对 storage root 标识排序。
+## [br]
+## @api private
+## [br]
 func _make_context_debug_summary() -> Dictionary:
 	var storage_root_ids: PackedStringArray = PackedStringArray()
 	for key: Variant in _context.storage_roots.keys():
@@ -819,30 +895,31 @@ func _make_context_debug_summary() -> Dictionary:
 	}
 
 
-func _make_contract_debug_summary(
-	descriptor: GFPlatformContractDescriptor
-) -> Dictionary:
+## 构造契约调试摘要，列出方法 schema、能力、限制和取消支持并按 method_id 排序。
+## [br]
+## @api private
+## [br]
+func _make_contract_debug_summary(descriptor: GFPlatformContractDescriptor) -> Dictionary:
 	var method_entries: Array[Dictionary] = []
 	for method: GFPlatformContractMethodDescriptor in descriptor.methods:
 		if method == null:
 			continue
-		method_entries.append({
-			"method_id": method.method_id,
-			"request_schema_id": method.request_schema.schema_id if method.request_schema != null else &"",
-			"result_schema_id": method.result_schema.schema_id if method.result_schema != null else &"",
-			"required_capability_ids": method.required_capability_ids.duplicate(),
-			"max_request_bytes": method.max_request_bytes,
-			"max_result_bytes": method.max_result_bytes,
-			"max_concurrent_requests": method.max_concurrent_requests,
-			"supports_cancellation": method.supports_cancellation,
-			"sensitive_fields": method.sensitive_fields.duplicate(),
-		})
+		method_entries.append(
+			{
+				"method_id": method.method_id,
+				"request_schema_id": method.request_schema.schema_id if method.request_schema != null else &"",
+				"result_schema_id": method.result_schema.schema_id if method.result_schema != null else &"",
+				"required_capability_ids": method.required_capability_ids.duplicate(),
+				"max_request_bytes": method.max_request_bytes,
+				"max_result_bytes": method.max_result_bytes,
+				"max_concurrent_requests": method.max_concurrent_requests,
+				"supports_cancellation": method.supports_cancellation,
+				"sensitive_fields": method.sensitive_fields.duplicate(),
+			}
+		)
 	method_entries.sort_custom(
 		func(left: Dictionary, right: Dictionary) -> bool:
-			return (
-				GFVariantData.get_option_string(left, "method_id")
-				< GFVariantData.get_option_string(right, "method_id")
-			)
+			return (GFVariantData.get_option_string(left, "method_id") < GFVariantData.get_option_string(right, "method_id"))
 	)
 	return {
 		"contract_id": descriptor.contract_id,
@@ -850,6 +927,11 @@ func _make_contract_debug_summary(
 		"methods": method_entries,
 	}
 
+
+## 复制上下文并补齐缺失身份；要求上下文和能力对象的身份均与 Adapter 配置一致后再替换当前值。
+## [br]
+## @api private
+## [br]
 func _apply_context(context: GFPlatformRuntimeContext) -> bool:
 	if context == null:
 		return false
@@ -866,19 +948,28 @@ func _apply_context(context: GFPlatformRuntimeContext) -> bool:
 		copy.capabilities.platform_id = _platform_id
 	if copy.capabilities.adapter_id == &"":
 		copy.capabilities.adapter_id = _adapter_id
-	if (
-		copy.capabilities.platform_id != _platform_id
-		or copy.capabilities.adapter_id != _adapter_id
-	):
+	if (copy.capabilities.platform_id != _platform_id or copy.capabilities.adapter_id != _adapter_id):
 		return false
 	_context = copy
 	return true
 
 
+## 检查 Adapter、平台和支持契约集合是否均已配置。
+## [br]
+## @api private
+## [br]
 func _is_configured() -> bool:
-	return _adapter_id != &"" and _platform_id != &"" and not _contract_ids.is_empty()
+	return (
+		_adapter_id != &""
+		and _platform_id != &""
+		and not _contract_ids.is_empty()
+	)
 
 
+## 清空身份、契约描述符、请求跟踪和上下文，以撤销失败的初始配置。
+## [br]
+## @api private
+## [br]
 func _reset_configuration() -> void:
 	_adapter_id = &""
 	_platform_id = &""
@@ -889,6 +980,10 @@ func _reset_configuration() -> void:
 	_context = GFPlatformRuntimeContext.new()
 
 
+## 忽略重复状态；变更时保存新状态并发出旧状态和新状态。
+## [br]
+## @api private
+## [br]
 func _set_state(next_state: State) -> void:
 	if _state == next_state:
 		return
@@ -897,16 +992,11 @@ func _set_state(next_state: State) -> void:
 	state_changed.emit(previous_state, _state)
 
 
-func _on_handle_cancel_requested(reason: StringName, handle: GFPlatformRequestHandle) -> void:
-	var request: GFPlatformBridgeRequest = handle.get_request()
-	var method: GFPlatformContractMethodDescriptor = _get_method_descriptor(request)
-	if method == null or method.supports_cancellation:
-		_cancel_request(handle, reason)
-
-
-func _apply_contract_descriptors(
-	descriptors: Array[GFPlatformContractDescriptor]
-) -> bool:
+## 清空旧描述符并验证输入集合：每项必须有效、属于声明契约且不重复，最后要求一一对应。
+## [br]
+## @api private
+## [br]
+func _apply_contract_descriptors(descriptors: Array[GFPlatformContractDescriptor]) -> bool:
 	_contract_descriptors.clear()
 	for descriptor: GFPlatformContractDescriptor in descriptors:
 		if descriptor == null or not descriptor.validate_definition().is_ok():
@@ -919,44 +1009,46 @@ func _apply_contract_descriptors(
 	return _contract_descriptors.size() == _contract_ids.size()
 
 
-func _get_contract_descriptor_internal(
-	contract_id: StringName
-) -> GFPlatformContractDescriptor:
+## 通过规范化契约 ID 从描述符表取出类型匹配的描述符。
+## [br]
+## @api private
+## [br]
+func _get_contract_descriptor_internal(contract_id: StringName) -> GFPlatformContractDescriptor:
 	var normalized_contract_id: String = String(contract_id).strip_edges()
-	var value: Variant = GFVariantData.get_option_value(
-		_contract_descriptors,
-		normalized_contract_id
-	)
+	var value: Variant = GFVariantData.get_option_value(_contract_descriptors, normalized_contract_id)
 	if value is GFPlatformContractDescriptor:
 		var descriptor: GFPlatformContractDescriptor = value
 		return descriptor
 	return null
 
 
-func _get_method_descriptor(
-	request: GFPlatformBridgeRequest
-) -> GFPlatformContractMethodDescriptor:
+## 根据请求中的契约和方法标识查找方法描述符；请求为空或契约不存在时返回 null。
+## [br]
+## @api private
+## [br]
+func _get_method_descriptor(request: GFPlatformBridgeRequest) -> GFPlatformContractMethodDescriptor:
 	if request == null:
 		return null
-	var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(
-		request.contract_id
-	)
+	var descriptor: GFPlatformContractDescriptor = _get_contract_descriptor_internal(request.contract_id)
 	return descriptor.get_method(request.method_id) if descriptor != null else null
 
 
-func _track_handle(
-	request: GFPlatformBridgeRequest,
-	handle: GFPlatformRequestHandle
-) -> void:
+## 登记请求句柄，并在方法描述符存在时增加对应契约方法的活跃请求计数。
+## [br]
+## @api private
+## [br]
+func _track_handle(request: GFPlatformBridgeRequest, handle: GFPlatformRequestHandle) -> void:
 	_active_handles[String(request.request_id)] = handle
 	var method: GFPlatformContractMethodDescriptor = _get_method_descriptor(request)
 	if method != null:
 		var method_key: String = _make_method_key(request.contract_id, request.method_id)
-		_active_method_counts[method_key] = (
-			GFVariantData.get_option_int(_active_method_counts, method_key) + 1
-		)
+		_active_method_counts[method_key] = (GFVariantData.get_option_int(_active_method_counts, method_key) + 1)
 
 
+## 按去除首尾空白的 request_id 读取活跃句柄并验证其类型。
+## [br]
+## @api private
+## [br]
 func _get_active_handle(request_id: StringName) -> GFPlatformRequestHandle:
 	var value: Variant = GFVariantData.get_option_value(
 		_active_handles,
@@ -968,17 +1060,28 @@ func _get_active_handle(request_id: StringName) -> GFPlatformRequestHandle:
 	return null
 
 
+## 用长度前缀组合契约与方法 ID，避免拼接分隔符造成复合键碰撞。
+## [br]
+## @api private
+## [br]
 static func _make_method_key(contract_id: StringName, method_id: StringName) -> String:
 	var contract_text: String = String(contract_id)
 	var method_text: String = String(method_id)
-	return "%d:%s%d:%s" % [
-		contract_text.length(),
-		contract_text,
-		method_text.length(),
-		method_text,
-	]
+	return (
+		"%d:%s%d:%s"
+		% [
+			contract_text.length(),
+			contract_text,
+			method_text.length(),
+			method_text,
+		]
+	)
 
 
+## 去除首尾空白、过滤空项、去重并排序字符串集合。
+## [br]
+## @api private
+## [br]
 static func _normalize_string_set(values: PackedStringArray) -> PackedStringArray:
 	var result: PackedStringArray = PackedStringArray()
 	for value: String in values:
@@ -987,3 +1090,15 @@ static func _normalize_string_set(values: PackedStringArray) -> PackedStringArra
 			var _appended: bool = result.append(normalized)
 	result.sort()
 	return result
+
+
+# --- 信号处理函数 ---
+
+## 仅在方法描述缺失或声明支持取消时调用取消钩子；不支持取消的请求保留底层执行。
+## [br]
+## @api private
+func _on_handle_cancel_requested(reason: StringName, handle: GFPlatformRequestHandle) -> void:
+	var request: GFPlatformBridgeRequest = handle.get_request()
+	var method: GFPlatformContractMethodDescriptor = _get_method_descriptor(request)
+	if method == null or method.supports_cancellation:
+		_cancel_request(handle, reason)

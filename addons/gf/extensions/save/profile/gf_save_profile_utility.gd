@@ -34,7 +34,11 @@ signal profile_operation_completed(result: GFSaveProfileResult)
 ## @param previous_state: 变化前状态。
 ## [br]
 ## @param current_state: 变化后状态。
-signal profile_state_changed(profile_id: StringName, previous_state: StringName, current_state: StringName)
+signal profile_state_changed(
+	profile_id: StringName,
+	previous_state: StringName,
+	current_state: StringName
+)
 
 ## 受管事务可重新查询的 generation 证据发生变化时发出。
 ##
@@ -116,13 +120,35 @@ const MANAGED_ACCESS_BLOCKED: int = 0
 ## @since 11.0.0
 const MANAGED_ACCESS_SAVE_FLUSH: int = 1
 
+## 分块准备阶段中扫描 Provider 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _PREPARATION_PHASE_PROVIDER_SCAN: StringName = &"provider_scan"
+
+## 分块准备阶段中调用 Provider 开始准备的阶段标识。
+## [br]
+## @api private
+## [br]
 const _PREPARATION_PHASE_PROVIDER_BEGIN: StringName = &"provider_begin"
+
+## 分块准备阶段中处理保留 section 的阶段标识。
+## [br]
+## @api private
+## [br]
 const _PREPARATION_PHASE_PRESERVED: StringName = &"preserved"
+
+## 分块准备阶段中完成文档组装的阶段标识。
+## [br]
+## @api private
+## [br]
 const _PREPARATION_PHASE_FINALIZE: StringName = &"finalize"
-const _PAYLOAD_VALIDATION_ADAPTER = preload(
-	"res://addons/gf/extensions/save/profile/gf_save_payload_validation_adapter.gd"
-)
+
+## 将底层载荷诊断转换为 Profile 结果报告的脚本资源。
+## [br]
+## @api private
+## [br]
+const _PAYLOAD_VALIDATION_ADAPTER = preload("res://addons/gf/extensions/save/profile/gf_save_payload_validation_adapter.gd")
 
 
 # --- 公共变量 ---
@@ -162,23 +188,112 @@ var save_preparation_time_budget_usec: int = 2000:
 
 # --- 私有变量 ---
 
+## Profile 操作使用的 Storage Utility。
+## [br]
+## @api private
+## [br]
 var _storage: GFStorageUtility = null
+
+## Profile 保存准备阶段读取时间的单调时钟。
+## [br]
+## @api private
+## [br]
 var _clock: GFClock = null
+
+## 标记时钟是否由调用方显式注入。
+## [br]
+## @api private
+## [br]
 var _clock_explicit: bool = false
+
+## 标记 Storage 是否由调用方显式设置。
+## [br]
+## @api private
+## [br]
 var _storage_explicit: bool = false
+
+## 按 Profile ID 保存的运行状态。
+## [br]
+## @api private
+## [br]
 var _states: Dictionary = {}
+
+## 标记 Utility 是否已释放。
+## [br]
+## @api private
+## [br]
 var _disposed: bool = false
+
+## 标记是否请求在安全时机释放 Utility。
+## [br]
+## @api private
+## [br]
 var _dispose_requested: bool = false
+
+## 当前同步处理嵌套深度。
+## [br]
+## @api private
+## [br]
 var _processing_depth: int = 0
+
+## 当前不安全 Provider/状态回调的嵌套深度。
+## [br]
+## @api private
+## [br]
 var _unsafe_callback_depth: int = 0
+
+## 等待发出完成通知的操作队列。
+## [br]
+## @api private
+## [br]
 var _pending_completion_operations: Array[GFSaveProfileOperation] = []
+
+## 标记 Utility 是否正在发出完成通知。
+## [br]
+## @api private
+## [br]
 var _emitting_completions: bool = false
+
+## 待处理 Profile 调度链表的头节点。
+## [br]
+## @api private
+## [br]
 var _pending_schedule_head: ProfileState = null
+
+## 待处理 Profile 调度链表的尾节点。
+## [br]
+## @api private
+## [br]
 var _pending_schedule_tail: ProfileState = null
+
+## 活跃保存准备链表的头节点。
+## [br]
+## @api private
+## [br]
 var _active_preparation_head: ProfileState = null
+
+## 活跃保存准备链表的尾节点。
+## [br]
+## @api private
+## [br]
 var _active_preparation_tail: ProfileState = null
+
+## 标记 Utility 是否接受新的操作请求。
+## [br]
+## @api private
+## [br]
 var _admission_open: bool = true
+
+## 等待 Utility 完成 quiesce 的异步完成对象。
+## [br]
+## @api private
+## [br]
 var _quiesce_completion: GFAsyncCompletion = null
+
+## 下一个管理操作使用的递增序号。
+## [br]
+## @api private
+## [br]
 var _next_management_serial: int = 1
 
 
@@ -191,7 +306,7 @@ func _init() -> void:
 	ignore_time_scale = true
 
 
-# --- GF 生命周期方法 ---
+# --- 公共方法 ---
 
 ## 在架构 ready 阶段采用已注册的 Storage 和 Time 服务。
 ##
@@ -243,14 +358,10 @@ func begin_activation(_scope: GFAsyncScope) -> GFAsyncCompletion:
 		var _failed_disposed: bool = completion.fail("Save Profile Utility is disposed.")
 		return completion
 	if _quiesce_completion != null:
-		var _failed_quiesced: bool = completion.fail(
-			"Save Profile Utility cannot reactivate after quiesce."
-		)
+		var _failed_quiesced: bool = completion.fail("Save Profile Utility cannot reactivate after quiesce.")
 		return completion
 	if _storage == null:
-		var _failed_storage: bool = completion.fail(
-			"GFStorageUtility must be configured before activation."
-		)
+		var _failed_storage: bool = completion.fail("GFStorageUtility must be configured before activation.")
 		return completion
 	_quiesce_completion = null
 	_admission_open = true
@@ -298,10 +409,7 @@ func tick(_delta: float) -> void:
 		var state: ProfileState = _get_state_value(state_value)
 		if state == null:
 			continue
-		if (
-			state.manager_reset_operation != null
-			and state.manager_reset_operation.is_completed()
-		):
+		if (state.manager_reset_operation != null and state.manager_reset_operation.is_completed()):
 			_clear_manager_reset_operation(state)
 		_reap_expired_managed_permit_if_safe(state)
 		if state.mode == STATE_RETRY_WAIT and now_msec >= state.retry_due_msec:
@@ -337,8 +445,6 @@ func dispose() -> void:
 	_drain_completion_events()
 	_try_complete_quiesce()
 
-
-# --- 公共方法 ---
 
 ## 显式注入底层存储和可选时钟。
 ## [br]
@@ -381,17 +487,27 @@ func setup(storage: GFStorageUtility, clock: GFClock = null) -> GFSaveProfileUti
 ## @return 包含 registered、规范文件名和全部校验问题的结构化报告。
 ## [br]
 ## @schema return: GFValidationReportDictionary-compatible report with registered, profile_id, schema_id, canonical_file_name, issues, counts, summary, and next_actions.
-func register_profile(
-	profile: GFSaveProfile,
-	migrations: GFSaveMigrationRegistry = null
-) -> Dictionary:
-	var report: Dictionary = {"issues": []}
+func register_profile(profile: GFSaveProfile, migrations: GFSaveMigrationRegistry = null) -> Dictionary:
+	var report: Dictionary = { "issues": [] }
 	if profile != null:
-		_append_report_issues(report, profile.validate_profile())
+		_append_report_issues(
+			report,
+			profile.validate_profile()
+		)
 	else:
-		_append_registration_issue(report, &"missing_profile", "Profile is required.", "profile")
+		_append_registration_issue(
+			report,
+			&"missing_profile",
+			"Profile is required.",
+			"profile"
+		)
 	if _disposed:
-		_append_registration_issue(report, &"utility_disposed", "Save Profile Utility is disposed.", "utility")
+		_append_registration_issue(
+			report,
+			&"utility_disposed",
+			"Save Profile Utility is disposed.",
+			"utility"
+		)
 	if not _admission_open and not _disposed:
 		_append_registration_issue(
 			report,
@@ -400,22 +516,60 @@ func register_profile(
 			"utility"
 		)
 	if _unsafe_callback_depth > 0:
-		_append_registration_issue(report, &"reentrant_registration", "Profile registration is not allowed from a Provider or state callback.", "utility")
+		_append_registration_issue(
+			report,
+			&"reentrant_registration",
+			"Profile registration is not allowed from a Provider or state callback.",
+			"utility"
+		)
 	if _storage == null:
-		_append_registration_issue(report, &"storage_unconfigured", "GFStorageUtility must be configured before registration.", "storage")
+		_append_registration_issue(
+			report,
+			&"storage_unconfigured",
+			"GFStorageUtility must be configured before registration.",
+			"storage"
+		)
 	var canonical_file_name: String = ""
-	if profile != null and _storage != null and not profile.file_name.is_empty():
+	if (
+		profile != null
+		and _storage != null
+		and not profile.file_name.is_empty()
+	):
 		canonical_file_name = _storage.canonicalize_data_file_name(profile.file_name)
 		if canonical_file_name.is_empty():
-			_append_registration_issue(report, &"invalid_storage_path", "Profile file name violates the active Storage path policy.", "file_name")
+			_append_registration_issue(
+				report,
+				&"invalid_storage_path",
+				"Profile file name violates the active Storage path policy.",
+				"file_name"
+			)
 	if profile != null and _states.has(profile.profile_id):
-		_append_registration_issue(report, &"duplicate_profile_id", "Profile id is already registered.", "profile_id")
+		_append_registration_issue(
+			report,
+			&"duplicate_profile_id",
+			"Profile id is already registered.",
+			"profile_id"
+		)
 	for state_value: Variant in _states.values():
 		var existing: ProfileState = _get_state_value(state_value)
-		if existing != null and not canonical_file_name.is_empty() and existing.file_name == canonical_file_name:
-			_append_registration_issue(report, &"duplicate_storage_target", "Canonical storage target is already owned by another Profile.", "file_name")
+		if (
+			existing != null
+			and not canonical_file_name.is_empty()
+			and existing.file_name == canonical_file_name
+		):
+			_append_registration_issue(
+				report,
+				&"duplicate_storage_target",
+				"Canonical storage target is already owned by another Profile.",
+				"file_name"
+			)
 	if not GFVariantData.get_option_array(report, "issues").is_empty():
-		return _finalize_registration_report(report, profile, canonical_file_name, false)
+		return _finalize_registration_report(
+			report,
+			profile,
+			canonical_file_name,
+			false
+		)
 	var state: ProfileState = ProfileState.new()
 	state.profile_id = profile.profile_id
 	state.schema_id = profile.get_effective_schema_id()
@@ -429,12 +583,27 @@ func register_profile(
 	state.unknown_section_policy = profile.unknown_section_policy
 	for provider: GFSaveSectionProvider in state.providers:
 		if provider == null or not provider.lock_definition_for_framework():
-			_append_registration_issue(report, &"provider_lock_failed", "Provider could not be locked for runtime ownership.", "providers")
-			return _finalize_registration_report(report, profile, canonical_file_name, false)
+			_append_registration_issue(
+				report,
+				&"provider_lock_failed",
+				"Provider could not be locked for runtime ownership.",
+				"providers"
+			)
+			return _finalize_registration_report(
+				report,
+				profile,
+				canonical_file_name,
+				false
+			)
 		state.provider_ids[provider.section_id] = true
 	state.migrations = migrations
 	_states[profile.profile_id] = state
-	return _finalize_registration_report(report, profile, canonical_file_name, true)
+	return _finalize_registration_report(
+		report,
+		profile,
+		canonical_file_name,
+		true
+	)
 
 
 ## 注销空闲 profile。
@@ -465,11 +634,13 @@ func unregister_profile(profile_id: StringName) -> bool:
 ## @param request: 一次性保存请求；null 表示三个元数据字典均为空。
 ## [br]
 ## @return 保存操作句柄；无效请求返回已失败句柄。
-func save_profile(
-	profile_id: StringName,
-	request: GFSaveProfileRequest = null
-) -> GFSaveProfileOperation:
-	return _request_save_profile(profile_id, request, null, [])
+func save_profile(profile_id: StringName, request: GFSaveProfileRequest = null) -> GFSaveProfileOperation:
+	return _request_save_profile(
+		profile_id,
+		request,
+		null,
+		[]
+	)
 
 
 ## 请求异步读取、迁移、校验并应用 profile。
@@ -496,7 +667,13 @@ func load_profile(
 	context: Dictionary = {},
 	metadata: Dictionary = {}
 ) -> GFSaveProfileOperation:
-	return _request_load_profile(profile_id, context, metadata, null, false)
+	return _request_load_profile(
+		profile_id,
+		context,
+		metadata,
+		null,
+		false
+	)
 
 
 ## 等待调用时可见的最新 generation 持久化。
@@ -512,11 +689,12 @@ func load_profile(
 ## @schema metadata: Dictionary with caller-defined result metadata.
 ## [br]
 ## @return flush 操作句柄；没有待保存 generation 时立即成功。
-func flush_profile(
-	profile_id: StringName,
-	metadata: Dictionary = {}
-) -> GFSaveProfileOperation:
-	return _request_flush_profile(profile_id, metadata, null)
+func flush_profile(profile_id: StringName, metadata: Dictionary = {}) -> GFSaveProfileOperation:
+	return _request_flush_profile(
+		profile_id,
+		metadata,
+		null
+	)
 
 
 ## 获取已成功持久化的 generation。
@@ -590,10 +768,7 @@ func get_profile_state_snapshot(profile_id: StringName) -> Dictionary:
 ## @param owner: 管理该 Profile 的协调器实例。
 ## [br]
 ## @return 成功时返回 opaque permit；否则返回 null。
-func claim_profile_management_for_framework(
-	profile_id: StringName,
-	owner: Object
-) -> RefCounted:
+func claim_profile_management_for_framework(profile_id: StringName, owner: Object) -> RefCounted:
 	var state: ProfileState = _get_state(profile_id)
 	_reap_expired_managed_permit_if_safe(state)
 	if (
@@ -673,10 +848,7 @@ func set_profile_managed_access_for_framework(
 ## @param permit: claim 时返回的 opaque capability。
 ## [br]
 ## @return Profile 空闲且 capability 匹配时返回 true。
-func release_profile_management_for_framework(
-	profile_id: StringName,
-	permit: RefCounted
-) -> bool:
+func release_profile_management_for_framework(profile_id: StringName, permit: RefCounted) -> bool:
 	var state: ProfileState = _get_state(profile_id)
 	_reap_expired_managed_permit_if_safe(state)
 	if (
@@ -713,10 +885,7 @@ func release_profile_management_for_framework(
 ## @param permit: claim 时返回的 opaque capability。
 ## [br]
 ## @return capability 身份匹配且已被失效时返回 true。
-func abandon_profile_management_for_framework(
-	profile_id: StringName,
-	permit: RefCounted
-) -> bool:
+func abandon_profile_management_for_framework(profile_id: StringName, permit: RefCounted) -> bool:
 	var state: ProfileState = _get_state(profile_id)
 	if (
 		_disposed
@@ -753,7 +922,12 @@ func save_profile_for_manager_for_framework(
 	permit: RefCounted,
 	section_overrides: Array[GFSaveSection] = []
 ) -> GFSaveProfileOperation:
-	return _request_save_profile(profile_id, request, permit, section_overrides)
+	return _request_save_profile(
+		profile_id,
+		request,
+		permit,
+		section_overrides
+	)
 
 
 ## 以 manager capability 请求严格读取。
@@ -781,7 +955,13 @@ func load_profile_strict_for_manager_for_framework(
 	metadata: Dictionary,
 	permit: RefCounted
 ) -> GFSaveProfileOperation:
-	return _request_load_profile(profile_id, context, metadata, permit, true)
+	return _request_load_profile(
+		profile_id,
+		context,
+		metadata,
+		permit,
+		true
+	)
 
 
 ## 为受管 Profile 的精确 Storage 读取结果创建一次性 family reset 授权。
@@ -826,9 +1006,7 @@ func create_profile_family_reset_authorization_for_manager_for_framework(
 		or state.active_preparation_enqueued
 	):
 		return null
-	var authorization: GFStorageFamilyResetAuthorization = (
-		_storage.create_family_reset_authorization(state.file_name, observed_result)
-	)
+	var authorization: GFStorageFamilyResetAuthorization = _storage.create_family_reset_authorization(state.file_name, observed_result)
 	return authorization if authorization != null and authorization.is_available() else null
 
 
@@ -872,10 +1050,7 @@ func validate_profile_family_reset_authorization_for_manager_for_framework(
 		or state.active_preparation_enqueued
 	):
 		return false
-	return _storage.validate_family_reset_authorization_for_framework(
-		state.file_name,
-		authorization
-	)
+	return _storage.validate_family_reset_authorization_for_framework(state.file_name, authorization)
 
 
 ## 以 manager capability 对受管 Profile 的 frozen Storage family 发起 reset/recreate。
@@ -919,10 +1094,7 @@ func reset_profile_family_for_manager_for_framework(
 	):
 		return null
 	_begin_processing()
-	var operation: GFStorageAsyncOperation = _storage.reset_file_family_request_async(
-		state.file_name,
-		authorization
-	)
+	var operation: GFStorageAsyncOperation = _storage.reset_file_family_request_async(state.file_name, authorization)
 	_observe_manager_reset_operation(state, operation)
 	_end_processing()
 	return operation
@@ -948,7 +1120,11 @@ func flush_profile_for_manager_for_framework(
 	metadata: Dictionary,
 	permit: RefCounted
 ) -> GFSaveProfileOperation:
-	return _request_flush_profile(profile_id, metadata, permit)
+	return _request_flush_profile(
+		profile_id,
+		metadata,
+		permit
+	)
 
 
 ## 以 manager capability 注销 Profile。
@@ -962,11 +1138,11 @@ func flush_profile_for_manager_for_framework(
 ## @param permit: claim 时返回的 opaque capability。
 ## [br]
 ## @return 注销成功时返回 true。
-func unregister_profile_for_manager_for_framework(
-	profile_id: StringName,
-	permit: RefCounted
-) -> bool:
-	return _unregister_profile(_get_state(profile_id), permit)
+func unregister_profile_for_manager_for_framework(profile_id: StringName, permit: RefCounted) -> bool:
+	return _unregister_profile(
+		_get_state(profile_id),
+		permit
+	)
 
 
 ## 获取事务协调器所需的无载荷编译描述。
@@ -1008,10 +1184,7 @@ func get_profile_descriptor_for_manager_for_framework(profile_id: StringName) ->
 ## @return payload-free evidence；Profile 或 generation 无效时为空。
 ## [br]
 ## @schema return: Internal Dictionary with state, profile_id, generation, persisted_generation, status, error_code, error, and storage_request_ids fields.
-func get_generation_evidence_for_framework(
-	profile_id: StringName,
-	generation: int
-) -> Dictionary:
+func get_generation_evidence_for_framework(profile_id: StringName, generation: int) -> Dictionary:
 	var state: ProfileState = _get_state(profile_id)
 	if state == null or generation <= 0:
 		return {}
@@ -1027,15 +1200,8 @@ func get_generation_evidence_for_framework(
 	}
 	var barrier_failure: Dictionary = _get_barrier_failure(state, generation)
 	if not barrier_failure.is_empty():
-		var failure_status: StringName = GFVariantData.get_option_string_name(
-			barrier_failure,
-			"status"
-		)
-		evidence["state"] = (
-			&"outcome_unknown"
-			if failure_status == GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN
-			else &"failed"
-		)
+		var failure_status: StringName = GFVariantData.get_option_string_name(barrier_failure, "status")
+		evidence["state"] = (&"outcome_unknown" if failure_status == GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN else &"failed")
 		evidence["status"] = failure_status
 		evidence["error_code"] = GFVariantData.get_option_int(
 			barrier_failure,
@@ -1043,9 +1209,7 @@ func get_generation_evidence_for_framework(
 			int(FAILED)
 		)
 		evidence["error"] = GFVariantData.get_option_string(barrier_failure, "error")
-		evidence["storage_request_ids"] = _get_request_id_array(
-			GFVariantData.get_option_value(barrier_failure, "storage_request_ids")
-		)
+		evidence["storage_request_ids"] = _get_request_id_array(GFVariantData.get_option_value(barrier_failure, "storage_request_ids"))
 		return evidence
 	if generation <= state.persisted_generation:
 		evidence["state"] = &"persisted"
@@ -1107,42 +1271,53 @@ func apply_profile_candidates_for_manager_for_framework(
 	var candidates_by_id: Dictionary = {}
 	for candidate: GFSaveSection in candidates:
 		if candidate == null:
-			return _finish_managed_memory_transaction(state, _make_candidate_failure(
-				&"validation",
-				&"",
-				ERR_INVALID_DATA,
-				"Candidate section is null."
-			))
+			return _finish_managed_memory_transaction(
+				state,
+				_make_candidate_failure(
+					&"validation",
+					&"",
+					ERR_INVALID_DATA,
+					"Candidate section is null."
+				)
+			)
 		var section_id: StringName = candidate.get_section_id()
 		if section_id == &"" or candidates_by_id.has(section_id):
-			return _finish_managed_memory_transaction(state, _make_candidate_failure(
-				&"validation",
-				section_id,
-				ERR_INVALID_DATA,
-				"Candidate section IDs must be non-empty and unique."
-			))
+			return _finish_managed_memory_transaction(
+				state,
+				_make_candidate_failure(
+					&"validation",
+					section_id,
+					ERR_INVALID_DATA,
+					"Candidate section IDs must be non-empty and unique."
+				)
+			)
 		candidates_by_id[section_id] = candidate
 	var ordered_providers: Array[GFSaveSectionProvider] = []
 	var snapshots: Dictionary = {}
 	for provider: GFSaveSectionProvider in state.providers:
 		if provider == null or not candidates_by_id.has(provider.section_id):
 			continue
-		var candidate: GFSaveSection = _get_section_value(
-			GFVariantData.get_option_value(candidates_by_id, provider.section_id)
-		)
+		var candidate: GFSaveSection = _get_section_value(GFVariantData.get_option_value(candidates_by_id, provider.section_id))
 		if (
 			candidate == null
 			or candidate.get_schema_version() != provider.schema_version
 			or not provider.load_enabled
 			or not provider.save_enabled
-			or not GFVariantData.get_option_bool(candidate.validate_section(), "ok", false)
+			or not GFVariantData.get_option_bool(
+				candidate.validate_section(),
+				"ok",
+				false
+			)
 		):
-			return _finish_managed_memory_transaction(state, _make_candidate_failure(
-				&"validation",
-				provider.section_id,
-				ERR_INVALID_DATA,
-				"Candidate section does not match a mutable persisted Provider."
-			))
+			return _finish_managed_memory_transaction(
+				state,
+				_make_candidate_failure(
+					&"validation",
+					provider.section_id,
+					ERR_INVALID_DATA,
+					"Candidate section does not match a mutable persisted Provider."
+				)
+			)
 		_enter_unsafe_callback()
 		var snapshot: GFSaveSection = provider.capture_section(context)
 		_exit_unsafe_callback()
@@ -1154,9 +1329,7 @@ func apply_profile_candidates_for_manager_for_framework(
 			or not permit_remains_valid
 		):
 			var snapshot_error_code: Error = ERR_INVALID_DATA
-			var snapshot_error: String = (
-				"Save section Provider failed to capture a mutation rollback snapshot."
-			)
+			var snapshot_error: String = "Save section Provider failed to capture a mutation rollback snapshot."
 			if _dispose_requested:
 				snapshot_error_code = ERR_UNAVAILABLE
 				snapshot_error = "Save Profile Utility was disposed during mutation capture."
@@ -1165,30 +1338,32 @@ func apply_profile_candidates_for_manager_for_framework(
 				snapshot_error = "Save Profile Utility began quiescing during mutation capture."
 			elif not permit_remains_valid:
 				snapshot_error_code = ERR_UNAUTHORIZED
-				snapshot_error = (
-					"Managed Profile authority was abandoned during mutation capture."
+				snapshot_error = ("Managed Profile authority was abandoned during mutation capture.")
+			return _finish_managed_memory_transaction(
+				state,
+				_make_candidate_failure(
+					&"snapshot",
+					provider.section_id,
+					snapshot_error_code,
+					snapshot_error
 				)
-			return _finish_managed_memory_transaction(state, _make_candidate_failure(
-				&"snapshot",
-				provider.section_id,
-				snapshot_error_code,
-				snapshot_error
-			))
+			)
 		ordered_providers.append(provider)
 		snapshots[provider.section_id] = snapshot
 	if ordered_providers.size() != candidates_by_id.size():
-		return _finish_managed_memory_transaction(state, _make_candidate_failure(
-			&"validation",
-			&"",
-			ERR_DOES_NOT_EXIST,
-			"At least one candidate section is not owned by the Profile."
-		))
+		return _finish_managed_memory_transaction(
+			state,
+			_make_candidate_failure(
+				&"validation",
+				&"",
+				ERR_DOES_NOT_EXIST,
+				"At least one candidate section is not owned by the Profile."
+			)
+		)
 	var attempted: Array[GFSaveSectionProvider] = []
 	for provider: GFSaveSectionProvider in ordered_providers:
 		attempted.append(provider)
-		var candidate: GFSaveSection = _get_section_value(
-			GFVariantData.get_option_value(candidates_by_id, provider.section_id)
-		)
+		var candidate: GFSaveSection = _get_section_value(GFVariantData.get_option_value(candidates_by_id, provider.section_id))
 		_enter_unsafe_callback()
 		var apply_error: Error = provider.apply_section(candidate, context)
 		_exit_unsafe_callback()
@@ -1206,9 +1381,7 @@ func apply_profile_candidates_for_manager_for_framework(
 			context
 		)
 		var terminal_apply_error: Error = apply_error
-		var apply_error_message: String = (
-			"Save section Provider failed to apply a mutation candidate."
-		)
+		var apply_error_message: String = "Save section Provider failed to apply a mutation candidate."
 		if _dispose_requested:
 			terminal_apply_error = ERR_UNAVAILABLE
 			apply_error_message = "Save Profile Utility was disposed during mutation apply."
@@ -1229,12 +1402,15 @@ func apply_profile_candidates_for_manager_for_framework(
 	var provider_ids: PackedStringArray = PackedStringArray()
 	for provider: GFSaveSectionProvider in ordered_providers:
 		var _appended: bool = provider_ids.append(String(provider.section_id))
-	return _finish_managed_memory_transaction(state, {
-		"ok": true,
-		"provider_ids": provider_ids,
-		"snapshots": snapshots,
-		"rollback_errors": [],
-	})
+	return _finish_managed_memory_transaction(
+		state,
+		{
+			"ok": true,
+			"provider_ids": provider_ids,
+			"snapshots": snapshots,
+			"rollback_errors": [],
+		}
+	)
 
 
 ## 逆序恢复一次已成功 apply 的受管候选集合。
@@ -1295,12 +1471,19 @@ func rollback_profile_candidates_for_manager_for_framework(
 		providers.append(selected)
 	return _finish_managed_memory_rollback(
 		state,
-		_rollback_providers(providers, snapshots, context)
+		_rollback_providers(
+			providers,
+			snapshots,
+			context
+		)
 	)
 
 
 # --- 私有/辅助方法 ---
 
+## 仅在准入开放、档案空闲且没有回调、内存事务、排队工作或脱离写入时注销；托管档案必须提供精确有效 permit，注销前撤销该 permit。
+## [br]
+## @api private
 func _unregister_profile(state: ProfileState, managed_permit: RefCounted) -> bool:
 	_reap_expired_managed_permit_if_safe(state)
 	var managed_call: bool = _is_valid_managed_permit(state, managed_permit)
@@ -1311,8 +1494,14 @@ func _unregister_profile(state: ProfileState, managed_permit: RefCounted) -> boo
 		or _unsafe_callback_depth > 0
 		or state == null
 		or state.memory_transaction_active
-		or (managed_permit != null and not managed_call)
-		or (managed_permit == null and state.managed_permit != null)
+		or (
+			managed_permit != null
+			and not managed_call
+		)
+		or (
+			managed_permit == null
+			and state.managed_permit != null
+		)
 		or state.mode != STATE_IDLE
 		or _has_pending_operations(state)
 		or not state.detached_write_operations.is_empty()
@@ -1327,6 +1516,9 @@ func _unregister_profile(state: ProfileState, managed_permit: RefCounted) -> boo
 	return true
 
 
+## 校验托管权限、保存能力及回调/加载互斥后，一次性领取请求数据并推进 generation；保存覆盖项须与定义匹配，准入失败返回已拒绝操作。
+## [br]
+## @api private
 func _request_save_profile(
 	profile_id: StringName,
 	request: GFSaveProfileRequest,
@@ -1360,10 +1552,7 @@ func _request_save_profile(
 			ERR_UNAUTHORIZED,
 			"Managed Profile permit is invalid."
 		)
-	if not managed_call and not _is_direct_managed_operation_allowed(
-		state,
-		GFSaveProfileOperation.OPERATION_SAVE
-	):
+	if (not managed_call and not _is_direct_managed_operation_allowed(state, GFSaveProfileOperation.OPERATION_SAVE)):
 		return _make_rejected_operation(
 			GFSaveProfileOperation.OPERATION_SAVE,
 			profile_id,
@@ -1371,10 +1560,7 @@ func _request_save_profile(
 			ERR_BUSY,
 			"Managed Profile save is not admitted in the current domain state."
 		)
-	if (
-		state.managed_permit != null
-		and not state.detached_write_operations.is_empty()
-	):
+	if (state.managed_permit != null and not state.detached_write_operations.is_empty()):
 		return _make_rejected_operation(
 			GFSaveProfileOperation.OPERATION_SAVE,
 			profile_id,
@@ -1402,10 +1588,7 @@ func _request_save_profile(
 			ERR_BUSY,
 			"Save is not accepted during load/apply or a Provider callback."
 		)
-	var compiled_overrides: Dictionary = _compile_section_overrides(
-		state,
-		section_overrides
-	)
+	var compiled_overrides: Dictionary = _compile_section_overrides(state, section_overrides)
 	if not section_overrides.is_empty() and compiled_overrides.size() != section_overrides.size():
 		return _make_rejected_operation(
 			GFSaveProfileOperation.OPERATION_SAVE,
@@ -1416,7 +1599,11 @@ func _request_save_profile(
 		)
 	var owned_request: GFSaveProfileRequest = request
 	if owned_request == null:
-		owned_request = GFSaveProfileRequest.take_ownership({}, {}, {})
+		owned_request = GFSaveProfileRequest.create(
+			{},
+			{},
+			{}
+		)
 	var claim: Dictionary = owned_request.claim_for_framework()
 	if claim.is_empty():
 		return _make_rejected_operation(
@@ -1460,6 +1647,9 @@ func _request_save_profile(
 	return operation
 
 
+## 核对准入、托管权限和加载能力，拒绝 Provider 回调或内存事务中的请求；记录当前 generation 作为加载屏障并排队调度。
+## [br]
+## @api private
 func _request_load_profile(
 	profile_id: StringName,
 	context: Dictionary,
@@ -1494,10 +1684,7 @@ func _request_load_profile(
 			ERR_UNAUTHORIZED,
 			"Managed Profile permit is invalid."
 		)
-	if not managed_call and not _is_direct_managed_operation_allowed(
-		state,
-		GFSaveProfileOperation.OPERATION_LOAD
-	):
+	if (not managed_call and not _is_direct_managed_operation_allowed(state, GFSaveProfileOperation.OPERATION_LOAD)):
 		return _make_rejected_operation(
 			GFSaveProfileOperation.OPERATION_LOAD,
 			profile_id,
@@ -1531,12 +1718,18 @@ func _request_load_profile(
 		strict_recovery,
 		managed_permit
 	)
+	if operation.is_completed():
+		_end_processing()
+		return operation
 	state.load_operations.append(operation)
 	_enqueue_schedule(state)
 	_end_processing()
 	return operation
 
 
+## 校验 flush 权限后记录当前 generation 的完成屏障；已满足屏障时立即完成，否则进入调度，不自行创建新保存 generation。
+## [br]
+## @api private
 func _request_flush_profile(
 	profile_id: StringName,
 	metadata: Dictionary,
@@ -1569,10 +1762,7 @@ func _request_flush_profile(
 			ERR_UNAUTHORIZED,
 			"Managed Profile permit is invalid."
 		)
-	if not managed_call and not _is_direct_managed_operation_allowed(
-		state,
-		GFSaveProfileOperation.OPERATION_FLUSH
-	):
+	if (not managed_call and not _is_direct_managed_operation_allowed(state, GFSaveProfileOperation.OPERATION_FLUSH)):
 		return _make_rejected_operation(
 			GFSaveProfileOperation.OPERATION_FLUSH,
 			profile_id,
@@ -1604,6 +1794,9 @@ func _request_flush_profile(
 		{},
 		metadata
 	)
+	if operation.is_completed():
+		_end_processing()
+		return operation
 	state.flush_operations.append(operation)
 	_complete_ready_flushes(state)
 	if not operation.is_completed():
@@ -1612,6 +1805,10 @@ func _request_flush_profile(
 	return operation
 
 
+## 将有待处理操作且当前可调度的状态追加到待调度链表。
+## [br]
+## @api private
+## [br]
 func _enqueue_schedule(state: ProfileState) -> void:
 	if (
 		_disposed
@@ -1634,6 +1831,10 @@ func _enqueue_schedule(state: ProfileState) -> void:
 	_pending_schedule_tail = state
 
 
+## 从待调度链表移除头部状态并清除其排队链接与标记。
+## [br]
+## @api private
+## [br]
 func _pop_pending_schedule() -> ProfileState:
 	var state: ProfileState = _pending_schedule_head
 	if state == null:
@@ -1646,8 +1847,16 @@ func _pop_pending_schedule() -> ProfileState:
 	return state
 
 
+## 逐个取出待调度状态，对 idle 且仍有操作的状态执行调度。
+## [br]
+## @api private
+## [br]
 func _drain_pending_schedule_queue() -> void:
-	while _pending_schedule_head != null and not _disposed and not _dispose_requested:
+	while (
+		_pending_schedule_head != null
+		and not _disposed
+		and not _dispose_requested
+	):
 		var state: ProfileState = _pop_pending_schedule()
 		if (
 			state != null
@@ -1657,17 +1866,32 @@ func _drain_pending_schedule_queue() -> void:
 			_schedule(state)
 
 
+## 在空闲模式下按保存轮次与最早加载屏障推进请求；重入调度只设置再次调度标记，加载等待覆盖其 generation 的保存完成或失败。
+## [br]
+## @api private
 func _schedule(state: ProfileState) -> void:
-	if _disposed or _dispose_requested or state == null:
+	if (
+		_disposed
+		or _dispose_requested
+		or state == null
+	):
 		return
 	if state.is_scheduling:
 		state.schedule_requested = true
 		return
 	state.is_scheduling = true
 	state.schedule_requested = true
-	while state.schedule_requested and not _disposed and not _dispose_requested:
+	while (
+		state.schedule_requested
+		and not _disposed
+		and not _dispose_requested
+	):
 		state.schedule_requested = false
-		while state.mode == STATE_IDLE and not _disposed and not _dispose_requested:
+		while (
+			state.mode == STATE_IDLE
+			and not _disposed
+			and not _dispose_requested
+		):
 			_complete_ready_flushes(state)
 			if state.save_turn_due:
 				state.save_turn_due = false
@@ -1679,28 +1903,23 @@ func _schedule(state: ProfileState) -> void:
 			if not state.load_operations.is_empty():
 				var oldest_load: GFSaveProfileOperation = state.load_operations.front()
 				var target_generation: int = oldest_load.get_requested_generation()
-				var waiting_for_save: bool = (
-					target_generation > state.persisted_generation
-					and _has_pending_save_covering_generation(state, target_generation)
-				)
+				var waiting_for_save: bool = (target_generation > state.persisted_generation and _has_pending_save_covering_generation(state, target_generation))
 				if not waiting_for_save:
 					var _removed_load: GFSaveProfileOperation = state.load_operations.pop_front()
 					state.save_turn_due = not state.save_operations.is_empty()
-					var barrier_failure: Dictionary = _get_barrier_failure(
-						state,
-						target_generation
-					)
+					var barrier_failure: Dictionary = _get_barrier_failure(state, target_generation)
 					if not barrier_failure.is_empty():
 						_complete_operation(
 							state,
 							oldest_load,
 							false,
 							GFVariantData.get_option_string_name(barrier_failure, "status"),
-							_get_error_code(barrier_failure, "error_code", FAILED),
-							"Load barrier failed: %s" % GFVariantData.get_option_string(
+							_get_error_code(
 								barrier_failure,
-								"error"
+								"error_code",
+								FAILED
 							),
+							"Load barrier failed: %s" % (GFVariantData.get_option_string(barrier_failure, "error")),
 							barrier_failure
 						)
 						continue
@@ -1716,6 +1935,10 @@ func _schedule(state: ProfileState) -> void:
 	state.is_scheduling = false
 
 
+## 将尚未入列的 PREPARING 状态追加到准备链表尾部。
+## [br]
+## @api private
+## [br]
 func _enqueue_active_preparation(state: ProfileState) -> void:
 	if (
 		_disposed
@@ -1734,6 +1957,10 @@ func _enqueue_active_preparation(state: ProfileState) -> void:
 	_active_preparation_tail = state
 
 
+## 从准备链表移除头部状态并清除其排队链接与标记。
+## [br]
+## @api private
+## [br]
 func _pop_active_preparation() -> ProfileState:
 	var state: ProfileState = _active_preparation_head
 	if state == null:
@@ -1746,6 +1973,9 @@ func _pop_active_preparation() -> ProfileState:
 	return state
 
 
+## 按工作量和可选微秒预算轮转准备队列，每个 slice 至少扣一个工作单位；未完成的准备重新入队，释放请求出现时停止。
+## [br]
+## @api private
 func _advance_save_preparations() -> void:
 	if _active_preparation_head == null:
 		return
@@ -1771,13 +2001,13 @@ func _advance_save_preparations() -> void:
 			_enqueue_active_preparation(state)
 		if _disposed or _dispose_requested:
 			return
-		if (
-			save_preparation_time_budget_usec > 0
-			and Time.get_ticks_usec() - started_at_usec >= save_preparation_time_budget_usec
-		):
+		if (save_preparation_time_budget_usec > 0 and Time.get_ticks_usec() - started_at_usec >= save_preparation_time_budget_usec):
 			return
 
 
+## 捕获最新 generation 与其请求载荷并从 latest 槽转交给 current 槽，重置本轮准备/I/O 计量，标记覆盖的保存操作运行中并进入准备队列。
+## [br]
+## @api private
 func _start_save(state: ProfileState) -> void:
 	state.current_kind = GFSaveProfileOperation.OPERATION_SAVE
 	state.current_generation = state.generation
@@ -1809,8 +2039,15 @@ func _start_save(state: ProfileState) -> void:
 	_enqueue_active_preparation(state)
 
 
+## 在工作预算内推进 Provider 快照、覆盖 section、保留 section 和最终组装阶段；领取快照所有权失败即结束保存，Provider 调用期间设置不安全回调边界。
+## [br]
+## @api private
 func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
-	if state == null or state.mode != STATE_PREPARING or work_budget <= 0:
+	if (
+		state == null
+		or state.mode != STATE_PREPARING
+		or work_budget <= 0
+	):
 		return 0
 	var consumed: int = 0
 	while consumed < work_budget and state.mode == STATE_PREPARING:
@@ -1838,11 +2075,7 @@ func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
 				)
 				break
 			var snapshot: GFSaveSectionSnapshot = operation.take_snapshot_for_framework()
-			var snapshot_record: Dictionary = (
-				snapshot.claim_for_framework()
-				if snapshot != null
-				else {}
-			)
+			var snapshot_record: Dictionary = (snapshot.claim_for_framework() if snapshot != null else {})
 			if snapshot_record.is_empty():
 				_finish_save_failure(
 					state,
@@ -1866,24 +2099,15 @@ func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
 				if state.current_preparation_provider_index >= state.providers.size():
 					state.current_preparation_phase = _PREPARATION_PHASE_PRESERVED
 					continue
-				var provider: GFSaveSectionProvider = state.providers[
-					state.current_preparation_provider_index
-				]
+				var provider: GFSaveSectionProvider = state.providers[state.current_preparation_provider_index]
 				state.current_preparation_provider_index += 1
 				consumed += 1
 				state.current_preparation_work_units += 1
 				if provider == null or not provider.save_enabled:
 					continue
-				var override: GFSaveSection = _get_section_value(
-					GFVariantData.get_option_value(
-						state.current_section_overrides,
-						provider.section_id
-					)
-				)
+				var override: GFSaveSection = _get_section_value(GFVariantData.get_option_value(state.current_section_overrides, provider.section_id))
 				if override != null:
-					var override_record: Dictionary = (
-						override.get_transfer_record_for_framework()
-					)
+					var override_record: Dictionary = override.get_transfer_record_for_framework()
 					if override_record.is_empty():
 						_finish_save_failure(
 							state,
@@ -1916,9 +2140,7 @@ func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
 				consumed += 1
 				state.current_preparation_work_units += 1
 				_enter_unsafe_callback()
-				var preparation: GFSaveSectionSnapshotOperation = (
-					provider.begin_save_snapshot(state.current_context)
-				)
+				var preparation: GFSaveSectionSnapshotOperation = provider.begin_save_snapshot(state.current_context)
 				_exit_unsafe_callback()
 				state.current_preparation_provider = null
 				state.current_preparation_operation = preparation
@@ -1935,15 +2157,10 @@ func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
 					)
 					break
 			_PREPARATION_PHASE_PRESERVED:
-				if (
-					state.current_preserved_section_index
-					>= state.preserved_unknown_sections.size()
-				):
+				if state.current_preserved_section_index >= state.preserved_unknown_sections.size():
 					state.current_preparation_phase = _PREPARATION_PHASE_FINALIZE
 					continue
-				var section: GFSaveSection = state.preserved_unknown_sections[
-					state.current_preserved_section_index
-				]
+				var section: GFSaveSection = state.preserved_unknown_sections[state.current_preserved_section_index]
 				state.current_preserved_section_index += 1
 				consumed += 1
 				state.current_preparation_work_units += 1
@@ -1952,9 +2169,7 @@ func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
 				var section_id: StringName = section.get_section_id()
 				if state.provider_ids.has(section_id):
 					continue
-				var preserved_record: Dictionary = (
-					section.get_transfer_record_for_framework()
-				)
+				var preserved_record: Dictionary = section.get_transfer_record_for_framework()
 				if preserved_record.is_empty():
 					_finish_save_failure(
 						state,
@@ -1986,6 +2201,9 @@ func _advance_save_preparation(state: ProfileState, work_budget: int) -> int:
 	return consumed
 
 
+## 将 section 与元数据组装为文档并转交 Storage payload 所有权；交接成功后结束准备计时并启动写入，失败则终结本轮保存。
+## [br]
+## @api private
 func _complete_save_preparation(state: ProfileState) -> void:
 	var document_data: Dictionary = {}
 	document_data["format"] = GFSaveDocument.FORMAT_ID
@@ -1998,9 +2216,7 @@ func _complete_save_preparation(state: ProfileState) -> void:
 	state.current_section_records = {}
 	state.current_metadata = {}
 	state.current_context = {}
-	state.current_payload_transfer = GFStoragePayloadTransfer.take_ownership(
-		document_data
-	)
+	state.current_payload_transfer = GFStoragePayloadTransfer.take_ownership(document_data)
 	if state.current_payload_transfer == null:
 		_finish_save_failure(
 			state,
@@ -2014,6 +2230,9 @@ func _complete_save_preparation(state: ProfileState) -> void:
 	_start_current_save_io(state)
 
 
+## 将选中的加载操作及其 generation、上下文和元数据设为当前任务，标记运行中并进入 LOADING；状态回调请求释放后不再启动 I/O。
+## [br]
+## @api private
 func _start_load(state: ProfileState, operation: GFSaveProfileOperation) -> void:
 	state.current_kind = GFSaveProfileOperation.OPERATION_LOAD
 	state.current_load_operation = operation
@@ -2029,6 +2248,9 @@ func _start_load(state: ProfileState, operation: GFSaveProfileOperation) -> void
 	_start_current_load_io(state)
 
 
+## 检查存储与 payload transfer 可用后增加尝试次数并启动异步保存，由观察入口统一接管同步完成和异步完成。
+## [br]
+## @api private
 func _start_current_save_io(state: ProfileState) -> void:
 	if _disposed or _dispose_requested:
 		return
@@ -2050,13 +2272,13 @@ func _start_current_save_io(state: ProfileState) -> void:
 		return
 	state.current_attempt_count += 1
 	_begin_current_io_timing(state)
-	var operation: GFStorageAsyncOperation = _storage.save_payload_request_async(
-		state.file_name,
-		state.current_payload_transfer
-	)
+	var operation: GFStorageAsyncOperation = _storage.save_payload_request_async(state.file_name, state.current_payload_transfer)
 	_observe_storage_operation(state, operation)
 
 
+## 检查存储可用后增加尝试次数并开始加载计时，将异步读取交给统一观察入口。
+## [br]
+## @api private
 func _start_current_load_io(state: ProfileState) -> void:
 	if _disposed or _dispose_requested:
 		return
@@ -2074,6 +2296,9 @@ func _start_current_load_io(state: ProfileState) -> void:
 	_observe_storage_operation(state, operation)
 
 
+## 清除重试到期时间，根据当前操作种类恢复 SAVING 或 LOADING 并重启 I/O。
+## [br]
+## @api private
 func _retry_current_io(state: ProfileState) -> void:
 	if _disposed or _dispose_requested:
 		return
@@ -2086,6 +2311,9 @@ func _retry_current_io(state: ProfileState) -> void:
 		_start_current_load_io(state)
 
 
+## 仅在策略允许该错误与尝试次数且延迟为正时，按单调毫秒时钟设置重试到期时间并进入 RETRY_WAIT。
+## [br]
+## @api private
 func _schedule_retry(state: ProfileState, error_code: Error) -> bool:
 	var policy: GFSaveRecoveryPolicy = state.recovery_policy
 	if policy == null or not policy.can_retry(error_code, state.current_attempt_count):
@@ -2098,9 +2326,14 @@ func _schedule_retry(state: ProfileState, error_code: Error) -> bool:
 	return true
 
 
-
-
-func _handle_save_failure(state: ProfileState, error_code: Error, error: String) -> void:
+## 优先按恢复策略排队重试；不能重试时，依据该 generation 是否仍有未知写入结果区分 OUTCOME_UNKNOWN 与存储失败。
+## [br]
+## @api private
+func _handle_save_failure(
+	state: ProfileState,
+	error_code: Error,
+	error: String
+) -> void:
 	if _schedule_retry(state, error_code):
 		if state.unknown_write_generations.has(state.current_generation):
 			_emit_generation_evidence_changed(state, state.current_generation)
@@ -2109,14 +2342,13 @@ func _handle_save_failure(state: ProfileState, error_code: Error, error: String)
 		state,
 		error_code,
 		error,
-		(
-			GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN
-			if state.unknown_write_generations.has(state.current_generation)
-			else GFSaveProfileResult.STATUS_STORAGE_FAILED
-		)
+		(GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN if state.unknown_write_generations.has(state.current_generation) else GFSaveProfileResult.STATUS_STORAGE_FAILED)
 	)
 
 
+## 先尝试重试，再按读取失败类型选择状态；仅非严格恢复加载可依策略使用当前内存状态作为恢复成功。
+## [br]
+## @api private
 func _handle_load_failure(state: ProfileState, result: GFStorageReadResult) -> void:
 	if _schedule_retry(state, result.error_code):
 		return
@@ -2129,16 +2361,10 @@ func _handle_load_failure(state: ProfileState, result: GFStorageReadResult) -> v
 	elif result.failure_kind == GFStorageReadResult.FailureKind.NOT_FOUND:
 		status = GFSaveProfileResult.STATUS_MISSING
 		recovery_action = state.recovery_policy.missing_file_action
-	elif (
-		result.failure_kind == GFStorageReadResult.FailureKind.CORRUPT
-		or not result.is_integrity_accepted()
-	):
+	elif (result.failure_kind == GFStorageReadResult.FailureKind.CORRUPT or not result.is_integrity_accepted()):
 		status = GFSaveProfileResult.STATUS_CORRUPT
 		recovery_action = state.recovery_policy.corrupt_file_action
-	if (
-		recovery_action == GFSaveRecoveryPolicy.ACTION_USE_CURRENT_STATE
-		and not _current_load_requires_strict_recovery(state)
-	):
+	if (recovery_action == GFSaveRecoveryPolicy.ACTION_USE_CURRENT_STATE and not _current_load_requires_strict_recovery(state)):
 		_finish_load_success(
 			state,
 			GFSaveProfileResult.STATUS_RECOVERED,
@@ -2154,12 +2380,16 @@ func _handle_load_failure(state: ProfileState, result: GFStorageReadResult) -> v
 		status,
 		result.error_code,
 		result.error,
-		{"storage_result": result}
+		{ "storage_result": result }
 	)
 
 
 # 文档与 provider 事务
 
+
+## 进入 APPLYING 后校验托管加载权限、文档格式和 schema，按需迁移再事务应用；仅成功后更新未知 section 保留集，失败报告区分快照、应用与回滚阶段。
+## [br]
+## @api private
 func _process_loaded_document(state: ProfileState, storage_result: GFStorageReadResult) -> void:
 	_set_mode(state, STATE_APPLYING)
 	if not _is_current_managed_load_authorized(state):
@@ -2171,12 +2401,24 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 		)
 		return
 	var inspection: Dictionary = GFSaveDocument.inspect_dict(storage_result.payload)
-	if not GFVariantData.get_option_bool(inspection, "ok", false):
-		_handle_corrupt_document(state, storage_result, inspection)
+	if not GFVariantData.get_option_bool(
+		inspection,
+		"ok",
+		false
+	):
+		_handle_corrupt_document(
+			state,
+			storage_result,
+			inspection
+		)
 		return
 	var document: GFSaveDocument = GFSaveDocument.from_dict(storage_result.payload)
 	if document == null:
-		_handle_corrupt_document(state, storage_result, inspection)
+		_handle_corrupt_document(
+			state,
+			storage_result,
+			inspection
+		)
 		return
 	if document.get_schema_id() != state.schema_id:
 		_finish_load_failure(
@@ -2184,7 +2426,11 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 			GFSaveProfileResult.STATUS_SCHEMA_MISMATCH,
 			ERR_INVALID_DATA,
 			"Save document schema id does not match the profile.",
-			{"document": document, "storage_result": storage_result, "validation_report": inspection}
+			{
+				"document": document,
+				"storage_result": storage_result,
+				"validation_report": inspection,
+			}
 		)
 		return
 	if _has_future_schema(state, document):
@@ -2193,7 +2439,11 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 			GFSaveProfileResult.STATUS_FUTURE_SCHEMA,
 			ERR_INVALID_DATA,
 			"Save document uses a newer schema version.",
-			{"document": document, "storage_result": storage_result, "validation_report": inspection}
+			{
+				"document": document,
+				"storage_result": storage_result,
+				"validation_report": inspection,
+			}
 		)
 		return
 	var schema: GFSaveDocumentSchema = state.schema
@@ -2205,10 +2455,14 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 				GFSaveProfileResult.STATUS_MIGRATION_FAILED,
 				ERR_DOES_NOT_EXIST,
 				"Save document requires a migration registry.",
-				{"document": document, "storage_result": storage_result}
+				{ "document": document, "storage_result": storage_result }
 			)
 			return
-		migration_result = state.migrations.migrate(document, schema, state.current_context)
+		migration_result = state.migrations.migrate(
+			document,
+			schema,
+			state.current_context
+		)
 		if migration_result == null or not migration_result.is_successful():
 			_finish_load_failure(
 				state,
@@ -2224,12 +2478,12 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 			return
 		document = migration_result.get_document()
 	var validation: Dictionary = schema.validate_document(document, true)
-	if not GFVariantData.get_option_bool(validation, "ok", false):
-		var status: StringName = (
-			GFSaveProfileResult.STATUS_FUTURE_SCHEMA
-			if _report_has_issue(validation, &"future_schema_version")
-			else GFSaveProfileResult.STATUS_VALIDATION_FAILED
-		)
+	if not GFVariantData.get_option_bool(
+		validation,
+		"ok",
+		false
+	):
+		var status: StringName = (GFSaveProfileResult.STATUS_FUTURE_SCHEMA if _report_has_issue(validation, &"future_schema_version") else GFSaveProfileResult.STATUS_VALIDATION_FAILED)
 		_finish_load_failure(
 			state,
 			status,
@@ -2248,14 +2502,19 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 		document,
 		state.current_context
 	)
-	if not GFVariantData.get_option_bool(apply_result, "ok", false):
+	if not GFVariantData.get_option_bool(
+		apply_result,
+		"ok",
+		false
+	):
 		var rollback_errors: Array[GFSaveRollbackFailure] = _get_rollback_failure_array(
-			GFVariantData.get_option_value(apply_result, "rollback_errors", [])
+			GFVariantData.get_option_value(
+				apply_result,
+				"rollback_errors",
+				[]
+			)
 		)
-		var failure_stage: StringName = GFVariantData.get_option_string_name(
-			apply_result,
-			"failure_stage"
-		)
+		var failure_stage: StringName = GFVariantData.get_option_string_name(apply_result, "failure_stage")
 		var status: StringName = GFSaveProfileResult.STATUS_APPLY_FAILED
 		if failure_stage == &"snapshot":
 			status = GFSaveProfileResult.STATUS_SNAPSHOT_FAILED
@@ -2268,17 +2527,22 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 		_finish_load_failure(
 			state,
 			status,
-			_get_error_code(apply_result, "error_code", ERR_INVALID_DATA),
-			GFVariantData.get_option_string(apply_result, "error", "Save section apply failed."),
+			_get_error_code(
+				apply_result,
+				"error_code",
+				ERR_INVALID_DATA
+			),
+			GFVariantData.get_option_string(
+				apply_result,
+				"error",
+				"Save section apply failed."
+			),
 			{
 				"document": document,
 				"storage_result": storage_result,
 				"migration_result": migration_result,
 				"validation_report": validation,
-				"failed_section_id": GFVariantData.get_option_string_name(
-					apply_result,
-					"failed_section_id"
-				),
+				"failed_section_id": GFVariantData.get_option_string_name(apply_result, "failed_section_id"),
 				"rollback_errors": rollback_errors,
 			}
 		)
@@ -2296,6 +2560,9 @@ func _process_loaded_document(state: ProfileState, storage_result: GFStorageRead
 	)
 
 
+## 先为所有参与加载的 Provider 捕获回滚快照，再逐项应用；每次回调前后复核托管权限，失败或撤权时逆序回滚所有已尝试项，包含本次失败项。
+## [br]
+## @api private
 func _apply_document_transactionally(
 	state: ProfileState,
 	document: GFSaveDocument,
@@ -2304,7 +2571,11 @@ func _apply_document_transactionally(
 	var providers: Array[GFSaveSectionProvider] = []
 	var snapshots: Dictionary = {}
 	for provider: GFSaveSectionProvider in state.providers:
-		if provider == null or not provider.load_enabled or not document.has_section(provider.section_id):
+		if (
+			provider == null
+			or not provider.load_enabled
+			or not document.has_section(provider.section_id)
+		):
 			continue
 		if not _is_current_managed_load_authorized(state):
 			return _make_revoked_load_failure(provider.section_id)
@@ -2327,12 +2598,12 @@ func _apply_document_transactionally(
 	var attempted: Array[GFSaveSectionProvider] = []
 	for provider: GFSaveSectionProvider in providers:
 		if not _is_current_managed_load_authorized(state):
-			var revoked_rollback_errors: Array[GFSaveRollbackFailure] = (
-				_rollback_providers(attempted, snapshots, context)
+			var revoked_rollback_errors: Array[GFSaveRollbackFailure] = _rollback_providers(
+				attempted,
+				snapshots,
+				context
 			)
-			var revoked_failure: Dictionary = _make_revoked_load_failure(
-				provider.section_id
-			)
+			var revoked_failure: Dictionary = _make_revoked_load_failure(provider.section_id)
 			revoked_failure["rollback_errors"] = revoked_rollback_errors
 			return revoked_failure
 		attempted.append(provider)
@@ -2342,9 +2613,7 @@ func _apply_document_transactionally(
 			context
 		)
 		_exit_unsafe_callback()
-		var authorization_revoked: bool = (
-			not _is_current_managed_load_authorized(state)
-		)
+		var authorization_revoked: bool = not _is_current_managed_load_authorized(state)
 		if apply_error == OK and not authorization_revoked:
 			continue
 		var rollback_errors: Array[GFSaveRollbackFailure] = _rollback_providers(
@@ -2355,18 +2624,18 @@ func _apply_document_transactionally(
 		return {
 			"ok": false,
 			"error_code": ERR_UNAVAILABLE if authorization_revoked else apply_error,
-			"error": (
-				"Managed load capability was revoked during Provider apply."
-				if authorization_revoked
-				else "Save section provider failed to apply its section."
-			),
+			"error": ("Managed load capability was revoked during Provider apply." if authorization_revoked else "Save section provider failed to apply its section."),
 			"failed_section_id": provider.section_id,
 			"rollback_errors": rollback_errors,
 			"failure_stage": &"disposed" if authorization_revoked else &"apply",
 		}
-	return {"ok": true}
+	return { "ok": true }
 
 
+## 构造因 managed load permit 已失效而产生的 section 加载失败结果。
+## [br]
+## @api private
+## [br]
 func _make_revoked_load_failure(section_id: StringName) -> Dictionary:
 	return {
 		"ok": false,
@@ -2378,17 +2647,22 @@ func _make_revoked_load_failure(section_id: StringName) -> Dictionary:
 	}
 
 
+## 按尝试顺序的逆序回滚 Provider，每次回调设置不安全边界；继续收集各 section 的回滚失败，不因一次失败中断。
+## [br]
+## @api private
 func _rollback_providers(
 	attempted: Array[GFSaveSectionProvider],
 	snapshots: Dictionary,
 	context: Dictionary
 ) -> Array[GFSaveRollbackFailure]:
 	var errors: Array[GFSaveRollbackFailure] = []
-	for index: int in range(attempted.size() - 1, -1, -1):
+	for index: int in range(
+		attempted.size() - 1,
+		-1,
+		-1
+	):
 		var provider: GFSaveSectionProvider = attempted[index]
-		var snapshot: GFSaveSection = _get_section_value(
-			GFVariantData.get_option_value(snapshots, provider.section_id)
-		)
+		var snapshot: GFSaveSection = _get_section_value(GFVariantData.get_option_value(snapshots, provider.section_id))
 		_enter_unsafe_callback()
 		var rollback_error: Error = provider.rollback_section(snapshot, context)
 		_exit_unsafe_callback()
@@ -2399,16 +2673,16 @@ func _rollback_providers(
 	return errors
 
 
+## 依据损坏恢复策略结束加载；只有非严格恢复请求可使用当前状态，其他情况报告 CORRUPT 并保留校验诊断。
+## [br]
+## @api private
 func _handle_corrupt_document(
 	state: ProfileState,
 	storage_result: GFStorageReadResult,
 	validation_report: Dictionary
 ) -> void:
 	var action: StringName = state.recovery_policy.corrupt_file_action
-	if (
-		action == GFSaveRecoveryPolicy.ACTION_USE_CURRENT_STATE
-		and not _current_load_requires_strict_recovery(state)
-	):
+	if (action == GFSaveRecoveryPolicy.ACTION_USE_CURRENT_STATE and not _current_load_requires_strict_recovery(state)):
 		_finish_load_success(
 			state,
 			GFSaveProfileResult.STATUS_RECOVERED,
@@ -2425,12 +2699,16 @@ func _handle_corrupt_document(
 		GFSaveProfileResult.STATUS_CORRUPT,
 		ERR_FILE_CORRUPT,
 		_get_first_validation_message(validation_report, "Save document is malformed."),
-		{"storage_result": storage_result, "validation_report": validation_report}
+		{ "storage_result": storage_result, "validation_report": validation_report }
 	)
 
 
 # 完成与清理
 
+
+## 以当前保存 generation 和本轮计量信息完成其覆盖的请求，具体筛选交给 success-through 入口。
+## [br]
+## @api private
 func _complete_save_operations_success(state: ProfileState) -> void:
 	_complete_save_operations_success_through(
 		state,
@@ -2443,6 +2721,9 @@ func _complete_save_operations_success(state: ProfileState) -> void:
 	)
 
 
+## 完成请求 generation 不大于指定 generation 的保存，并标记被合并的旧请求；保留更晚请求，只有覆盖最新代次时才清空 latest 载荷。
+## [br]
+## @api private
 func _complete_save_operations_success_through(
 	state: ProfileState,
 	generation: int,
@@ -2480,6 +2761,9 @@ func _complete_save_operations_success_through(
 		state.latest_save_section_overrides = {}
 
 
+## 记录当前 generation 的失败证据并终结其覆盖的保存请求；清理当前工作后恢复空闲、结算 flush 屏障并排队后续工作，最后通知证据变化。
+## [br]
+## @api private
 func _finish_save_failure(
 	state: ProfileState,
 	error_code: Error,
@@ -2539,6 +2823,9 @@ func _finish_save_failure(
 	_emit_generation_evidence_changed(state, failed_generation)
 
 
+## 补入当前尝试次数和存储请求标识后完成加载，清理当前工作并恢复空闲调度。
+## [br]
+## @api private
 func _finish_load_success(
 	state: ProfileState,
 	status: StringName,
@@ -2548,13 +2835,24 @@ func _finish_load_success(
 	var result_options: Dictionary = options.duplicate(true)
 	result_options["attempt_count"] = state.current_attempt_count
 	result_options["storage_request_ids"] = state.current_storage_request_ids
-	_complete_operation(state, operation, true, status, OK, "", result_options)
+	_complete_operation(
+		state,
+		operation,
+		true,
+		status,
+		OK,
+		"",
+		result_options
+	)
 	_clear_current(state)
 	_set_mode(state, STATE_IDLE)
 	_enqueue_schedule(state)
 	_reap_expired_managed_permit_if_safe(state)
 
 
+## 带失败状态与当前 I/O 证据完成加载，再清理工作并恢复空闲调度；更晚排队请求仍保留。
+## [br]
+## @api private
 func _finish_load_failure(
 	state: ProfileState,
 	status: StringName,
@@ -2566,13 +2864,24 @@ func _finish_load_failure(
 	var result_options: Dictionary = options.duplicate(true)
 	result_options["attempt_count"] = state.current_attempt_count
 	result_options["storage_request_ids"] = state.current_storage_request_ids
-	_complete_operation(state, operation, false, status, error_code, error, result_options)
+	_complete_operation(
+		state,
+		operation,
+		false,
+		status,
+		error_code,
+		error,
+		result_options
+	)
 	_clear_current(state)
 	_set_mode(state, STATE_IDLE)
 	_enqueue_schedule(state)
 	_reap_expired_managed_permit_if_safe(state)
 
 
+## 已持久化 generation 的 flush 立即成功；仍有覆盖保存则继续等待，否则仅在存在明确屏障失败时终结。
+## [br]
+## @api private
 func _complete_ready_flushes(state: ProfileState) -> void:
 	var remaining: Array[GFSaveProfileOperation] = []
 	for operation: GFSaveProfileOperation in state.flush_operations:
@@ -2601,16 +2910,20 @@ func _complete_ready_flushes(state: ProfileState) -> void:
 			operation,
 			false,
 			GFVariantData.get_option_string_name(barrier_failure, "status"),
-			_get_error_code(barrier_failure, "error_code", FAILED),
-			"Flush target generation failed: %s" % GFVariantData.get_option_string(
+			_get_error_code(
 				barrier_failure,
-				"error"
+				"error_code",
+				FAILED
 			),
+			"Flush target generation failed: %s" % (GFVariantData.get_option_string(barrier_failure, "error")),
 			barrier_failure
 		)
 	state.flush_operations = remaining
 
 
+## 为尚未完成的操作组装结果并设置终态；成功设置终态后仅加入通知队列，实际信号由 drain 路径派发。
+## [br]
+## @api private
 func _complete_operation(
 	state: ProfileState,
 	operation: GFSaveProfileOperation,
@@ -2643,7 +2956,13 @@ func _complete_operation(
 		_get_storage_result_value(GFVariantData.get_option_value(options, "storage_result")),
 		_get_migration_result_value(GFVariantData.get_option_value(options, "migration_result")),
 		GFVariantData.get_option_dictionary(options, "validation_report"),
-		_get_rollback_failure_array(GFVariantData.get_option_value(options, "rollback_errors", [])),
+		_get_rollback_failure_array(
+			GFVariantData.get_option_value(
+				options,
+				"rollback_errors",
+				[]
+			)
+		),
 		operation.get_metadata_for_framework(),
 		_get_request_id_array(GFVariantData.get_option_value(options, "storage_request_ids")),
 		GFVariantData.get_option_int(options, "preparation_duration_msec"),
@@ -2654,6 +2973,9 @@ func _complete_operation(
 		_pending_completion_operations.append(operation)
 
 
+## 结束所有排队与当前请求；仍有未知写入证据的保存和 flush 报 OUTCOME_UNKNOWN，其他报 DISPOSED，随后断开脱离写入观察并清理当前工作。
+## [br]
+## @api private
 func _complete_all_pending_as_disposed(state: ProfileState) -> void:
 	if state.current_kind == GFSaveProfileOperation.OPERATION_SAVE:
 		_finalize_save_timing_for_terminal(state)
@@ -2678,25 +3000,20 @@ func _complete_all_pending_as_disposed(state: ProfileState) -> void:
 			{
 				"attempt_count": state.current_attempt_count if covered_by_current else 0,
 				"storage_request_ids": unknown_request_ids,
-				"preparation_duration_msec": (
-					state.current_preparation_duration_msec
-					if covered_by_current
-					else 0
-				),
-				"storage_duration_msec": (
-					state.current_storage_duration_msec
-					if covered_by_current
-					else 0
-				),
-				"preparation_work_units": (
-					state.current_preparation_work_units
-					if covered_by_current
-					else 0
-				),
+				"preparation_duration_msec": (state.current_preparation_duration_msec if covered_by_current else 0),
+				"storage_duration_msec": (state.current_storage_duration_msec if covered_by_current else 0),
+				"preparation_work_units": (state.current_preparation_work_units if covered_by_current else 0),
 			}
 		)
 	for operation: GFSaveProfileOperation in state.load_operations:
-		_complete_operation(state, operation, false, GFSaveProfileResult.STATUS_DISPOSED, ERR_UNAVAILABLE, "Save profile utility was disposed.")
+		_complete_operation(
+			state,
+			operation,
+			false,
+			GFSaveProfileResult.STATUS_DISPOSED,
+			ERR_UNAVAILABLE,
+			"Save profile utility was disposed."
+		)
 	for operation: GFSaveProfileOperation in state.flush_operations:
 		var unknown_request_ids: PackedInt64Array = _get_disposal_unknown_request_ids(
 			state,
@@ -2710,10 +3027,17 @@ func _complete_all_pending_as_disposed(state: ProfileState) -> void:
 			GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN if unknown else GFSaveProfileResult.STATUS_DISPOSED,
 			ERR_BUSY if unknown else ERR_UNAVAILABLE,
 			"Flush target may still reach storage after disposal." if unknown else "Save profile utility was disposed.",
-			{"storage_request_ids": unknown_request_ids}
+			{ "storage_request_ids": unknown_request_ids }
 		)
 	if state.current_load_operation != null:
-		_complete_operation(state, state.current_load_operation, false, GFSaveProfileResult.STATUS_DISPOSED, ERR_UNAVAILABLE, "Save profile utility was disposed.")
+		_complete_operation(
+			state,
+			state.current_load_operation,
+			false,
+			GFSaveProfileResult.STATUS_DISPOSED,
+			ERR_UNAVAILABLE,
+			"Save profile utility was disposed."
+		)
 	state.save_operations.clear()
 	state.load_operations.clear()
 	state.flush_operations.clear()
@@ -2721,6 +3045,9 @@ func _complete_all_pending_as_disposed(state: ProfileState) -> void:
 	_clear_current(state)
 
 
+## 结束计时、断开当前 I/O 观察并取消快照准备，释放 payload transfer 和本轮载荷；清空 current 状态，不直接修改排队操作集合。
+## [br]
+## @api private
 func _clear_current(state: ProfileState) -> void:
 	_complete_current_io_timing(state)
 	_clear_current_storage_operation(state)
@@ -2757,6 +3084,11 @@ func _clear_current(state: ProfileState) -> void:
 
 # 对象与校验
 
+
+## 创建普通 Profile operation，并用当前单调时间和输入上下文完成配置。
+## [br]
+## @api private
+## [br]
 func _make_operation(
 	operation_kind: StringName,
 	profile_id: StringName,
@@ -2767,7 +3099,7 @@ func _make_operation(
 	manager_permit: RefCounted = null
 ) -> GFSaveProfileOperation:
 	var operation: GFSaveProfileOperation = GFSaveProfileOperation.new()
-	var _configured: bool = operation.configure_for_framework(
+	var configured: bool = operation.configure_for_framework(
 		operation_kind,
 		profile_id,
 		generation,
@@ -2777,9 +3109,21 @@ func _make_operation(
 		strict_recovery,
 		manager_permit
 	)
+	if not configured:
+		return _make_rejected_operation(
+			operation_kind,
+			profile_id,
+			GFSaveProfileResult.STATUS_INVALID_REQUEST,
+			ERR_INVALID_PARAMETER,
+			"Request metadata must be bounded pure data."
+		)
 	return operation
 
 
+## 创建 save operation，并通过专用入口接收结果元数据。
+## [br]
+## @api private
+## [br]
 func _make_save_operation(
 	profile_id: StringName,
 	generation: int,
@@ -2795,6 +3139,10 @@ func _make_save_operation(
 	return operation
 
 
+## 创建已启动的拒绝结果 operation，并在未嵌套处理中排出完成通知。
+## [br]
+## @api private
+## [br]
 func _make_rejected_operation(
 	operation_kind: StringName,
 	profile_id: StringName,
@@ -2803,7 +3151,11 @@ func _make_rejected_operation(
 	error: String
 ) -> GFSaveProfileOperation:
 	var operation: GFSaveProfileOperation = (
-		_make_save_operation(profile_id, 0, {})
+		_make_save_operation(
+			profile_id,
+			0,
+			{}
+		)
 		if operation_kind == GFSaveProfileOperation.OPERATION_SAVE
 		else _make_operation(
 			operation_kind,
@@ -2814,18 +3166,36 @@ func _make_rejected_operation(
 		)
 	)
 	var _started: bool = operation.start_for_framework()
-	_complete_operation(null, operation, false, status, error_code, error)
+	_complete_operation(
+		null,
+		operation,
+		false,
+		status,
+		error_code,
+		error
+	)
 	if _processing_depth == 0:
 		_drain_completion_events()
 	return operation
 
 
+## 增加同步处理嵌套深度。
+## [br]
+## @api private
+## [br]
 func _begin_processing() -> void:
 	_processing_depth += 1
 
 
+## 减少处理深度；归零时处理延迟释放、完成通知和 quiesce 检查。
+## [br]
+## @api private
+## [br]
 func _end_processing() -> void:
-	_processing_depth = maxi(_processing_depth - 1, 0)
+	_processing_depth = maxi(
+		_processing_depth - 1,
+		0
+	)
 	if _processing_depth > 0:
 		return
 	if _dispose_requested and not _has_active_manager_reset_work():
@@ -2834,14 +3204,28 @@ func _end_processing() -> void:
 	_try_complete_quiesce()
 
 
+## 增加正在执行的 Provider 或状态回调深度。
+## [br]
+## @api private
+## [br]
 func _enter_unsafe_callback() -> void:
 	_unsafe_callback_depth += 1
 
 
+## 减少正在执行的 Provider 或状态回调深度，下限为零。
+## [br]
+## @api private
+## [br]
 func _exit_unsafe_callback() -> void:
-	_unsafe_callback_depth = maxi(_unsafe_callback_depth - 1, 0)
+	_unsafe_callback_depth = maxi(
+		_unsafe_callback_depth - 1,
+		0
+	)
 
 
+## 若 manager reset 尚未结算则保留释放请求；否则先标记 disposed，再终结各档案请求、撤销 permit、清空调度队列并断开存储。
+## [br]
+## @api private
 func _dispose_now() -> void:
 	if _disposed:
 		return
@@ -2869,6 +3253,9 @@ func _dispose_now() -> void:
 	_try_complete_quiesce()
 
 
+## 仅在处理深度为零且未在派发时批量消费完成队列；先清空本批队列，再发工具级结果和操作级完成信号，回调产生的新完成进入后续批次。
+## [br]
+## @api private
 func _drain_completion_events() -> void:
 	if _processing_depth > 0 or _emitting_completions:
 		return
@@ -2887,6 +3274,10 @@ func _drain_completion_events() -> void:
 	_emitting_completions = false
 
 
+## 检查状态是否有一个正在执行且模式非 idle 的 load。
+## [br]
+## @api private
+## [br]
 func _is_load_active(state: ProfileState) -> bool:
 	return (
 		state != null
@@ -2895,6 +3286,10 @@ func _is_load_active(state: ProfileState) -> bool:
 	)
 
 
+## 读取当前 load operation 的 strict-recovery 标记。
+## [br]
+## @api private
+## [br]
 func _current_load_requires_strict_recovery(state: ProfileState) -> bool:
 	return (
 		state != null
@@ -2903,17 +3298,22 @@ func _current_load_requires_strict_recovery(state: ProfileState) -> bool:
 	)
 
 
+## 当前 load 未携带 manager permit 时返回 true，否则校验该 permit。
+## [br]
+## @api private
+## [br]
 func _is_current_managed_load_authorized(state: ProfileState) -> bool:
 	if state == null or state.current_load_operation == null:
 		return false
-	var permit: RefCounted = (
-		state.current_load_operation.get_manager_permit_for_framework()
-	)
+	var permit: RefCounted = state.current_load_operation.get_manager_permit_for_framework()
 	if permit == null:
 		return true
 	return _is_valid_managed_permit(state, permit)
 
 
+## 失效 permit 先阻断托管访问；只有没有事务、I/O、排队工作和脱离写入且档案空闲时才清除 permit。
+## [br]
+## @api private
 func _reap_expired_managed_permit_if_safe(state: ProfileState) -> void:
 	if (
 		state == null
@@ -2938,6 +3338,9 @@ func _reap_expired_managed_permit_if_safe(state: ProfileState) -> void:
 	state.managed_permit = null
 
 
+## 将所有仍持有 permit 的档案设为访问阻断，不在此撤销或释放 permit。
+## [br]
+## @api private
 func _block_all_managed_access_for_shutdown() -> void:
 	for state_value: Variant in _states.values():
 		var state: ProfileState = _get_state_value(state_value)
@@ -2945,15 +3348,23 @@ func _block_all_managed_access_for_shutdown() -> void:
 			state.managed_access = MANAGED_ACCESS_BLOCKED
 
 
-func _is_valid_managed_permit(
-	state: ProfileState,
-	permit_value: RefCounted
-) -> bool:
-	if state == null or state.managed_permit == null or permit_value == null:
+## 要求传入引用与档案当前 permit 完全相同，且该 permit 仍活跃。
+## [br]
+## @api private
+func _is_valid_managed_permit(state: ProfileState, permit_value: RefCounted) -> bool:
+	if (
+		state == null
+		or state.managed_permit == null
+		or permit_value == null
+	):
 		return false
 	return state.managed_permit == permit_value and state.managed_permit.is_active_for_framework()
 
 
+## 检查是否有任何 ProfileState 持有 manager reset operation 对象。
+## [br]
+## @api private
+## [br]
 func _has_active_manager_reset_work() -> bool:
 	for state_value: Variant in _states.values():
 		var state: ProfileState = _get_state_value(state_value)
@@ -2962,32 +3373,30 @@ func _has_active_manager_reset_work() -> bool:
 	return false
 
 
-func _is_direct_managed_operation_allowed(
-	state: ProfileState,
-	operation_kind: StringName
-) -> bool:
+## 未托管档案允许直接操作；托管档案仅在有效 permit 与 SAVE_FLUSH 权限下允许直接保存或 flush，加载须经协调器。
+## [br]
+## @api private
+func _is_direct_managed_operation_allowed(state: ProfileState, operation_kind: StringName) -> bool:
 	_reap_expired_managed_permit_if_safe(state)
 	if state == null or state.managed_permit == null:
 		return true
 	if not state.managed_permit.is_active_for_framework():
 		return false
-	return (
-		state.managed_access == MANAGED_ACCESS_SAVE_FLUSH
-		and operation_kind in [
-			GFSaveProfileOperation.OPERATION_SAVE,
-			GFSaveProfileOperation.OPERATION_FLUSH,
-		]
-	)
+	return (state.managed_access == MANAGED_ACCESS_SAVE_FLUSH and (operation_kind in [GFSaveProfileOperation.OPERATION_SAVE, GFSaveProfileOperation.OPERATION_FLUSH,]))
 
 
-func _observe_storage_operation(
-	state: ProfileState,
-	operation: GFStorageAsyncOperation
-) -> void:
+## 保存当前 I/O 身份并绑定档案与 request id；同步完成直接进入同一完成回调，否则单次订阅，空操作转换为对应保存或加载失败。
+## [br]
+## @api private
+func _observe_storage_operation(state: ProfileState, operation: GFStorageAsyncOperation) -> void:
 	if operation == null:
 		_complete_current_io_timing(state)
 		if state.current_kind == GFSaveProfileOperation.OPERATION_SAVE:
-			_handle_save_failure(state, ERR_CANT_CREATE, "Storage returned no save operation.")
+			_handle_save_failure(
+				state,
+				ERR_CANT_CREATE,
+				"Storage returned no save operation."
+			)
 		else:
 			_handle_load_failure(
 				state,
@@ -3002,14 +3411,19 @@ func _observe_storage_operation(
 			)
 		return
 	state.current_storage_operation = operation
-	_append_request_id(state.current_storage_request_ids, operation.get_request_id())
+	_append_request_id(
+		state.current_storage_request_ids,
+		operation.get_request_id()
+	)
 	if state.current_kind == GFSaveProfileOperation.OPERATION_SAVE:
 		var operation_transfer: GFStoragePayloadTransfer = operation.get_payload_transfer()
 		if operation_transfer != null:
 			state.current_payload_transfer = operation_transfer
-	var callback: Callable = Callable(self, "_on_storage_operation_completed").bind(
-		state.profile_id,
-		operation.get_request_id()
+	var callback: Callable = (
+		Callable(self, "_on_storage_operation_completed").bind(
+			state.profile_id,
+			operation.get_request_id()
+		)
 	)
 	state.current_storage_callback = callback
 	if operation.is_completed():
@@ -3025,22 +3439,21 @@ func _observe_storage_operation(
 		) as Error
 
 
-func _observe_manager_reset_operation(
-	state: ProfileState,
-	operation: GFStorageAsyncOperation
-) -> void:
+## 持有 manager reset 操作直到结算；已完成则立即清除，否则绑定档案与请求标识单次订阅，连接失败保留操作供轮询处理。
+## [br]
+## @api private
+func _observe_manager_reset_operation(state: ProfileState, operation: GFStorageAsyncOperation) -> void:
 	if state == null or operation == null:
 		return
 	state.manager_reset_operation = operation
 	if operation.is_completed():
 		_clear_manager_reset_operation(state)
 		return
-	var callback: Callable = Callable(
-		self,
-		"_on_manager_reset_operation_completed"
-	).bind(
-		state.profile_id,
-		operation.get_request_id()
+	var callback: Callable = (
+		Callable(self, "_on_manager_reset_operation_completed").bind(
+			state.profile_id,
+			operation.get_request_id()
+		)
 	)
 	state.manager_reset_callback = callback
 	var connected: Error = operation.completed.connect(
@@ -3051,23 +3464,25 @@ func _observe_manager_reset_operation(
 		state.manager_reset_callback = Callable()
 
 
+## 断开 manager reset 的已连接回调，再清空操作和回调引用；不取消底层操作。
+## [br]
+## @api private
 func _clear_manager_reset_operation(state: ProfileState) -> void:
 	if state == null:
 		return
 	if (
 		state.manager_reset_operation != null
 		and state.manager_reset_callback.is_valid()
-		and state.manager_reset_operation.completed.is_connected(
-			state.manager_reset_callback
-		)
+		and (state.manager_reset_operation.completed.is_connected(state.manager_reset_callback))
 	):
-		state.manager_reset_operation.completed.disconnect(
-			state.manager_reset_callback
-		)
+		state.manager_reset_operation.completed.disconnect(state.manager_reset_callback)
 	state.manager_reset_operation = null
 	state.manager_reset_callback = Callable()
 
 
+## 断开当前存储操作的完成观察并清空引用和截止时间，不在此取消底层 I/O。
+## [br]
+## @api private
 func _clear_current_storage_operation(state: ProfileState) -> void:
 	if state.current_storage_operation != null and state.current_storage_callback.is_valid():
 		if state.current_storage_operation.completed.is_connected(state.current_storage_callback):
@@ -3077,6 +3492,9 @@ func _clear_current_storage_operation(state: ProfileState) -> void:
 	state.current_io_deadline_msec = 0
 
 
+## 写入超时先计入脱离尾部耗时并转为持续观察，再走保存失败或重试；读取超时只断开当前观察并报告可重试的 I/O 失败。
+## [br]
+## @api private
 func _handle_current_io_timeout(state: ProfileState) -> void:
 	var operation_kind: StringName = state.current_kind
 	if operation_kind == GFSaveProfileOperation.OPERATION_SAVE:
@@ -3084,7 +3502,11 @@ func _handle_current_io_timeout(state: ProfileState) -> void:
 	_complete_current_io_timing(state)
 	if operation_kind == GFSaveProfileOperation.OPERATION_SAVE:
 		_detach_current_write(state)
-		_handle_save_failure(state, ERR_TIMEOUT, "Storage save completion timed out.")
+		_handle_save_failure(
+			state,
+			ERR_TIMEOUT,
+			"Storage save completion timed out."
+		)
 	else:
 		_clear_current_storage_operation(state)
 		_handle_load_failure(
@@ -3100,16 +3522,22 @@ func _handle_current_io_timeout(state: ProfileState) -> void:
 		)
 
 
+## 结束前一段 IO 计时后记录新起点和基于 timeout 的截止时间。
+## [br]
+## @api private
+## [br]
 func _begin_current_io_timing(state: ProfileState) -> void:
 	if state == null:
 		return
 	_complete_current_io_timing(state)
 	state.current_io_started_at_msec = _clock.get_monotonic_msec()
-	state.current_io_deadline_msec = (
-		state.current_io_started_at_msec + state.recovery_policy.io_timeout_msec
-	)
+	state.current_io_deadline_msec = (state.current_io_started_at_msec + state.recovery_policy.io_timeout_msec)
 
 
+## 累加当前 IO 区间的非负毫秒耗时并清除计时起点。
+## [br]
+## @api private
+## [br]
 func _complete_current_io_timing(state: ProfileState) -> void:
 	if state == null or state.current_io_started_at_msec < 0:
 		return
@@ -3120,6 +3548,10 @@ func _complete_current_io_timing(state: ProfileState) -> void:
 	state.current_io_started_at_msec = -1
 
 
+## 累加当前准备区间的非负毫秒耗时并清除计时起点。
+## [br]
+## @api private
+## [br]
 func _complete_current_preparation_timing(state: ProfileState) -> void:
 	if state == null or state.current_preparation_started_at_msec < 0:
 		return
@@ -3130,6 +3562,10 @@ func _complete_current_preparation_timing(state: ProfileState) -> void:
 	state.current_preparation_started_at_msec = -1
 
 
+## 保存当前 section 记录；首次遇到该 ID 时同时追加到索引顺序表。
+## [br]
+## @api private
+## [br]
 func _store_current_section_record(
 	state: ProfileState,
 	section_id: StringName,
@@ -3143,6 +3579,10 @@ func _store_current_section_record(
 	state.current_section_records[section_key] = record
 
 
+## 结束准备与 IO 计时，并更新当前 generation 的 detached write 耗时。
+## [br]
+## @api private
+## [br]
 func _finalize_save_timing_for_terminal(state: ProfileState) -> void:
 	if state == null:
 		return
@@ -3151,45 +3591,48 @@ func _finalize_save_timing_for_terminal(state: ProfileState) -> void:
 	_account_detached_write_tails(state, state.current_generation)
 
 
-func _account_detached_write_tails(
-	state: ProfileState,
-	generation: int
-) -> void:
+## 对指定 generation 的脱离写入累计自上次计量以来的非负毫秒差，并推进各记录计量起点，避免重复累计同一时间段。
+## [br]
+## @api private
+func _account_detached_write_tails(state: ProfileState, generation: int) -> void:
 	if state == null or generation <= 0:
 		return
 	var now_msec: int = _clock.get_monotonic_msec()
 	for request_id_value: Variant in state.detached_write_operations.keys():
 		var request_id: int = GFVariantData.to_int(request_id_value, 0)
-		var record: Dictionary = GFVariantData.as_dictionary(
-			state.detached_write_operations.get(request_id_value)
-		)
-		if (
-			record.is_empty()
-			or GFVariantData.get_option_int(record, "generation") != generation
-		):
+		var record: Dictionary = GFVariantData.as_dictionary(state.detached_write_operations.get(request_id_value))
+		if (record.is_empty() or GFVariantData.get_option_int(record, "generation") != generation):
 			continue
 		var accounted_at_msec: int = GFVariantData.get_option_int(
 			record,
 			"tail_accounted_at_msec",
 			now_msec
 		)
-		var tail_delta_msec: int = maxi(now_msec - accounted_at_msec, 0)
+		var tail_delta_msec: int = maxi(
+			now_msec - accounted_at_msec,
+			0
+		)
 		if tail_delta_msec > 0:
 			state.current_storage_duration_msec += tail_delta_msec
-			record["storage_duration_msec"] = (
-				GFVariantData.get_option_int(record, "storage_duration_msec")
-				+ tail_delta_msec
-			)
+			record["storage_duration_msec"] = (GFVariantData.get_option_int(record, "storage_duration_msec") + tail_delta_msec)
 		record["tail_accounted_at_msec"] = now_msec
 		state.detached_write_operations[request_id] = record
 
 
+## 将请求 generation 不高于当前处理值且仍 pending 的 save 操作启动。
+## [br]
+## @api private
+## [br]
 func _mark_save_operations_running(state: ProfileState, generation: int) -> void:
 	for operation: GFSaveProfileOperation in state.save_operations:
 		if operation.get_requested_generation() <= generation and operation.is_pending():
 			var _started: bool = operation.start_for_framework()
 
 
+## 检查保存、读取、flush 队列或当前 load 是否仍有操作。
+## [br]
+## @api private
+## [br]
 func _has_pending_operations(state: ProfileState) -> bool:
 	return (
 		not state.save_operations.is_empty()
@@ -3199,6 +3642,9 @@ func _has_pending_operations(state: ProfileState) -> bool:
 	)
 
 
+## 把当前写入从主 I/O 槽移交到脱离记录，保留 generation、计量和完成观察并登记结果未知；不把超时解释为取消或确定失败。
+## [br]
+## @api private
 func _detach_current_write(state: ProfileState) -> void:
 	var operation: GFStorageAsyncOperation = state.current_storage_operation
 	if operation == null:
@@ -3210,16 +3656,15 @@ func _detach_current_write(state: ProfileState) -> void:
 	state.current_storage_operation = null
 	state.current_storage_callback = Callable()
 	state.current_io_deadline_msec = 0
-	var request_ids: PackedInt64Array = _get_unknown_request_ids_for_generation(
-		state,
-		state.current_generation
-	)
+	var request_ids: PackedInt64Array = _get_unknown_request_ids_for_generation(state, state.current_generation)
 	_append_request_id(request_ids, request_id)
 	state.unknown_write_generations[state.current_generation] = request_ids
-	var callback: Callable = Callable(self, "_on_detached_write_completed").bind(
-		state.profile_id,
-		request_id,
-		state.current_generation
+	var callback: Callable = (
+		Callable(self, "_on_detached_write_completed").bind(
+			state.profile_id,
+			request_id,
+			state.current_generation
+		)
 	)
 	var detached_at_msec: int = _clock.get_monotonic_msec()
 	state.detached_write_operations[request_id] = {
@@ -3248,13 +3693,12 @@ func _detach_current_write(state: ProfileState) -> void:
 		) as Error
 
 
-
-
+## 返回覆盖目标 generation 的未知写入结果或最高 generation 失败记录。
+## [br]
+## @api private
+## [br]
 func _get_barrier_failure(state: ProfileState, target_generation: int) -> Dictionary:
-	var unknown_ids: PackedInt64Array = _get_unknown_request_ids_covering(
-		state,
-		target_generation
-	)
+	var unknown_ids: PackedInt64Array = _get_unknown_request_ids_covering(state, target_generation)
 	if not unknown_ids.is_empty():
 		return {
 			"status": GFSaveProfileResult.STATUS_OUTCOME_UNKNOWN,
@@ -3271,12 +3715,14 @@ func _get_barrier_failure(state: ProfileState, target_generation: int) -> Dictio
 		var generation: int = GFVariantData.to_int(generation_value, -1)
 		if generation >= target_generation and generation > selected_generation:
 			selected_generation = generation
-			selected_failure = GFVariantData.as_dictionary(
-				state.generation_failures.get(generation, {})
-			).duplicate(true)
+			selected_failure = (GFVariantData.as_dictionary(state.generation_failures.get(generation, {})).duplicate(true))
 	return selected_failure
 
 
+## 检查当前或排队的未完成 save 是否覆盖目标 generation。
+## [br]
+## @api private
+## [br]
 func _has_pending_save_covering_generation(state: ProfileState, target_generation: int) -> bool:
 	if (
 		state.current_kind == GFSaveProfileOperation.OPERATION_SAVE
@@ -3290,6 +3736,10 @@ func _has_pending_save_covering_generation(state: ProfileState, target_generatio
 	return false
 
 
+## 按 generation 保存失败状态、错误、section 和复制后的请求 ID 列表。
+## [br]
+## @api private
+## [br]
 func _record_generation_failure(
 	state: ProfileState,
 	generation: int,
@@ -3308,20 +3758,41 @@ func _record_generation_failure(
 	}
 
 
+## 删除键值不大于指定 generation 的失败证据。
+## [br]
+## @api private
+## [br]
 func _clear_generation_evidence_through(state: ProfileState, generation: int) -> void:
 	for key: Variant in state.generation_failures.keys():
-		if GFVariantData.to_int(key, generation + 1) <= generation:
+		if GFVariantData.to_int(
+			key,
+			generation + 1
+		) <= generation:
 			var _erased_failure: bool = state.generation_failures.erase(key)
 
 
-func _get_unknown_request_ids_for_generation(
+## 返回指定 generation 记录的未知写入请求 ID。
+## [br]
+## @api private
+## [br]
+func _get_unknown_request_ids_for_generation(state: ProfileState, generation: int) -> PackedInt64Array:
+	return _get_request_id_array(
+		state.unknown_write_generations.get(
+			generation,
+			PackedInt64Array()
+		)
+	)
+
+
+## 从指定 generation 的未知写入列表移除请求 ID，空列表时删除该项。
+## [br]
+## @api private
+## [br]
+func _remove_unknown_request_id(
 	state: ProfileState,
-	generation: int
-) -> PackedInt64Array:
-	return _get_request_id_array(state.unknown_write_generations.get(generation, PackedInt64Array()))
-
-
-func _remove_unknown_request_id(state: ProfileState, generation: int, request_id: int) -> void:
+	generation: int,
+	request_id: int
+) -> void:
 	var remaining: PackedInt64Array = PackedInt64Array()
 	for candidate: int in _get_unknown_request_ids_for_generation(state, generation):
 		if candidate != request_id:
@@ -3332,10 +3803,11 @@ func _remove_unknown_request_id(state: ProfileState, generation: int, request_id
 		state.unknown_write_generations[generation] = remaining
 
 
-func _get_unknown_request_ids_covering(
-	state: ProfileState,
-	target_generation: int
-) -> PackedInt64Array:
+## 收集覆盖目标 generation 的未知写入请求 ID 并排序。
+## [br]
+## @api private
+## [br]
+func _get_unknown_request_ids_covering(state: ProfileState, target_generation: int) -> PackedInt64Array:
 	var result: PackedInt64Array = PackedInt64Array()
 	for generation_value: Variant in state.unknown_write_generations.keys():
 		var generation: int = GFVariantData.to_int(generation_value, -1)
@@ -3347,14 +3819,12 @@ func _get_unknown_request_ids_covering(
 	return result
 
 
-func _get_disposal_unknown_request_ids(
-	state: ProfileState,
-	target_generation: int
-) -> PackedInt64Array:
-	var result: PackedInt64Array = _get_unknown_request_ids_covering(
-		state,
-		target_generation
-	)
+## 收集覆盖目标 generation 的未知请求，并补入仍进行中的当前写入请求。
+## [br]
+## @api private
+## [br]
+func _get_disposal_unknown_request_ids(state: ProfileState, target_generation: int) -> PackedInt64Array:
+	var result: PackedInt64Array = _get_unknown_request_ids_covering(state, target_generation)
 	if (
 		state.current_kind == GFSaveProfileOperation.OPERATION_SAVE
 		and state.current_generation >= target_generation
@@ -3367,25 +3837,43 @@ func _get_disposal_unknown_request_ids(
 	return result
 
 
+## 断开各 detached write 的完成回调并清空记录表。
+## [br]
+## @api private
+## [br]
 func _disconnect_detached_writes(state: ProfileState) -> void:
 	for record_value: Variant in state.detached_write_operations.values():
 		var record: Dictionary = GFVariantData.as_dictionary(record_value)
-		var operation: GFStorageAsyncOperation = _get_storage_operation_value(
-			GFVariantData.get_option_value(record, "operation")
-		)
+		var operation: GFStorageAsyncOperation = _get_storage_operation_value(GFVariantData.get_option_value(record, "operation"))
 		var callback: Callable = _get_callable_value(
-			GFVariantData.get_option_value(record, "callback", Callable())
+			GFVariantData.get_option_value(
+				record,
+				"callback",
+				Callable()
+			)
 		)
-		if operation != null and callback.is_valid() and operation.completed.is_connected(callback):
+		if (
+			operation != null
+			and callback.is_valid()
+			and operation.completed.is_connected(callback)
+		):
 			operation.completed.disconnect(callback)
 	state.detached_write_operations.clear()
 
 
+## 仅将正数且尚未出现的请求 ID 追加到数组。
+## [br]
+## @api private
+## [br]
 func _append_request_id(request_ids: PackedInt64Array, request_id: int) -> void:
 	if request_id > 0 and not request_ids.has(request_id):
 		var _appended: bool = request_ids.append(request_id)
 
 
+## 复制 PackedInt64Array，或从其他数组筛出可转换的请求 ID。
+## [br]
+## @api private
+## [br]
 func _get_request_id_array(value: Variant) -> PackedInt64Array:
 	if value is PackedInt64Array:
 		var packed_value: PackedInt64Array = value
@@ -3393,10 +3881,17 @@ func _get_request_id_array(value: Variant) -> PackedInt64Array:
 	var result: PackedInt64Array = PackedInt64Array()
 	if value is Array:
 		for item: Variant in value:
-			_append_request_id(result, GFVariantData.to_int(item))
+			_append_request_id(
+				result,
+				GFVariantData.to_int(item)
+			)
 	return result
 
 
+## 将字典键转换为整数 generation 数组并升序排列。
+## [br]
+## @api private
+## [br]
 func _get_sorted_generation_keys(source: Dictionary) -> PackedInt64Array:
 	var result: PackedInt64Array = PackedInt64Array()
 	for key: Variant in source.keys():
@@ -3405,6 +3900,10 @@ func _get_sorted_generation_keys(source: Dictionary) -> PackedInt64Array:
 	return result
 
 
+## 将字典键转换为整数请求 ID 数组并升序排列。
+## [br]
+## @api private
+## [br]
 func _get_sorted_request_ids(source: Dictionary) -> PackedInt64Array:
 	var result: PackedInt64Array = PackedInt64Array()
 	for key: Variant in source.keys():
@@ -3413,19 +3912,27 @@ func _get_sorted_request_ids(source: Dictionary) -> PackedInt64Array:
 	return result
 
 
-func _update_preserved_unknown_sections(
-	state: ProfileState,
-	document: GFSaveDocument
-) -> void:
+## 清除旧保留项；策略为 preserve 时复制文档中未由 Provider 管理的 section。
+## [br]
+## @api private
+## [br]
+func _update_preserved_unknown_sections(state: ProfileState, document: GFSaveDocument) -> void:
 	state.preserved_unknown_sections.clear()
 	if state.unknown_section_policy != GFSaveProfile.UNKNOWN_SECTION_PRESERVE:
 		return
 	for section: GFSaveSection in document.get_sections():
-		if section == null or _state_has_provider(state, section.get_section_id()):
+		if section == null or _state_has_provider(
+			state,
+			section.get_section_id()
+		):
 			continue
 		state.preserved_unknown_sections.append(section.duplicate_section())
 
 
+## 检查 ProfileState 是否包含指定 ID 的非空 Provider。
+## [br]
+## @api private
+## [br]
 func _state_has_provider(state: ProfileState, section_id: StringName) -> bool:
 	for provider: GFSaveSectionProvider in state.providers:
 		if provider != null and provider.section_id == section_id:
@@ -3433,6 +3940,10 @@ func _state_has_provider(state: ProfileState, section_id: StringName) -> bool:
 	return false
 
 
+## 从 Variant Array 中筛选回滚失败对象，并复制每项后返回。
+## [br]
+## @api private
+## [br]
 func _get_rollback_failure_array(value: Variant) -> Array[GFSaveRollbackFailure]:
 	var result: Array[GFSaveRollbackFailure] = []
 	if not value is Array:
@@ -3445,6 +3956,10 @@ func _get_rollback_failure_array(value: Variant) -> Array[GFSaveRollbackFailure]
 	return result
 
 
+## 构造失败候选结果；传入 OK 错误码时使用 FAILED，并初始化回滚列表。
+## [br]
+## @api private
+## [br]
 func _make_candidate_failure(
 	failure_stage: StringName,
 	failed_section_id: StringName,
@@ -3461,10 +3976,10 @@ func _make_candidate_failure(
 	}
 
 
-func _finish_managed_memory_transaction(
-	state: ProfileState,
-	result: Dictionary
-) -> Dictionary:
+## 解除内存事务标记、尝试回收失效 permit 并退出处理层，原样返回事务结果。
+## [br]
+## @api private
+func _finish_managed_memory_transaction(state: ProfileState, result: Dictionary) -> Dictionary:
 	if state != null:
 		state.memory_transaction_active = false
 		_reap_expired_managed_permit_if_safe(state)
@@ -3472,10 +3987,10 @@ func _finish_managed_memory_transaction(
 	return result
 
 
-func _finish_managed_memory_rollback(
-	state: ProfileState,
-	errors: Array[GFSaveRollbackFailure]
-) -> Array[GFSaveRollbackFailure]:
+## 解除内存事务标记并退出处理层，保留并返回回滚错误集合。
+## [br]
+## @api private
+func _finish_managed_memory_rollback(state: ProfileState, errors: Array[GFSaveRollbackFailure]) -> Array[GFSaveRollbackFailure]:
 	if state != null:
 		state.memory_transaction_active = false
 		_reap_expired_managed_permit_if_safe(state)
@@ -3483,10 +3998,10 @@ func _finish_managed_memory_rollback(
 	return errors
 
 
-func _compile_section_overrides(
-	state: ProfileState,
-	sections: Array[GFSaveSection]
-) -> Dictionary:
+## 校验覆盖 section 唯一、存在可保存 Provider 且 schema 版本匹配，复制每个有效 section；任何一项无效即返回空字典。
+## [br]
+## @api private
+func _compile_section_overrides(state: ProfileState, sections: Array[GFSaveSection]) -> Dictionary:
 	var compiled: Dictionary = {}
 	if state == null:
 		return compiled
@@ -3502,16 +4017,22 @@ func _compile_section_overrides(
 			matching_provider == null
 			or not matching_provider.save_enabled
 			or matching_provider.schema_version != section.get_schema_version()
-			or not GFVariantData.get_option_bool(section.validate_section(), "ok", false)
+			or not GFVariantData.get_option_bool(
+				section.validate_section(),
+				"ok",
+				false
+			)
 		):
 			return {}
 		compiled[section.get_section_id()] = section.duplicate_section()
 	return compiled
 
 
-func _make_management_rollback_failure(
-	provider_ids: PackedStringArray
-) -> Array[GFSaveRollbackFailure]:
+## 为 Provider 管理操作失败构造一个 ERR_UNAUTHORIZED 回滚记录。
+## [br]
+## @api private
+## [br]
+func _make_management_rollback_failure(provider_ids: PackedStringArray) -> Array[GFSaveRollbackFailure]:
 	var failures: Array[GFSaveRollbackFailure] = []
 	if provider_ids.is_empty():
 		return failures
@@ -3524,6 +4045,10 @@ func _make_management_rollback_failure(
 	return failures
 
 
+## 复制恢复动作、重试数组、瞬态错误码及 IO timeout 设置。
+## [br]
+## @api private
+## [br]
 func _duplicate_recovery_policy(source: GFSaveRecoveryPolicy) -> GFSaveRecoveryPolicy:
 	var copy: GFSaveRecoveryPolicy = GFSaveRecoveryPolicy.new()
 	copy.missing_file_action = source.missing_file_action
@@ -3534,18 +4059,38 @@ func _duplicate_recovery_policy(source: GFSaveRecoveryPolicy) -> GFSaveRecoveryP
 	return copy
 
 
+## 将来源报告的 issues 按原字段追加到目标报告。
+## [br]
+## @api private
+## [br]
 func _append_report_issues(target: Dictionary, source: Dictionary) -> void:
 	for issue_value: Variant in GFVariantData.get_option_array(source, "issues"):
 		var issue: Dictionary = GFVariantData.as_dictionary(issue_value)
 		var _issue: Variant = GFValidationReportDictionary.append_issue(
 			target,
-			GFVariantData.get_option_string(issue, "severity", "error"),
-			GFVariantData.get_option_string_name(issue, "kind", &"invalid_profile"),
-			GFVariantData.get_option_string(issue, "message", "Profile validation failed."),
+			GFVariantData.get_option_string(
+				issue,
+				"severity",
+				"error"
+			),
+			GFVariantData.get_option_string_name(
+				issue,
+				"kind",
+				&"invalid_profile"
+			),
+			GFVariantData.get_option_string(
+				issue,
+				"message",
+				"Profile validation failed."
+			),
 			issue
 		)
 
 
+## 向注册报告追加指定类别、消息和路径的错误 issue。
+## [br]
+## @api private
+## [br]
 func _append_registration_issue(
 	report: Dictionary,
 	kind: StringName,
@@ -3557,10 +4102,14 @@ func _append_registration_issue(
 		"error",
 		kind,
 		message,
-		{"path": path}
+		{ "path": path }
 	)
 
 
+## 填入注册状态和 Profile 标识后生成标准化注册报告。
+## [br]
+## @api private
+## [br]
 func _finalize_registration_report(
 	report: Dictionary,
 	profile: GFSaveProfile,
@@ -3571,24 +4120,32 @@ func _finalize_registration_report(
 	report["profile_id"] = profile.profile_id if profile != null else &""
 	report["schema_id"] = profile.get_effective_schema_id() if profile != null else &""
 	report["canonical_file_name"] = canonical_file_name
-	return GFValidationReportDictionary.finalize_report(report, "Save profile registration", {
-		"include_issue_count": true,
-		"next_actions": {
-			"missing_profile": "Provide one valid GFSaveProfile.",
-			"utility_disposed": "Create a new Save Profile Utility.",
-			"utility_quiescing": "Wait for shutdown or create a new Save Profile Utility.",
-			"reentrant_registration": "Register Profiles outside Provider and state callbacks.",
-			"storage_unconfigured": "Call setup or register GFStorageUtility before registration.",
-			"invalid_storage_path": "Use one path accepted by the active Storage path policy.",
-			"duplicate_profile_id": "Use one unique runtime Profile id.",
-			"duplicate_storage_target": "Assign one canonical storage target to exactly one Profile.",
-			"provider_lock_failed": "Fix Provider validation before registration.",
-		},
-		"fallback_action": "Review the first registration issue.",
-		"no_action": "Save Profile registration is valid.",
-	})
+	return GFValidationReportDictionary.finalize_report(
+		report,
+		"Save profile registration",
+		{
+			"include_issue_count": true,
+			"next_actions": {
+				"missing_profile": "Provide one valid GFSaveProfile.",
+				"utility_disposed": "Create a new Save Profile Utility.",
+				"utility_quiescing": "Wait for shutdown or create a new Save Profile Utility.",
+				"reentrant_registration": "Register Profiles outside Provider and state callbacks.",
+				"storage_unconfigured": "Call setup or register GFStorageUtility before registration.",
+				"invalid_storage_path": "Use one path accepted by the active Storage path policy.",
+				"duplicate_profile_id": "Use one unique runtime Profile id.",
+				"duplicate_storage_target": "Assign one canonical storage target to exactly one Profile.",
+				"provider_lock_failed": "Fix Provider validation before registration.",
+			},
+			"fallback_action": "Review the first registration issue.",
+			"no_action": "Save Profile registration is valid.",
+		}
+	)
 
 
+## 检查文档或其受管 section 是否低于对应 schema 版本。
+## [br]
+## @api private
+## [br]
 func _needs_migration(state: ProfileState, document: GFSaveDocument) -> bool:
 	if document.get_schema_version() < state.schema_version:
 		return true
@@ -3601,6 +4158,10 @@ func _needs_migration(state: ProfileState, document: GFSaveDocument) -> bool:
 	return false
 
 
+## 检查文档或其受管 section 是否高于对应 schema 版本。
+## [br]
+## @api private
+## [br]
 func _has_future_schema(state: ProfileState, document: GFSaveDocument) -> bool:
 	if document.get_schema_version() > state.schema_version:
 		return true
@@ -3613,6 +4174,10 @@ func _has_future_schema(state: ProfileState, document: GFSaveDocument) -> bool:
 	return false
 
 
+## 检查报告 issues 中是否存在指定 kind。
+## [br]
+## @api private
+## [br]
 func _report_has_issue(report: Dictionary, kind: StringName) -> bool:
 	for issue_value: Variant in GFVariantData.get_option_array(report, "issues"):
 		var issue: Dictionary = GFVariantData.as_dictionary(issue_value)
@@ -3621,6 +4186,10 @@ func _report_has_issue(report: Dictionary, kind: StringName) -> bool:
 	return false
 
 
+## 返回第一条验证 issue 的消息；没有 issue 时使用 fallback。
+## [br]
+## @api private
+## [br]
 func _get_first_validation_message(report: Dictionary, fallback: String) -> String:
 	var issues: Array = GFVariantData.get_option_array(report, "issues")
 	if issues.is_empty():
@@ -3632,10 +4201,26 @@ func _get_first_validation_message(report: Dictionary, fallback: String) -> Stri
 	)
 
 
-func _get_error_code(source: Dictionary, key: String, fallback: Error) -> Error:
-	return GFVariantData.get_option_int(source, key, int(fallback)) as Error
+## 读取字典中的错误码；字段缺失时使用传入的 fallback。
+## [br]
+## @api private
+## [br]
+func _get_error_code(
+	source: Dictionary,
+	key: String,
+	fallback: Error
+) -> Error:
+	return GFVariantData.get_option_int(
+		source,
+		key,
+		int(fallback)
+	) as Error
 
 
+## 返回已累计准备耗时，并在计时仍进行时加入当前区间的毫秒数。
+## [br]
+## @api private
+## [br]
 func _get_current_preparation_duration(state: ProfileState) -> int:
 	if state == null:
 		return 0
@@ -3650,6 +4235,10 @@ func _get_current_preparation_duration(state: ProfileState) -> int:
 	)
 
 
+## 返回已累计 Storage 耗时，并加入尚未结束的 IO 区间。
+## [br]
+## @api private
+## [br]
 func _get_current_storage_duration(state: ProfileState) -> int:
 	if state == null:
 		return 0
@@ -3664,23 +4253,25 @@ func _get_current_storage_duration(state: ProfileState) -> int:
 		return duration_msec
 	for record_value: Variant in state.detached_write_operations.values():
 		var record: Dictionary = GFVariantData.as_dictionary(record_value)
-		if (
-			record.is_empty()
-			or GFVariantData.get_option_int(record, "generation")
-				!= state.current_generation
-		):
+		if (record.is_empty() or GFVariantData.get_option_int(record, "generation") != state.current_generation):
 			continue
 		duration_msec += maxi(
-			now_msec - GFVariantData.get_option_int(
-				record,
-				"tail_accounted_at_msec",
-				now_msec
+			now_msec
+			- (
+				GFVariantData.get_option_int(
+					record,
+					"tail_accounted_at_msec",
+					now_msec
+				)
 			),
 			0
 		)
 	return duration_msec
 
 
+## 仅在处理、通知、调度、准备、各档案事务及全部 I/O 尾部均已排空时完成静默句柄；检查中可回收安全失效的 permit。
+## [br]
+## @api private
 func _try_complete_quiesce() -> void:
 	if (
 		_quiesce_completion == null
@@ -3712,38 +4303,66 @@ func _try_complete_quiesce() -> void:
 	var _succeeded: bool = _quiesce_completion.succeed()
 
 
+## 替换持有的存储工具引用，相同实例时不操作；不在此连接信号。
+## [br]
+## @api private
 func _set_storage(storage: GFStorageUtility) -> void:
 	if _storage == storage:
 		return
 	_storage = storage
 
 
+## 清除存储工具引用，不释放由外部拥有的存储实例。
+## [br]
+## @api private
 func _disconnect_storage() -> void:
 	_storage = null
 
 
+## 状态变化时先写入新模式，再在不安全回调边界内发出前后状态通知。
+## [br]
+## @api private
 func _set_mode(state: ProfileState, mode: StringName) -> void:
 	if state.mode == mode:
 		return
 	var previous: StringName = state.mode
 	state.mode = mode
 	_enter_unsafe_callback()
-	profile_state_changed.emit(state.profile_id, previous, mode)
+	profile_state_changed.emit(
+		state.profile_id,
+		previous,
+		mode
+	)
 	_exit_unsafe_callback()
 
 
+## 仅为有效档案和正 generation 发出证据变化通知，通知期间阻止不安全的 Provider 操作重入。
+## [br]
+## @api private
 func _emit_generation_evidence_changed(state: ProfileState, generation: int) -> void:
-	if state == null or generation <= 0 or _disposed:
+	if (
+		state == null
+		or generation <= 0
+		or _disposed
+	):
 		return
 	_enter_unsafe_callback()
 	profile_generation_evidence_changed.emit(state.profile_id, generation)
 	_exit_unsafe_callback()
 
 
+## 按 Profile ID 读取 ProfileState。
+## [br]
+## @api private
+## [br]
 func _get_state(profile_id: StringName) -> ProfileState:
 	return _get_state_value(GFVariantData.get_option_value(_states, profile_id))
 
 
+## 将 Variant 转为 ProfileState，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_state_value(value: Variant) -> ProfileState:
 	if value is ProfileState:
 		var state: ProfileState = value
@@ -3751,6 +4370,10 @@ func _get_state_value(value: Variant) -> ProfileState:
 	return null
 
 
+## 将 Variant 转为 GFSaveDocument，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_document_value(value: Variant) -> GFSaveDocument:
 	if value is GFSaveDocument:
 		var document: GFSaveDocument = value
@@ -3758,6 +4381,10 @@ func _get_document_value(value: Variant) -> GFSaveDocument:
 	return null
 
 
+## 将 Variant 转为 GFSaveSection，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_section_value(value: Variant) -> GFSaveSection:
 	if value is GFSaveSection:
 		var section: GFSaveSection = value
@@ -3765,6 +4392,10 @@ func _get_section_value(value: Variant) -> GFSaveSection:
 	return null
 
 
+## 将 Variant 转为 GFStorageReadResult，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_storage_result_value(value: Variant) -> GFStorageReadResult:
 	if value is GFStorageReadResult:
 		var result: GFStorageReadResult = value
@@ -3772,6 +4403,10 @@ func _get_storage_result_value(value: Variant) -> GFStorageReadResult:
 	return null
 
 
+## 将 Variant 转为 GFStorageAsyncOperation，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_storage_operation_value(value: Variant) -> GFStorageAsyncOperation:
 	if value is GFStorageAsyncOperation:
 		var operation: GFStorageAsyncOperation = value
@@ -3779,10 +4414,18 @@ func _get_storage_operation_value(value: Variant) -> GFStorageAsyncOperation:
 	return null
 
 
+## 返回 Variant 中的 Callable 值；类型不符时返回空 Callable。
+## [br]
+## @api private
+## [br]
 func _get_callable_value(value: Variant) -> Callable:
 	return value if value is Callable else Callable()
 
 
+## 将 Variant 转为 GFSaveMigrationResult，类型不符时返回 null。
+## [br]
+## @api private
+## [br]
 func _get_migration_result_value(value: Variant) -> GFSaveMigrationResult:
 	if value is GFSaveMigrationResult:
 		var result: GFSaveMigrationResult = value
@@ -3794,6 +4437,10 @@ func _get_migration_result_value(value: Variant) -> GFSaveMigrationResult:
 
 # 存储终态
 
+
+## 核对档案当前操作及结果 request id 后消费完成；保存成功推进持久化 generation，加载在应用前再次核对托管权限，失配或旧回调不写回。
+## [br]
+## @api private
 func _on_storage_operation_completed(
 	result: GFStorageAsyncResult,
 	profile_id: StringName,
@@ -3816,40 +4463,30 @@ func _on_storage_operation_completed(
 	_clear_current_storage_operation(state)
 	if result.get_operation() == GFStorageAsyncOperation.OPERATION_SAVE:
 		if not result.is_successful():
-			if (
-				result.get_write_failure_kind()
-					== GFStorageAsyncResult.WriteFailureKind.PAYLOAD_INVALID
-			):
-				var adapted_validation: Dictionary = (
-					_PAYLOAD_VALIDATION_ADAPTER.adapt_for_framework(
-						result.get_write_validation_report(),
-						state.current_sections_entry_index,
-						state.current_section_ids_by_entry_index
-					)
+			if result.get_write_failure_kind() == GFStorageAsyncResult.WriteFailureKind.PAYLOAD_INVALID:
+				var adapted_validation: Dictionary = _PAYLOAD_VALIDATION_ADAPTER.adapt_for_framework(
+					result.get_write_validation_report(),
+					state.current_sections_entry_index,
+					state.current_section_ids_by_entry_index
 				)
 				_finish_save_failure(
 					state,
 					result.get_error_code(),
 					"Storage worker rejected the prepared Save payload.",
 					GFSaveProfileResult.STATUS_PREPARATION_FAILED,
-					GFVariantData.get_option_string_name(
-						adapted_validation,
-						"failed_section_id"
-					),
-					GFVariantData.get_option_dictionary(
-						adapted_validation,
-						"validation_report"
-					)
+					GFVariantData.get_option_string_name(adapted_validation, "failed_section_id"),
+					GFVariantData.get_option_dictionary(adapted_validation, "validation_report")
 				)
 			else:
-				_handle_save_failure(state, result.get_error_code(), "Storage save failed.")
+				_handle_save_failure(
+					state,
+					result.get_error_code(),
+					"Storage save failed."
+				)
 		else:
 			var completed_generation: int = state.current_generation
 			_finalize_save_timing_for_terminal(state)
-			state.persisted_generation = maxi(
-				state.persisted_generation,
-				completed_generation
-			)
+			state.persisted_generation = maxi(state.persisted_generation, completed_generation)
 			_clear_generation_evidence_through(state, completed_generation)
 			_complete_save_operations_success(state)
 			_clear_current(state)
@@ -3886,6 +4523,9 @@ func _on_storage_operation_completed(
 	_end_processing()
 
 
+## 仅在档案仍持有该 request id 且结果匹配时清除 reset 观察并尝试回收 permit。
+## [br]
+## @api private
 func _on_manager_reset_operation_completed(
 	result: GFStorageAsyncResult,
 	profile_id: StringName,
@@ -3909,6 +4549,9 @@ func _on_manager_reset_operation_completed(
 	_end_processing()
 
 
+## 消费仍登记的脱离写入并移除未知证据；迟到成功可完成其覆盖请求，若同代重试仍在进行则转交其 I/O 后收尾，迟到失败仅在没有其他未知写入时记录确定失败。
+## [br]
+## @api private
 func _on_detached_write_completed(
 	result: GFStorageAsyncResult,
 	profile_id: StringName,
@@ -3922,41 +4565,49 @@ func _on_detached_write_completed(
 	if state == null or not state.detached_write_operations.has(request_id):
 		_end_processing()
 		return
-	var record: Dictionary = GFVariantData.as_dictionary(
-		state.detached_write_operations.get(request_id, {})
-	)
-	var operation: GFStorageAsyncOperation = _get_storage_operation_value(
-		GFVariantData.get_option_value(record, "operation")
-	)
+	var record: Dictionary = GFVariantData.as_dictionary(state.detached_write_operations.get(request_id, {}))
+	var operation: GFStorageAsyncOperation = _get_storage_operation_value(GFVariantData.get_option_value(record, "operation"))
 	var callback: Callable = _get_callable_value(
-		GFVariantData.get_option_value(record, "callback", Callable())
+		GFVariantData.get_option_value(
+			record,
+			"callback",
+			Callable()
+		)
 	)
-	if operation != null and callback.is_valid() and operation.completed.is_connected(callback):
+	if (
+		operation != null
+		and callback.is_valid()
+		and operation.completed.is_connected(callback)
+	):
 		operation.completed.disconnect(callback)
 	var owns_current_retry: bool = (
 		state.current_kind == GFSaveProfileOperation.OPERATION_SAVE
 		and state.current_generation == generation
 		and state.mode != STATE_IDLE
 	)
-	var record_storage_duration_msec: int = GFVariantData.get_option_int(
-		record,
-		"storage_duration_msec"
-	)
+	var record_storage_duration_msec: int = GFVariantData.get_option_int(record, "storage_duration_msec")
 	if owns_current_retry:
 		_account_detached_write_tails(state, generation)
 		record_storage_duration_msec = state.current_storage_duration_msec
 	else:
 		var now_msec: int = _clock.get_monotonic_msec()
 		record_storage_duration_msec += maxi(
-			now_msec - GFVariantData.get_option_int(
-				record,
-				"tail_accounted_at_msec",
-				now_msec
+			now_msec
+			- (
+				GFVariantData.get_option_int(
+					record,
+					"tail_accounted_at_msec",
+					now_msec
+				)
 			),
 			0
 		)
 	var _erased: bool = state.detached_write_operations.erase(request_id)
-	_remove_unknown_request_id(state, generation, request_id)
+	_remove_unknown_request_id(
+		state,
+		generation,
+		request_id
+	)
 	var successful: bool = (
 		result != null
 		and result.get_request_id() == request_id
@@ -3965,31 +4616,23 @@ func _on_detached_write_completed(
 	)
 	if successful:
 		var attempt_count: int = GFVariantData.get_option_int(record, "attempt_count")
-		var preparation_duration_msec: int = GFVariantData.get_option_int(
-			record,
-			"preparation_duration_msec"
-		)
+		var preparation_duration_msec: int = GFVariantData.get_option_int(record, "preparation_duration_msec")
 		var storage_duration_msec: int = record_storage_duration_msec
-		var preparation_work_units: int = GFVariantData.get_option_int(
-			record,
-			"preparation_work_units"
-		)
+		var preparation_work_units: int = GFVariantData.get_option_int(record, "preparation_work_units")
 		var request_ids: PackedInt64Array = _get_request_id_array(
-			GFVariantData.get_option_value(record, "storage_request_ids", PackedInt64Array())
+			GFVariantData.get_option_value(
+				record,
+				"storage_request_ids",
+				PackedInt64Array()
+			)
 		)
 		if owns_current_retry:
 			_complete_current_preparation_timing(state)
 			_complete_current_io_timing(state)
 			attempt_count = maxi(attempt_count, state.current_attempt_count)
-			preparation_duration_msec = maxi(
-				preparation_duration_msec,
-				state.current_preparation_duration_msec
-			)
+			preparation_duration_msec = maxi(preparation_duration_msec, state.current_preparation_duration_msec)
 			storage_duration_msec = state.current_storage_duration_msec
-			preparation_work_units = maxi(
-				preparation_work_units,
-				state.current_preparation_work_units
-			)
+			preparation_work_units = maxi(preparation_work_units, state.current_preparation_work_units)
 			for current_request_id: int in state.current_storage_request_ids:
 				_append_request_id(request_ids, current_request_id)
 			if state.current_storage_operation != null:
@@ -4413,9 +5056,27 @@ class ProfileState extends RefCounted:
 ## [br]
 ## @since 11.0.0
 class ManagedProfilePermit extends RefCounted:
+
+
+	# --- 私有变量 ---
+
+	## 托管协调者的弱引用；owner 失效后 permit 不再活跃。
+	## [br]
+	## @api private
 	var _owner: WeakRef = null
+
+	## 创建 permit 时保存的正数序号；失效时清零，有效性检查要求它仍为正值。
+	## [br]
+	## @api private
 	var _serial: int = 0
+
+	## 显式撤销标记；有效性还要求 owner 弱引用仍指向有效对象。
+	## [br]
+	## @api private
 	var _active: bool = false
+
+
+	# --- 框架内部方法 ---
 
 	## 绑定唯一 owner 与正数 serial，首次配置成功后激活 capability。
 	## [br]
@@ -4429,7 +5090,11 @@ class ManagedProfilePermit extends RefCounted:
 	## [br]
 	## @return 未配置且参数有效时返回 true。
 	func configure_for_framework(owner: Object, serial: int) -> bool:
-		if _active or owner == null or serial <= 0:
+		if (
+			_active
+			or owner == null
+			or serial <= 0
+		):
 			return false
 		_owner = weakref(owner)
 		_serial = serial

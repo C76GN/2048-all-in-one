@@ -13,6 +13,10 @@ extends GFNodeSerializer
 
 # --- 常量 ---
 
+## gather/apply 共用的 Control 布局与交互字段类型清单。
+## [br]
+## @api private
+## [br]
 const _PROPERTY_SPECS: Array[Dictionary] = [
 	{ "key": "anchor_left", "kind": &"float" },
 	{ "key": "anchor_top", "kind": &"float" },
@@ -75,6 +79,8 @@ func gather(node: Node, _context: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
+## @since 3.17.0
+## [br]
 ## @param node: 目标节点。
 ## [br]
 ## @param payload: Control 布局状态载荷。
@@ -88,19 +94,34 @@ func gather(node: Node, _context: Dictionary = {}) -> Dictionary:
 ## @schema _context: Dictionary，调用方附加上下文；当前实现不读取。
 ## [br]
 ## @schema return: Dictionary，包含 ok: bool 与 error: String。
-func apply(node: Node, payload: Dictionary, _context: Dictionary = {}) -> Dictionary:
+func apply(
+	node: Node,
+	payload: Dictionary,
+	_context: Dictionary = {}
+) -> Dictionary:
 	var control: Control = _get_control(node)
 	if control == null:
 		return make_result(false, "Node is not Control.")
 
-	var errors: Array[String] = _apply_property_specs(control, payload, _PROPERTY_SPECS)
+	var errors: Array[String] = _apply_property_specs(
+		control,
+		payload,
+		_PROPERTY_SPECS
+	)
 	if not errors.is_empty():
-		return make_result(false, "; ".join(errors))
+		return make_result(
+			false,
+			"; ".join(errors)
+		)
 	return make_result(true)
 
 
 # --- 私有/辅助方法 ---
 
+## 将 Control 类型节点返回为强类型引用。
+## [br]
+## @api private
+## [br]
 func _get_control(node: Node) -> Control:
 	if node is Control:
 		var control: Control = node
