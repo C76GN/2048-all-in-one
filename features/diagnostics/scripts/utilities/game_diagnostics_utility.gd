@@ -5,6 +5,7 @@ extends GFUtility
 
 # --- 常量 ---
 
+const _FRAME_WINDOW_SIZE: int = 3
 const _CMD_SUPPORT_REPORT: String = "support_report"
 const _CMD_SCREENSHOT: String = "screenshot"
 const _CMD_ACCEPTANCE_BEGIN: String = "acceptance.begin"
@@ -748,6 +749,15 @@ func _collect_gameplay_acceptance_matrix_snapshot() -> Dictionary:
 		frame_series,
 		input_series
 	)
+	# 仅补充连续帧分布。验收仍以矩阵中两条 GFMetricSeries 的 P95 为准。
+	var frame_budget_ms: float = GFVariantData.get_option_float(
+		GameplayAcceptanceMatrix.get_case(case_id),
+		&"frame_p95_budget_ms"
+	)
+	measured_result[&"frame_intervals"] = _performance_trace_utility.summarize_frame_intervals(
+		_FRAME_WINDOW_SIZE,
+		roundi(frame_budget_ms * 1000.0)
+	)
 	snapshot[&"measured_results"] = [measured_result]
 	var evaluation_reason: StringName = GFVariantData.get_option_string_name(
 		measured_result,
@@ -1224,10 +1234,10 @@ func _on_acceptance_begin_command(args: PackedStringArray) -> void:
 	var json_parts: PackedStringArray = PackedStringArray()
 	for index: int in range(1, args.size()):
 		var _part_appended: bool = json_parts.append(args[index])
-	var read_report: Dictionary = GFBoundedJsonObjectReader.parse_object(
+	var read_report: Dictionary = GFJsonDocumentReader.parse_text(
 		" ".join(json_parts),
-		_MAX_ACCEPTANCE_COMMAND_JSON_BYTES,
-		_MAX_ACCEPTANCE_COMMAND_JSON_DEPTH
+		GFJsonDocumentReader.Root.OBJECT,
+		{"max_bytes": _MAX_ACCEPTANCE_COMMAND_JSON_BYTES, "max_depth": _MAX_ACCEPTANCE_COMMAND_JSON_DEPTH}
 	)
 	if not GFVariantData.get_option_bool(read_report, &"ok"):
 		_log_acceptance_command_result(

@@ -1,3 +1,5 @@
+@tool
+
 ## GFAudioClip: 可资源化的音频播放配置。
 ##
 ## 支持直接引用 `AudioStream`，也支持提供资源路径交给 `GFAudioUtility`
@@ -175,7 +177,7 @@ func has_metadata_value(key: Variant) -> bool:
 ## [br]
 ## @schema value: Variant，推荐使用可序列化的标量、Array、Dictionary 或 Resource 引用。
 func set_metadata_value(key: Variant, value: Variant) -> void:
-	metadata[key] = GFVariantData.duplicate_variant(value)
+	metadata[key] = GFVariantData.duplicate_graph(value)
 
 
 ## 获取元数据项。

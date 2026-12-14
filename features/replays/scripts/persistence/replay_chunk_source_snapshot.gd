@@ -210,11 +210,7 @@ func duplicate_final_tile_batch(
 			or not is_tile_variant_within_budget(tile_value)
 		):
 			return null
-		var duplicate_value: Variant = GFVariantData.duplicate_variant(
-			tile_value,
-			true,
-			false
-		)
+		var duplicate_value: Variant = GFVariantData.duplicate_variant(tile_value)
 		if not duplicate_value is Dictionary:
 			return null
 		batch.append(GFVariantData.as_dictionary(duplicate_value))

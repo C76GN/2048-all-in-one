@@ -120,8 +120,8 @@
       ".tscn",
       ".tres"
     ],
-    "source_file_count": 410,
-    "source_paths_sha256": "10e05787b5432bfbe4e0e2bf12b3e2af5297c04472c5e2f62e58c68b47733beb",
+    "source_file_count": 409,
+    "source_paths_sha256": "6d4f29e22d8455d2b00c5be4ea46c715ac48200884f8dbd17eb2d75e5769391a",
     "translation_source": {
       "path": "shared/assets/translations.csv",
       "sha256": "616f2450dcca20e3cb7f11bf16e78c64b10aef9c85177178bcf9935067e35ab1"

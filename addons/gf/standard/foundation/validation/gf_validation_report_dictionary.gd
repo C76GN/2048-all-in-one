@@ -113,6 +113,8 @@ static func report_from_dict(data: Dictionary) -> RefCounted:
 ## [br]
 ## @param message: 问题说明。
 ## [br]
+## @schema message: String or GFDiagnosticMessage record.
+## [br]
 ## @param fields: 附加字段，例如 key、path、row_key、metadata。
 ## [br]
 ## @schema fields: Dictionary additional issue fields.
@@ -124,23 +126,25 @@ static func append_issue(
 	report: Dictionary,
 	severity: Variant,
 	kind: StringName,
-	message: String,
+	message: Variant,
 	fields: Dictionary = {}
 ) -> Dictionary:
-	var issue: Dictionary = {
-		"severity": _severity_to_string(severity),
-		"kind": String(kind),
-		"message": message,
-	}
+	var issue: Dictionary = { "severity": _severity_to_string(severity), "kind": String(kind), }
+	GFDiagnosticMessage.set_field(
+		issue,
+		"message",
+		message
+	)
 	for field_key: Variant in fields.keys():
 		var field_name: String = GFVariantData.to_text(field_key)
 		if (
 			field_name == "severity"
 			or field_name == "kind"
 			or field_name == "message"
+			or field_name == "message_diagnostic"
 		):
 			continue
-		issue[field_key] = GFVariantData.duplicate_variant(fields[field_key])
+		issue[field_key] = GFVariantData.duplicate_graph(fields[field_key])
 
 	var issues: Array = _get_issue_array(report)
 	issues.append(issue)
@@ -185,7 +189,7 @@ static func append_source_issue(
 	var merged_fields: Dictionary = fields.duplicate(true)
 	var span_dict: Dictionary = _source_span_to_dict(source_span)
 	for field_key: Variant in span_dict.keys():
-		merged_fields[field_key] = GFVariantData.duplicate_variant(span_dict[field_key])
+		merged_fields[field_key] = GFVariantData.duplicate_graph(span_dict[field_key])
 	if not span_dict.is_empty():
 		merged_fields["source_span"] = span_dict.duplicate(true)
 	return append_issue(
@@ -251,7 +255,7 @@ static func merge_report(
 	):
 		if not _has_text_key(source, field_name):
 			continue
-		target[field_name] = GFVariantData.duplicate_variant(GFVariantData.get_option_value(source, field_name))
+		target[field_name] = GFVariantData.duplicate_graph(GFVariantData.get_option_value(source, field_name))
 	return target
 
 
@@ -265,7 +269,7 @@ static func merge_report(
 ## [br]
 ## @param subject: 摘要主题；为空时使用 report.subject 或 Validation report。
 ## [br]
-## @param options: 可选控制，支持 next_actions、fallback_action、no_action、include_info_count、warnings_as_errors、promote_warning_kinds。
+## @param options: 可选控制，支持 summary_subject_key、next_actions、fallback_action、no_action、include_info_count、warnings_as_errors、promote_warning_kinds。
 ## [br]
 ## @schema options: Dictionary controlling report finalization.
 ## [br]
@@ -321,10 +325,15 @@ static func finalize_report(
 	var summary_subject: String = subject
 	if summary_subject.is_empty():
 		summary_subject = GFVariantData.get_option_string(report, "subject")
-	report[GFResultDictionary.KEY_SUMMARY] = make_summary(
-		summary_subject,
-		error_count,
-		warning_count
+	GFDiagnosticMessage.set_field(
+		report,
+		GFResultDictionary.KEY_SUMMARY,
+		GFValidationReport.summary_diagnostic(
+			summary_subject,
+			error_count,
+			warning_count,
+			GFVariantData.get_option_string(options, "summary_subject_key")
+		)
 	)
 
 	var next_actions: Dictionary = GFVariantData.get_option_dictionary(options, "next_actions")
@@ -366,24 +375,12 @@ static func make_summary(
 	error_count: int,
 	warning_count: int
 ) -> String:
-	var label: String = subject
-	if label.is_empty():
-		label = "Validation report"
-	if error_count > 0:
-		return (
-			"%s has %d error(s) and %d warning(s)."
-			% [
-				label,
-				error_count,
-				warning_count,
-			]
-		)
-	if warning_count > 0:
-		return (
-			"%s has %d warning(s)."
-			% [label, warning_count]
-		)
-	return "%s is healthy." % label
+	var diagnostic: Dictionary = GFValidationReport.summary_diagnostic(
+		subject,
+		error_count,
+		warning_count
+	)
+	return str(diagnostic["message"])
 
 
 ## 获取报告下一步建议。
@@ -490,10 +487,13 @@ static func make_issue_fingerprint(issue: Variant, fields: PackedStringArray = P
 			fingerprint_state
 		):
 			return ""
+		var encoded_field: String = _fingerprint_value(field_value)
+		if encoded_field.is_empty():
+			return ""
 		_append_packed_string(
 			parts,
 			"%s=%s"
-			% [field_name, _fingerprint_value(field_value),]
+			% [field_name, encoded_field,]
 		)
 	return "|".join(parts)
 
@@ -961,17 +961,19 @@ static func _glob_to_regex(pattern: String) -> String:
 	return result
 
 
-## 把值转换为 JSON 兼容形式（不支持类型写为 null）后序列化为文本。
+## 仅序列化完整的 JSON 兼容编码；预算或类型失败返回空，不能用降级标记匹配基线。
 ## [br]
 ## @api private
 ## [br]
 static func _fingerprint_value(value: Variant) -> String:
-	var compatible: Variant = GFVariantJsonCodec.variant_to_json_compatible(
+	var encoded: Dictionary = GFVariantJsonCodec.variant_to_json_compatible_result(
 		value,
 		{ "unsupported": "null", }
 	)
+	if not GFVariantData.get_option_bool(encoded, "ok"):
+		return ""
 	return JSON.stringify(
-		compatible,
+		GFVariantData.get_option_value(encoded, "value"),
 		"",
 		true
 	)

@@ -105,6 +105,7 @@ const PRESET_REWARD_RESULT_REVEAL: StringName = &"reward.result.reveal"
 @export var toast_exit_offset: Vector2 = Vector2(0.0, -6.0)
 @export_range(0.001, 1.0, 0.001) var toast_exit_duration: float = 0.120
 @export_range(0.0, 2.0, 0.01) var loading_indicator_delay: float = 0.180
+@export_range(0.0, 2.0, 0.01) var loading_minimum_visible: float = 0.150
 @export_range(0.001, 1.0, 0.001) var progress_change_duration: float = 0.160
 @export_range(1.0, 1.25, 0.001) var progress_change_start_scale: float = 1.015
 @export_range(0.001, 1.0, 0.001) var local_error_duration: float = 0.180
@@ -286,6 +287,7 @@ func get_validation_report() -> GFValidationReport:
 		or reward_result_reveal_stagger < 0.0
 		or scroll_idle_delay < 0.0
 		or loading_indicator_delay < 0.0
+		or loading_minimum_visible < 0.0
 	):
 		_add_error(report, &"invalid_delay", "等待时间不能小于 0。", &"delay")
 	if (

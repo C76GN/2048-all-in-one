@@ -183,7 +183,7 @@ var _error: String = ""
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param owner: 模型弱引用，用于每步核对目录和查询代次。
 ## [br]
@@ -191,7 +191,7 @@ var _error: String = ""
 ## [br]
 ## @param request: 已由模型规范化的查询请求。
 ## [br]
-## @schema request: Dictionary with catalog_revision: int, query_generation: int, query: String, asset_ids: PackedStringArray, page: int, page_size: int and limit: int.
+## @schema request: Dictionary with catalog_revision, query_generation, query, asset_ids, sort_options, page, page_size and limit.
 ## [br]
 ## @param project_items: 模型提供的纯摘要编码函数，接收 Array 并返回 Array[Dictionary]。
 func configure(
@@ -211,7 +211,7 @@ func configure(
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param max_items: 本次最多执行的数据操作数，限制在 1 到 256。
 ## [br]
@@ -288,7 +288,7 @@ func step(
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 func cancel() -> void:
 	_worker_mutex.lock()
 	_worker_cancelled = true
@@ -304,7 +304,7 @@ func cancel() -> void:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 尚需回收线程时为 true。
 func has_worker() -> bool:
@@ -315,7 +315,7 @@ func has_worker() -> bool:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 任务已不再拥有线程时为 true。
 func reap_worker() -> bool:
@@ -331,7 +331,7 @@ func reap_worker() -> bool:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 func join_worker() -> void:
 	cancel()
 	if _thread != null:
@@ -342,7 +342,7 @@ func join_worker() -> void:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 与模型 get_page 相同形状的页面数据，不再由任务保留。
 ## [br]
@@ -366,7 +366,7 @@ func take_result() -> Dictionary:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 不包含候选、资源或模型引用的进度副本。
 ## [br]
@@ -426,7 +426,10 @@ func _advance_one() -> void:
 					var _appended: bool = _ids.append(asset_id)
 				_ids.sort()
 			_input_count = _ids.size()
-			_context = GFAssetCatalog.make_default_search_context(GFVariantData.get_option_string(_request, "query"))
+			_context = GFAssetCatalog.make_default_search_context(
+				GFVariantData.get_option_string(_request, "query"),
+				GFVariantData.get_option_dictionary(_request, "sort_options")
+			)
 			_stage = &"candidates"
 			if _filter.is_empty() and GFVariantData.get_option_string(_request, "query").strip_edges().is_empty():
 				_listing_ids = _ids
@@ -491,6 +494,7 @@ func _run_worker(candidates: Array[Dictionary], context: Dictionary) -> Dictiona
 	_set_worker_phase(&"score")
 	var started: int = Time.get_ticks_usec()
 	var reports: Array[Dictionary] = []
+	var include_unmatched: bool = GFVariantData.get_option_bool(context, "include_unmatched")
 	for index: int in range(candidates.size()):
 		if _is_worker_cancelled():
 			return { "cancelled": true }
@@ -499,15 +503,14 @@ func _run_worker(candidates: Array[Dictionary], context: Dictionary) -> Dictiona
 			context,
 			index
 		)
-		if GFVariantData.get_option_bool(report, "matched"):
+		if GFVariantData.get_option_bool(report, "matched") or include_unmatched:
 			reports.append(report)
 	var score_usec: int = Time.get_ticks_usec() - started
 	if _is_worker_cancelled():
 		return { "cancelled": true, "score_usec": score_usec }
 	_set_worker_phase(&"sort")
 	started = Time.get_ticks_usec()
-	# 保持同步接口的排序实现和近似比较顺序，避免更换算法改变非传递比较的结果。
-	GFTextSearchScorer.sort_ranking_reports(reports)
+	GFTextSearchScorer.sort_ranking_reports(reports, context)
 	var sort_usec: int = Time.get_ticks_usec() - started
 	var cancelled: bool = _is_worker_cancelled()
 	_set_worker_phase(&"finished")

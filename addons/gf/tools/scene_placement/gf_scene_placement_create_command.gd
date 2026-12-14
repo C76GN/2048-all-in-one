@@ -8,7 +8,7 @@
 ## [br]
 ## @category internal_helper
 ## [br]
-## @since unreleased
+## @since 12.0.0
 class_name GFScenePlacementCreateCommand
 extends GFEditorCommand
 
@@ -64,7 +64,7 @@ func _notification(what: int) -> void:
 ## [br]
 ## @api protected
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 失效父节点或场景返回错误，不写入其他场景。
 func _do_it() -> Error:
@@ -127,7 +127,7 @@ func _do_it() -> Error:
 ## [br]
 ## @api protected
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 实例或原父节点失效时返回错误。
 func _undo_it() -> Error:
@@ -145,7 +145,7 @@ func _undo_it() -> Error:
 ## [br]
 ## @api protected
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 原场景根或 null。
 func _get_undo_context() -> Object:
@@ -156,7 +156,7 @@ func _get_undo_context() -> Object:
 ## [br]
 ## @api protected
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 实际发生结构修改的父节点。
 func _get_undo_targets() -> Array[Object]:
@@ -170,7 +170,7 @@ func _get_undo_targets() -> Array[Object]:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param source: 已选择的场景。
 ## [br]
@@ -191,18 +191,32 @@ func configure(
 	_parent_ref = weakref(parent)
 	_root_ref = weakref(scene_root)
 	_world_transform = world_transform
-	command_name = "Place 3D Scene"
+	command_name = GFEditorText.text("scene_placement.history.place_scene")
 
 
 ## 获取已创建实例；确认失败或历史尚未执行时返回 null。
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 仍存活的创建实例。
 func get_instance() -> Node3D:
 	return _instance if is_instance_valid(_instance) else null
+
+
+## 检查后续同步回调是否仍保留本实例的原场景、父节点、owner 及预定世界变换。
+## [br]
+## @api framework_internal
+## [br]
+## @since unreleased
+## [br]
+## @return 当前实例仍处于完整创建结果时为 true。
+func matches_placement() -> bool:
+	return _is_attached_destination_valid(
+		_get_parent_node(),
+		_get_root_node()
+	) and _instance.global_transform.is_equal_approx(_world_transform)
 
 
 # --- 私有/辅助方法 ---

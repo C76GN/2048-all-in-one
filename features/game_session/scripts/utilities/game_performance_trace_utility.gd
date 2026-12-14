@@ -64,6 +64,7 @@ var _presentation_settled_usec: int = 0
 var _command_completed: bool = false
 var _acceptance_observation: GamePerformanceAcceptanceObservation
 var _acceptance_frame_time_ms: GFMetricSeries
+var _frame_intervals: GFFrameIntervalSeries
 var _acceptance_input_feedback_ms: GFMetricSeries
 var _acceptance_capture_active: bool = false
 var _acceptance_evidence_valid: bool = false
@@ -209,6 +210,7 @@ func begin_acceptance_measurement(
 		observation.to_dict(),
 		observation.minimum_samples
 	)
+	_frame_intervals = GFFrameIntervalSeries.create(ACCEPTANCE_MAX_SAMPLES)
 	_acceptance_frame_time_ms = _create_acceptance_series(
 		_ACCEPTANCE_FRAME_METRIC_ID,
 		"Player-visible frame time"
@@ -248,14 +250,36 @@ func record_player_visible_frame(
 	if now_usec <= _acceptance_previous_frame_usec:
 		_stop_acceptance_measurement(&"non_monotonic_frame_clock", true)
 		return
-	var frame_time_ms: float = (
-		float(now_usec - _acceptance_previous_frame_usec) / 1000.0
-	)
+	var interval_usec: int = now_usec - _acceptance_previous_frame_usec
+	if _frame_intervals != null:
+		var _recorded: bool = _frame_intervals.record_interval_us(interval_usec)
+	var frame_time_ms: float = float(interval_usec) / 1000.0
 	_acceptance_previous_frame_usec = now_usec
 	_acceptance_frame_time_ms.add_sample(
 		frame_time_ms,
 		_acceptance_timestamp_seconds()
 	)
+
+
+## 暂停或失焦后首帧只重建基线，慢帧窗口不能跨越该边界。
+func break_frame_continuity() -> void:
+	if not _acceptance_capture_active:
+		return
+	_acceptance_has_frame_baseline = false
+	if _frame_intervals != null:
+		var _segment_ended: bool = _frame_intervals.break_continuity()
+
+
+## 仅汇总已结束且有效的采样，不导出逐帧数据。
+## @param window_frames: 观察连续间隔的数量。
+## @param budget_us: 当前验收场景的单帧预算，单位微秒。
+func summarize_frame_intervals(window_frames: int, budget_us: int) -> Dictionary:
+	if _acceptance_capture_active or not _acceptance_evidence_valid or _frame_intervals == null:
+		return {}
+	var summary: Dictionary = _frame_intervals.summarize(window_frames, budget_us)
+	summary[&"window_frames"] = window_frames
+	summary[&"budget_us"] = budget_us
+	return summary
 
 
 ## 显式结束当前验收采样。只有终结后 diagnostics 才会生成通过/失败结论。
@@ -741,6 +765,7 @@ func _clear_acceptance_measurement() -> void:
 		_acceptance_input_feedback_ms.clear()
 	_acceptance_observation = null
 	_acceptance_frame_time_ms = null
+	_frame_intervals = null
 	_acceptance_input_feedback_ms = null
 	_acceptance_capture_active = false
 	_acceptance_evidence_valid = false

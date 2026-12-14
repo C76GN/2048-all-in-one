@@ -248,7 +248,7 @@ func test_export_tool_enforces_conservative_wechat_package_budgets() -> void:
 	assert_true(source.contains("-VerificationProjectRoot $verificationProjectRoot"))
 	assert_true(source.contains('config/name="2048 WeChat Artifact Verification Host"'))
 	assert_true(source.contains("global_script_class_cache.cfg"))
-	assert_true(source.contains('"class": &"GFBoundedJsonObjectReader"'))
+	assert_true(source.contains('"class": &"GFJsonDocumentReader"'))
 	assert_true(source.contains('"class": &"GFPathTools"'))
 	assert_true(
 		source.contains("$ReleaseFontCoverageManifestRelativePath")
@@ -337,7 +337,7 @@ func test_export_tool_freezes_source_tool_and_complete_artifact_identity() -> vo
 	assert_true(source.contains("function Get-ToolIdentity"))
 	assert_true(source.contains("function Assert-FrozenExportIdentity"))
 	assert_true(source.contains("function Get-CandidateBuildId"))
-	assert_true(source.contains("$BuildIdentitySchemaVersion = 4"))
+	assert_true(source.contains("$BuildIdentitySchemaVersion = 5"))
 	assert_true(source.contains('"wechat-artifact-manifest-v$ArtifactManifestSchemaVersion"'))
 	assert_true(source.contains('schema_version = $ExportReportSchemaVersion'))
 	assert_true(source.contains('artifact_manifest_sha256 = $artifactManifestSha256'))
@@ -347,7 +347,7 @@ func test_export_tool_freezes_source_tool_and_complete_artifact_identity() -> vo
 	assert_true(source.contains('tool_identity = $toolIdentity'))
 	assert_true(source.contains('$ToolIdentityRelativePaths.Values'))
 	assert_true(source.contains(
-		'bounded_json_reader = "addons/gf/kernel/core/gf_bounded_json_object_reader.gd"'
+		'bounded_json_reader = "addons/gf/kernel/core/gf_json_document_reader.gd"'
 	))
 	assert_true(source.contains(
 		'path_tools = "addons/gf/kernel/core/gf_path_tools.gd"'
@@ -376,7 +376,7 @@ func test_export_tool_freezes_source_tool_and_complete_artifact_identity() -> vo
 	var verifier_source: String = FileAccess.get_file_as_string(
 		"res://tools/wechat_minigame_artifact_verifier.gd"
 	)
-	assert_true(verifier_source.contains("GFBoundedJsonObjectReader.read_object("))
+	assert_true(verifier_source.contains("GFJsonDocumentReader.read_file("))
 	assert_false(verifier_source.contains("GFVariantData"))
 
 

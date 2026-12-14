@@ -8,7 +8,7 @@
 - `AchievementCatalogUtility`：通过 `GFResourceRegistry`、`ProjectResourceCatalogUtility`、`GFResourceResolverUtility` 和 `GFAssetUtility` 注册并校验定义。
 - `AchievementSystem`：把规范玩家数据投影为成就进度。
 - `AchievementSaveData`：拥有当前 GFSaveProfile 的 `achievements` section。
-- `GFQuestUtility`：拥有运行时任务状态机、进度封顶和完成状态，不拥有持久化 schema。
+- `GFQuestUtility`：通过 `GFQuestDefinition` 注册接取后累计、达标自动完成的任务。接取后按已保存进度补齐差值，玩家成就 Section 始终拥有持久化状态。
 - `AchievementListDialog`：只读 GF UI Route，不直接写进度。
 
 ## 数据流

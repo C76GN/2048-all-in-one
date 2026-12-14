@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://bfr61i4qrbw0t" path="res://features/game_session/scripts/ui/pause_menu.gd" id="1_6tw0m"]
 [ext_resource type="Script" path="res://shared/scripts/ui/surface_vbox_container.gd" id="2_surface"]
 
-[node name="PauseMenu" type="Control" unique_id=504252191]
+[node name="PauseMenu" type="Control" unique_id=504252191 node_paths=PackedStringArray("modal_backdrop", "modal_surface")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,6 +11,8 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_6tw0m")
+modal_backdrop = NodePath("ColorRect")
+modal_surface = NodePath("CenterContainer")
 
 [node name="ColorRect" type="ColorRect" parent="." unique_id=1393953684]
 layout_mode = 0

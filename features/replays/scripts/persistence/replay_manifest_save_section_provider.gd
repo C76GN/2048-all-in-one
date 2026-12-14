@@ -1,6 +1,6 @@
 ## replays 目录的 manifest-backed GF Profile Provider。
 ##
-## 主 Profile section 只保存 schema 8 ChunkManifest。业务 schema 6 仍由
+## 主 Profile section 只保存 schema 8 ChunkManifest。业务 schema 7 仍由
 ## ReplayCatalogSaveData 拥有并执行严格 replace；chunk staging 与主 generation
 ## 可见性由外部 persistence owner 通过 ChunkSaveLease 编排。
 class_name ReplayManifestSaveSectionProvider

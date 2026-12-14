@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://m2t7mhhkobfx" path="res://features/game_session/scripts/ui/game_over_menu.gd" id="1_7nx0y"]
 [ext_resource type="Script" path="res://shared/scripts/ui/surface_vbox_container.gd" id="2_surface"]
 
-[node name="GameOverMenu" type="Control" unique_id=655400418]
+[node name="GameOverMenu" type="Control" unique_id=655400418 node_paths=PackedStringArray("modal_backdrop", "modal_surface")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,6 +11,8 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_7nx0y")
+modal_backdrop = NodePath("ColorRect")
+modal_surface = NodePath("CenterContainer")
 
 [node name="ColorRect" type="ColorRect" parent="." unique_id=1451888793]
 layout_mode = 0

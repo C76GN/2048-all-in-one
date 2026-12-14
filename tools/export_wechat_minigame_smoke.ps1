@@ -31,7 +31,7 @@ $RequiredGodotVersionPrefix = "4.7.2.stable"
 $ExportReportSchemaVersion = 5
 $ArtifactManifestSchemaVersion = 1
 $InputSnapshotSchemaVersion = 1
-$BuildIdentitySchemaVersion = 4
+$BuildIdentitySchemaVersion = 5
 $IsReleaseProfile = $Profile -eq "Release"
 $ExportPreset = if ($IsReleaseProfile) {
 	"Web Compatibility WeChat Release"
@@ -144,8 +144,11 @@ $ToolIdentityRelativePaths = [ordered]@{
 	export_tool = "tools/export_wechat_minigame_smoke.ps1"
 	artifact_verifier = "tools/wechat_minigame_artifact_verifier.gd"
 	artifact_check = "tools/wechat_minigame_artifact_check.gd"
-	bounded_json_reader = "addons/gf/kernel/core/gf_bounded_json_object_reader.gd"
+	bounded_json_reader = "addons/gf/kernel/core/gf_json_document_reader.gd"
 	path_tools = "addons/gf/kernel/core/gf_path_tools.gd"
+	utf8 = "addons/gf/kernel/core/gf_utf8.gd"
+	json_source_parser = "addons/gf/kernel/core/gf_json_source_parser.gd"
+	file_operations = "addons/gf/kernel/core/gf_file_operations.gd"
 	chunk_loader = "tools/wechat_minigame/chunked_file_loader.js"
 	startup_coordinator = "tools/wechat_minigame/subpackage_startup_coordinator.js"
 	wxmemfs_patch = "tools/wechat_minigame/wxmemfs_rename_patch.ps1"
@@ -1344,6 +1347,9 @@ function Get-CandidateBuildId {
 		"artifact_check_sha256=$($ToolIdentity.artifact_check.sha256)",
 		"bounded_json_reader_sha256=$($ToolIdentity.bounded_json_reader.sha256)",
 		"path_tools_sha256=$($ToolIdentity.path_tools.sha256)",
+		"utf8_sha256=$($ToolIdentity.utf8.sha256)",
+		"json_source_parser_sha256=$($ToolIdentity.json_source_parser.sha256)",
+		"file_operations_sha256=$($ToolIdentity.file_operations.sha256)",
 		"chunk_loader_sha256=$($ToolIdentity.chunk_loader.sha256)",
 		"startup_coordinator_sha256=$($ToolIdentity.startup_coordinator.sha256)",
 		"wxmemfs_patch_sha256=$($ToolIdentity.wxmemfs_patch.sha256)",
@@ -1616,12 +1622,12 @@ renderer/rendering_method="gl_compatibility"
 		-Text @"
 list=[{
 "base": &"RefCounted",
-"class": &"GFBoundedJsonObjectReader",
+"class": &"GFJsonDocumentReader",
 "icon": "",
 "is_abstract": false,
 "is_tool": false,
 "language": &"GDScript",
-"path": "res://addons/gf/kernel/core/gf_bounded_json_object_reader.gd"
+"path": "res://addons/gf/kernel/core/gf_json_document_reader.gd"
 }, {
 "base": &"RefCounted",
 "class": &"GFPathTools",

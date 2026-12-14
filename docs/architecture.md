@@ -4,7 +4,7 @@
 
 ## 目录契约
 
-`gf_project_profile.json` 采用 GF 12 的 schema 2，并收紧了内置 `feature_cohesive_v2.json`：
+`gf_project_profile.json` 采用 GF 13 的 schema 2，并收紧了内置 `feature_cohesive_v2.json`：
 
 - `app/`：启动入口、Composition Root 和跨 Feature 装配。
 - `features/<feature_id>/`：单个业务能力拥有的脚本、场景、资源、文档和局部工具。
@@ -111,7 +111,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 6. `GFCommandHistoryUtility` 保存包含定义、实际 Recipe 清单和能力状态的严格棋盘快照。
 7. 业务事件携带同一个 `TurnResult` 到 game_session 的 `GameBoardController`；表现层只把 typed transition 投影成动画指令，不能从场景节点或字符串 Dictionary 反推领域结果。themes 的定义视觉家族与 Recipe 视觉层共同生成方块表现。
 8. game_session 的 `BoardTweenBatchAction` 把同一批已有 Tween 适配成可等待的 `GFVisualAction`。
-9. game_session 的 `GameBoardAnimationUtility` 从扩展拥有的 `GFActionQueueSystem` 取得 `gameplay.board_animation` 命名队列，并绑定当前棋盘生命周期。缓冲、动画期间阻断、实时取消并按模型快照重定向三种策略只在该 Adapter 仲裁；棋盘 Action 不使用默认队列或 fire-and-forget。
+9. game_session 的 `GameBoardAnimationUtility` 从扩展拥有的 `GFActionQueueSystem` 取得 `gameplay.board_animation` 命名队列，并绑定当前棋盘生命周期。每批 Tween 返回一个 `GFActionExecution`，完成、重定向或棋盘离树时只结算一次。缓冲、动画期间阻断、实时取消并按模型快照重定向三种策略只在该 Adapter 仲裁；棋盘 Action 不使用默认队列或 fire-and-forget。
 
 方块组合详细契约见 `features/gameplay/docs/tile_composition.md`。
 
@@ -131,16 +131,16 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 12. game_session 的 `GamePlayController` 在棋盘完成初始化后发布由 gameplay 拥有的 `BoardTopologyReadyData`；该事件只携带复制隔离的 `BoardTopology`，供 `TileDiscoverySystem` 等领域观察者消费，不暴露会话控制器或表现节点。同一控制器另行发布由 game_session 拥有的 `GameplayBoardReadyData`，只供 diagnostics 建立开发期棋盘表现上下文。
 13. `board_editor` 拥有独立 GF 输入上下文和 `board_editor_undo`、`board_editor_redo` 抽象动作；编辑器快捷键不得依赖未注册的 Godot `InputMap` 动作。场景控件与草稿信号统一由 `GFSignalUtility` 持有连接生命周期。
 14. `CanvasViewportMath` 仅保存 gameplay 的 HUD inset 构图与边缘余量纯策略；它不再持有或写入画布变换。编辑器用稳定世界尺寸绘制草稿；`GFSpatialCanvas2D` 的输入策略拥有通用视口操作，`BoardEditorViewportController` 只保留左/右键、单指绘制和笔画提交/取消语义。
-15. `BoardEditorResponsiveLayoutController` 负责桌面三栏、紧凑横屏和竖屏布局。紧凑布局以编辑/模板分区替代被压缩的三栏，竖屏工具栏位于画布上方。任务页通过 `GameTaskPageLayoutUtility.apply_required_safe_area_margins()` 唯一委托 `GFViewportUtility` 叠加物理安全区；缺失 GF Utility 时显式报告并拒绝写入，不得以主题边距恢复第二套静默 fallback。
+15. `BoardEditorResponsiveLayoutController` 负责桌面三栏、紧凑横屏和竖屏布局。紧凑布局以编辑/模板分区替代被压缩的三栏，竖屏工具栏位于画布上方。任务页通过 `GameTaskPageLayoutUtility.apply_required_safe_area_margins()` 唯一委托 `GFViewportUtility` 叠加物理安全区。窗口由容器确定，模式选择页按 `GFWindowLayout` 的逻辑可见区与像素比例计算布局参考尺寸。缺失 GF Utility 时显式报告并拒绝写入，不得以主题边距恢复第二套静默 fallback。
 
 详细契约见 `features/gameplay/docs/board_topology.md`。
 
 ### 确定性提示
 
 1. `DeterministicHintQuery` 只接受调用方捕获的棋盘快照和 `snapshot_id`，不持有 Architecture，也不调用 `GridModel`、规则、命令历史或随机流。提示结果没有执行入口，不属于教程、回放命令或 canonical gameplay state。
-2. 查询的结构校验、拓扑遍历和四向评分逐步消费 `GFExecutionBudget`。玩家可见方向只由固定 `max_steps` 和固定四向顺序决定；`Hud` 把纯快照交给 `GFBackgroundWorkUtility`，以 work ID、generation 和 owner 生命周期取消迟到工作，主线程不再同步执行最多 12,000 步。运行中取消还会通过项目拥有、`Mutex` 同步的轮询令牌进入同一个执行预算，使已失效搜索合作式释放后台槽；除这个明确的线程安全句柄外，不允许以 `allow_object_payloads` 绕过 GF 的纯 `Variant` 门禁。诊断调用仍可设置 `max_elapsed_msec` 终止昂贵工作，但时间截止受设备负载影响，其部分结果不得展示、持久化或进入排行。
+2. 查询的结构校验、拓扑遍历和四向评分逐步消费 `GFExecutionBudget`。玩家可见方向只由固定 `max_steps` 和固定四向顺序决定；`Hud` 把纯快照交给 `GFBackgroundWorkUtility`，以 work ID、generation 和 owner 生命周期取消迟到工作，主线程不再同步执行最多 12,000 步。后台输入先由 `GFDataSnapshot.capture()` 捕获，失败时直接显示提示不可用。诊断调用仍可设置 `max_elapsed_msec` 终止昂贵工作，但时间截止受设备负载影响，其部分结果不得展示、持久化或进入排行。
 3. 评分只使用连续 lane 的压缩空间、可比较相邻结构和移动前沿稳定性，不承诺模式专用合并结果；任意 `BoardTopology` 和全部正式模式共享同一算法及固定四向 tie-break，缺少强信号时显式返回通用降级解释。
-4. `DeterministicHintWorker` 的业务输入与输出只跨线程传递可复制的 `Variant` 数据，唯一对象输入是其内部定义并由 `Mutex` 保护的只读合作取消令牌；冻结手动时钟避免把调度耗时写入确定性结果。`Hud` 在捕获边界使用 `GameDeterminismUtility` 计算摘要，并在后台结果回到主线程后重新读取当前快照复核。移动、刷新、尺寸、状态变化或 HUD 退出会先请求合作取消，再取消 GF work 并递增 generation；摘要不一致、迟到、取消、无效快照或墙钟截止结果不得显示。
+4. `DeterministicHintWorker` 从快照导出独立的工作副本。GF 通过第二参数传入线程安全的 `GFBackgroundWorkContext`，工作线程把 `context.get_cancel_token()` 返回的只读 `GFCancellationView` 同时交给快照复制和执行预算。取消前后的结果均携带原始快照 ID 和 generation。冻结手动时钟避免把调度耗时写入确定性结果。`Hud` 在捕获边界使用 `GameDeterminismUtility` 计算摘要，并在后台结果回到主线程后重新读取当前快照复核。移动、刷新、尺寸、状态变化或 HUD 退出会递增 generation 并取消对应的 GF 任务；摘要不一致、迟到、取消、无效快照或墙钟截止结果不得显示。
 5. 键盘、手柄和触摸按钮统一写入由 game_session 拥有且 `context_id` 为 `gameplay` 的 `GFInputContext` 的 `request_hint` 动作，再由同 Feature 的 `PlayerInputSystem` 发布只读请求事件；任何输入表面都不得直接执行建议方向。
 
 ### 对局资格与本地排行榜
@@ -148,7 +148,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 1. `GameSessionMetadata` 冻结本局 seed 来源和 `GameCompetitionEligibility`。资格快照不可变；调试改写、回放续玩、书签恢复、撤销/重做、自定义棋盘和手动 seed 都是显式失格原因，普通随机对局只有在没有这些原因时才合格。
 2. `GameResultRecordedData` 冻结模式、拓扑、规则集 ID/版本/指纹、初始 seed、最终 canonical state hash、资格快照和结算指标，并以严格 hash 拒绝字段漂移。结果只在成功写入 `progress` section 后成为规范事实。
 3. `ProgressStatsSystem` 把严格结果写入当前账号的有界最近结果；调试改写不推进统计或成就。只有 `is_competition_eligible()` 为真的结果进入本地排行榜，分组身份固定为 `mode_id`、`board_key`、`ruleset_id`、`ruleset_version` 和 `ruleset_fingerprint`。
-4. `player_profiles` 只消费 `ProgressStatsSystem` 的一次性异步设备快照：`PlayerProfileDialog` 先通过 `LocalAccountSystem` 把目录冻结为 progress-owned `DeviceProgressAccountCatalogSnapshot`，其中只含活动账号 ID 与规范 `account_id/display_name/last_active_at/profile_file_name` 描述符；值对象构造和读取均复制隔离，`progress` 不反向依赖 `LocalAccountCatalogUtility` 或 `LocalPlayerAccount`。请求开始时必须确认输入快照的活动账号 Profile 路径与 `GameSaveGraphUtility` 当前路径一致，否则以 reconciliation `ERR_BUSY` 结束，禁止把活动内存归给错误账号；一致时当前账号取最新内存 section，N 个账号只异步读取 N-1 个非活动 Profile。`GFAsyncBatch` 汇总后，个人模式摘要、榜单分组和切换均为纯内存投影。损坏账号只产生 partial issue，取消或页面销毁会断开 owner-bound `GFSignalUtility` 连接并拒绝迟到结果。聚合不能改写其他账号 Profile，也不能放宽单条结果校验。
+4. `player_profiles` 只消费 `ProgressStatsSystem` 的一次性异步设备快照：`PlayerProfileDialog` 先通过 `LocalAccountSystem` 把目录冻结为 progress-owned `DeviceProgressAccountCatalogSnapshot`，其中只含活动账号 ID 与规范 `account_id/display_name/last_active_at/profile_file_name` 描述符；值对象构造和读取均复制隔离，`progress` 不反向依赖 `LocalAccountCatalogUtility` 或 `LocalPlayerAccount`。请求开始时必须确认输入快照的活动账号 Profile 路径与 `GameSaveGraphUtility` 当前路径一致，否则以 reconciliation `ERR_BUSY` 结束，禁止把活动内存归给错误账号；一致时当前账号取最新内存 section，N 个账号只异步读取 N-1 个非活动 Profile。`GFAsyncBatch` 汇总后，个人模式摘要、榜单分组和切换均为纯内存投影。账号页用局部 `GFUILoadingUtility` 管理快照等待，只有未结算请求才取得绑定当前弹窗的 lease。切换时立即撤下旧数据并释放旧请求。最短展示期结束后再次核对活动账号，过期结果不能回写。损坏账号只产生 partial issue，取消或页面销毁会断开 owner-bound `GFSignalUtility` 连接并拒绝迟到结果。聚合不能改写其他账号 Profile，也不能放宽单条结果校验。
 5. `GameFlowSystem` 的终局持久化 saga 冻结触发结算时的 Profile 路径：同一 Profile 内开始新会话不影响已经成立的结果与回放写入；账号或 Profile 在 saga 开始前或进度写入后发生切换时，立即停止剩余写入，禁止把旧对局结果或回放落入新账号。
 6. 本地排行榜只是离线设备内参考，不是平台或服务端权威证明。未来 Steam、微信或独立后端接入必须通过显式 bridge contract 重新定义上传、校验和裁决边界，不能把本地 Profile 或排行榜结果直接冒充线上真源。
 
@@ -179,7 +179,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 4. 用户选择主题后，`GameThemeUtility` 先让 `GameThemeCatalogUtility` 只解析根资源路径，再由 `GFResourceRegistryTools` 收集完整依赖图并创建手动提交的 `GFAssetLoadSession`；业务代码不得在激活路径同步 `load()` 主题资源。Composition Root 在 Asset、Scene 和 BackgroundWork Utility 之前注册唯一共享 `GFResourceBroker`，由框架统一限制 threaded `ResourceLoader` 并发、复用同资源请求并收敛消费者取消；项目不再为三条加载路径各自实现调度器。
 5. 会话在 staging group 全量成功后校验资源类型、稳定主题 ID 和业务报告，随后提交唯一目标资源组并用 `GFActivationTransaction` 应用主题。当前视觉与声音主题由两个稳定用途键的 `GFAssetSlot` 强持有，槽位负责类型契约、单调 generation 与 Utility dispose 终态释放；只有事务和槽位提交都成功才替换当前组。旧组通过 `GFAssetUtility.unload_group(..., false)` 仅释放自身 membership/pin，缓存交给 GF 的有界 LRU 回收，避免 eager removal 误伤未来由其他资源组共享的路径；失败则保留旧主题、旧银行和设置。
 6. `BootRuntime` 在 `Gf.init()` 后显式等待视觉与声音主题均完成首次提交，再执行渲染预热和入口场景预加载。设置页等待真实激活结果并在会话期间禁用对应选择器，连续请求由主题 Utility 取消旧会话并以序列号拒绝迟到回调。
-7. 视觉 Profile 交给 `GFShaderParameterUtility`；`GameUiMotionProfile` 随视觉主题一同校验和事务激活，向 `GameUiMotionUtility` 提供语义化节拍，不让页面散落 Tween 常量。`GameBoardFeedbackProfile` 以 `GameFeedbackRecipe` 为领域事件定义颜色、时长、冲击、碎片、Shake 与 Haptic，`GameFeedbackPerformanceMatrix` 再按 `FULL`、`REDUCED`、`MINIMAL` 和无障碍状态施加硬预算。`GameBoardFeedbackUtility` 编排 GF Shake/Haptic/Shader 与项目表现节点：普通 MOVE 只保留有界根节点确认，MERGE 及以上才启用强调通道；`BoardMotionBackdrop` 只在棋盘后层绘制局部棋格和有界纸片，`BoardFeedbackCanvas` 保留方块碰撞层。所有表现只消费已经提交的 `TurnResult`，不得写回模型或推进 gameplay RNG。`GameplayAcceptanceMatrix` 用 `GFMetricSeries` 对输入、尺寸和 P95 性能门槛给出有证据的结论，并通过 GF Diagnostics/Support Report 暴露契约。声音银行通过 `GFAudioUtility.mount_audio_bank()` 获取令牌，`GameAudioTheme` 从 `TurnResult` 选择单一主事件，`GameThemeUtility` 以 `GFAudioEvent` 发布；细分事件由 `GFAudioBank` 层级回退，切换或释放时明确卸载旧银行。
+7. 视觉 Profile 交给 `GFShaderParameterUtility`；`GameUiMotionProfile` 随视觉主题一同校验和事务激活，向 `GameUiMotionUtility` 提供语义化节拍，不让页面散落 Tween 常量。`GameBoardFeedbackProfile` 以 `GameFeedbackRecipe` 为领域事件定义颜色、时长、冲击、碎片、Shake 与 Haptic，`GameFeedbackPerformanceMatrix` 再按 `FULL`、`REDUCED`、`MINIMAL` 和无障碍状态施加硬预算。`GameBoardFeedbackUtility` 编排 GF Shake/Haptic/Shader 与项目表现节点：普通 MOVE 只保留有界根节点确认，MERGE 及以上才启用强调通道；`BoardMotionBackdrop` 只在棋盘后层绘制局部棋格和有界纸片，`BoardFeedbackCanvas` 保留方块碰撞层。所有表现只消费已经提交的 `TurnResult`，不得写回模型或推进 gameplay RNG。`GameplayAcceptanceMatrix` 用 `GFMetricSeries` 对输入、尺寸和 P95 性能门槛给出有证据的结论，并通过 GF Diagnostics/Support Report 暴露契约。`GFFrameIntervalSeries` 使用同一单调时钟、同一采样授权和最多 256 个间隔。只在评估阶段汇总超预算次数、P95、P99 和最慢的连续三帧。失焦、暂停或切后台时切断连续性，恢复首帧重建基准。声音银行通过 `GFAudioUtility.mount_audio_bank()` 获取令牌，`GameAudioTheme` 从 `TurnResult` 选择单一主事件，`GameThemeUtility` 以 `GFAudioEvent` 发布；细分事件由 `GFAudioBank` 层级回退，切换或释放时明确卸载旧银行。
 8. `GFAudioUtility` 的内置 Godot 路径直接支持 bank、BGM/ambient、crossfade、总线混音、ducking、播放池与 SFX 并发/溢出控制，并负责 SceneTree 先释放 root-owned BGM 播放器时的幂等安全清理。`GameBackgroundMusicUtility.ready()` 只解析依赖、建立 owner-bound 目录信号并刷新播放清单，`begin_activation(scope)` 才开放运行期并按配置启动可选音乐；本地音乐包缺失或单曲后台读取失败不阻塞架构 activation。曲目读取完成后必须消费 `start_bgm_clip()` 的 `GFBgmStartOperation` 唯一终态，成功时只以结果返回的 `GFBgmSessionHandle` 表达播放所有权；自然结束和物理失败由该精确句柄的 `ended` 终态驱动下一首或坏曲隔离，`SUPERSEDED`、`REPLACED`、`STOPPED` 等所有权终态不得触发通道争抢。`begin_quiesce(scope)` 先拒绝新曲目读取、递增 generation、取消当前后台任务/start operation 并通过句柄停止只属于自己的 BGM，再断开 owner 信号；`dispose()` 重复执行同一终态清理也必须安全。它只从 `ProjectContentCatalogUtility` 查询固定的本地授权内容包，以独立 cosmetic RNG 洗牌，并把有界 OGG（兼容旧 WAV）字节读取交给 `GFBackgroundWorkUtility`；主线程只构造压缩流，不再展开大体积 PCM。目录刷新只在运行期重新生成播放队列，quiesce/dispose 后的迟到加载或 start 终态不得恢复播放。项目不得扫描任意系统目录、保存购买源路径、从 `is_bgm_playing()`/history key 反推自身所有权，或推进玩法 RNG。`set_parameter()`、`set_state()`、`set_switch()` 只委派给显式安装的 `GFAudioBackend`；当前生产 Composition Root 未安装该后端，基础 backend 返回 `false`，因此业务不得假定自适应 state/switch 已生效。
 9. `GameAccessibilityUtility` 是减少动态、高对比反馈、震动、Shader 和 VFX 档位的唯一运行时投影；设置由 `GFSettingsUtility` 持久化，变更由 `GFSignalUtility` 管理。任何表现设置都不得进入 canonical gameplay state、回放 checkpoint 或排行资格。
 10. `GameUiStyleUtility` 独占 `GameUiPalette`、静态 StyleBox、语义文本和焦点 Shader；`GameUiMotionUtility` 只拥有交互信号、可中断 Tween、retarget 与静态完成路径。减少动态时 UI 直接落到终态且不创建 Tween；`SceneRouterSystem` 仍执行遮罩的 cover/swap/reveal 生命周期，但使用零时长、无 Shader 的静态路径。UI 节点声明语义角色，不保存从旧色板生成的样式对象。
@@ -205,10 +205,11 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 4. 路由创建或关闭失败时保持原业务状态并显式报错，不切换暂停状态，也不回退到直接面板操作。
 5. `GFUIRoute.adjacent_route_ids` 只声明真实可达弹层，项目 Adapter 以 `max_depth=1`、`max_routes=4` 的预算提交 GF 预加载计划；棋盘编辑器使用 required 策略，其他玩家弹层使用 best-effort，预加载失败不得破坏当前可见栈。弹层 route 预加载与 navigation 内部 `SceneRouterSystem.prime_scene()` 的主场景预载是两个独立边界；其他 Feature 只依赖 `GameSceneRouterPort`，不得互相替代或建立第二套缓存。
 6. GF 的 owner/scope 取消边界覆盖 `panel_submitted` 之前；项目 Adapter 额外保留 owner 的弱引用。若 owner 恰好在面板提交后、typed 终态返回前退出，只能回滚该结果实际创建且仍位于栈顶的精确实例，不能 pop 掉后来打开的面板、留下孤儿面板或继续执行业务状态切换。
-7. 项目通用确认/提示弹层只接受 `GFModalConfig` 并只返回一次 `GFModalResult`。`GameUiRouterPort.show_modal_async()` 只支持会关闭弹层的终态动作，必须在开栈前拒绝 `close_on_pressed=false`；关闭开始即冻结交互，结果只能在原面板完成退场并退出场景树后发布。退场回调同时校验 route ID 与精确 panel 实例，不能按相同 route ID 误弹后来打开的新弹层。
-8. 动态列表和模式卡片的纵向焦点顺序由 `GFControlFocusUtility` 写入；项目代码只保留跨列跳转等界面特有语义，不逐项重复计算首尾循环。
-9. `saved_content_browser` 的 `BaseListMenu` 统一拥有书签/回放页面的列表物化、焦点恢复、响应式布局、预览和删除终态。回放长目录再由 `GFVirtualListBinder` 管理 `GFVirtualListModel`、overscan、行池、测量与 owner teardown；书签目录规模较小，继续使用普通 `GFRepeaterBinder`。子 Feature 只提交稳定业务 ID、顺序、行配置与激活回调，并经 `GameSessionLaunchPort` 发起会话，不让通用页面壳依赖 navigation 的具体类型或会话模型。
-10. 素材评审、图鉴、成就、玩家模式汇总与本地排行榜使用 `GFTableDataView` 的事务式行投影、命名谓词和稳定 `GFTableSelectionModel`；项目仍按稳定业务 ID 维护 Card/ItemList keyed cache、业务文案与激活动作。试验台基础字段交给 `GFFormBinder`，recipe 多选和持久化事务仍归项目。刷新只更新变化字段、可见性与顺序，不得先全量释放再重建这些控件。
+7. 弹窗场景显式绑定 `modal_backdrop` 与 `modal_surface`。`GameUiMotionUtility` 按主题生成 `GFUIMotionRecipe`，每个表面独占一个随场景释放的 `GFUIMotionPlayer`。只有自然结束或显式完成的退场可以继续核对路由和提交关闭。取消、替换都清除待发事件。
+8. 项目通用确认/提示弹层只接受 `GFModalConfig` 并只返回一次 `GFModalResult`。`GameUiRouterPort.show_modal_async()` 只支持会关闭弹层的终态动作，必须在开栈前拒绝 `close_on_pressed=false`；关闭开始即冻结交互，结果只能在原面板完成退场并退出场景树后发布。退场回调同时校验 route ID 与精确 panel 实例，不能按相同 route ID 误弹后来打开的新弹层。
+9. 动态列表和模式卡片的纵向焦点顺序由 `GFControlFocusUtility` 写入；项目代码只保留跨列跳转等界面特有语义，不逐项重复计算首尾循环。
+10. `saved_content_browser` 的 `BaseListMenu` 统一拥有书签/回放页面的列表物化、焦点恢复、响应式布局、预览和删除终态。回放长目录再由 `GFVirtualListBinder` 管理 `GFVirtualListModel`、overscan、行池、测量与 owner teardown；书签目录规模较小，继续使用普通 `GFRepeaterBinder`。子 Feature 只提交稳定业务 ID、顺序、行配置与激活回调，并经 `GameSessionLaunchPort` 发起会话，不让通用页面壳依赖 navigation 的具体类型或会话模型。
+11. 素材评审、图鉴、成就、玩家模式汇总与本地排行榜使用 `GFTableDataView` 的事务式行投影、命名谓词和稳定 `GFTableSelectionModel`；项目仍按稳定业务 ID 维护 Card/ItemList keyed cache、业务文案与激活动作。试验台基础字段交给 `GFFormBinder`，recipe 多选和持久化事务仍归项目。刷新只更新变化字段、可见性与顺序，不得先全量释放再重建这些控件。
 
 ### 平台运行时
 
@@ -220,7 +221,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 6. 平台请求统一返回 `GFPlatformRequestHandle`。`platform.clipboard/write_text` 以严格 request/result schema、capability gating 和唯一 typed 终态完成；game_session 的 `Hud` 通过 owner-bound `GFSignalUtility` 消费 pending 结果，销毁后不得收到迟到完成。调用方不得另建项目私有异步请求协议。
 7. `GFHttpClientUtility` 目前只服务 `platform_smoke` 的网络兼容性验证，因此 Composition Root 仅在该导出 feature 下注册它。正式 Steam、Android、Web 与微信构建不得为未实现的在线业务常驻 HTTP 模块；未来排行榜联网应由平台 Adapter 或独立后端 Feature 明确拥有请求和重试边界。
 8. 微信正式 release 的根包同一轮请求 `engine` 与 `game_data` 两个普通本地分包：`game_data/` 独占项目 PCK，`engine/` 独占 WASM 与引擎入口。WASM 与 PCK 各自在同一路径内按 4 MiB 顺序读取，加载器允许最多两个不同资源并发并复用同一规范路径的在途 Promise；失败或超时会释放逻辑槽位，迟到原生回调失效。只有 engine 入口、幂等 starter、game_data 入口和 1-byte PCK 探针四项全部就绪，coordinator 才能启动一次 Godot；首个致命错误终止会话，迟到回调不得恢复会话。
-9. 正式 release 预设使用精确 `resources` 文件集。项目工具从主场景、Installer、扩展选择、GF 注册表、内容包、动态结构路径和原始 include 构建依赖闭包，并继续展开 GDScript class 与 static preload 边；运行时 `res://` literal 只有精确的 script path、literal、kind、reason 与 expected count 规则才可豁免。依赖缺失、partial/truncated、未登记或动态 literal、规则缺失/重复/次数漂移、字体 remap 漂移、禁入 editor/test/tool 资源或 preset 漂移均失败关闭。正式候选报告 schema 5 的 `resource_closure` 绑定 policy/tool/closure SHA-256、依赖扫描终态和审计计数；build identity 4 再把这些证据与精确双分包 manifest、coordinator、实际包字节权重、DPR、超时、有界时间线、字体、GF/Godot 和输入快照绑定。不得仅凭 DevTools 导入或 refresh 视为运行成功。
+9. 正式 release 预设使用精确 `resources` 文件集。项目工具从主场景、Installer、扩展选择、GF 注册表、内容包、动态结构路径和原始 include 构建依赖闭包，并继续展开 GDScript class 与 static preload 边；运行时 `res://` literal 只有精确的 script path、literal、kind、reason 与 expected count 规则才可豁免。依赖缺失、partial/truncated、未登记或动态 literal、规则缺失/重复/次数漂移、字体 remap 漂移、禁入 editor/test/tool 资源或 preset 漂移均失败关闭。正式候选报告 schema 5 的 `resource_closure` 绑定 policy/tool/closure SHA-256、依赖扫描终态和审计计数；build identity 5 再把这些证据与精确双分包 manifest、coordinator、实际包字节权重、DPR、超时、有界时间线、字体、GF/Godot 和输入快照绑定。不得仅凭 DevTools 导入或 refresh 视为运行成功。
 10. 微信加载器保持 CSS 尺寸和输入映射不变，只限制 canvas backing store：目标长/短边为 1280×720，运行 DPR 不低于 1 且不高于设备 DPR，并在 resize 时重新计算。候选报告必须携带 `render_resolution` policy 与 loader/runtime 内容身份；该策略降低填充率，不构成目标真机帧时已经通过的证据。
 11. 当前只产品化随小游戏代码上传的普通本地分包，还没有产品化 CDN 远程内容包。GF 的 `GFContentPackageManifest`、Catalog、ExportPlan、资源发现与挂载生命周期只拥有供应商无关的内容描述和终态；项目微信适配层拥有 `wx.loadSubpackage`、未来的 `wx.downloadFile`/文件系统缓存、合法域名、内容哈希或签名、重试、淘汰与离线降级。CDN 部署、域名与版本发布策略是产品/基础设施决策，不得塞进 `addons/gf`，也不得让 GF 直接依赖微信 SDK。
 12. 微信 release 明确禁用 ICU。Boot/Composition Root 必须在 GF 架构创建与正式场景路由前调用唯一的平台启动 Utility，注册随包 en/zh Translation；Boot 不得自行通过 `ResourceLoader` 读取翻译文件，业务 Feature 与 UI 不得复制 locale 状态。该构建适配不扩张 `GamePlatformAdapter` 的微信 SDK capability。
@@ -231,7 +232,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 2. game_session 的 `PlayerInputSystem` 显式忽略 GF 暂停和时间缩放，只为暂停期间继续消费“恢复”意图；检测到暂停后必须清空移动、撤销、重做、书签和提示输入，不能把缓冲延迟到恢复后执行。
 3. Composition Root 创建单一 `GFClock` 并同时注入 `GFTimeUtility` 与 `GameClockUtility`；后者是业务代码读取 wall-clock、单调 tick 和日期格式的唯一 Adapter，测试使用 `GFManualClock` 控制同一时间源。
 4. `GFSeedUtility` 拥有运行时随机流、全局种子和稳定派生算法；业务代码不得自行创建 `RandomNumberGenerator`，也不得调用 Godot 全局随机函数。生成规则只能消费以规则语义 ID 派生的 gameplay branch；粒子、音高、装饰闪烁等 cosmetic 随机不得消费 gameplay branch，也不得进入领域快照。
-5. `GameDeterminismUtility` 是 canonical turn state 的唯一摘要入口：它按拓扑坐标排序方块、排除运行时 UUID，再把 board、gameplay RNG、规则集和完整状态交给 `GFDeterministicVariantSerializer` 的 typed-marker canonical bytes 与 SHA-256。规则浮点配置显式启用 GF IEEE-754 编码；项目不得保留 JSON/`GFStorageCodec` 摘要双路径。规则资源必须声明稳定 `ruleset_id` 与 `ruleset_version`，内容变化必须显式提升版本或指纹。
+5. `GameDeterminismUtility` 是 canonical turn state 的唯一摘要入口：它按拓扑坐标排序方块、排除运行时 UUID，再把 board、gameplay RNG、规则集和完整状态交给 `GFDeterministicVariantSerializer` 的 canonical v2 二进制编码 与 SHA-256。规则浮点配置显式启用 GF IEEE-754 编码；项目不得保留 JSON/`GFStorageCodec` 摘要双路径。规则资源必须声明稳定 `ruleset_id` 与 `ruleset_version`，内容变化必须显式提升版本或指纹。
 6. `ReplayData` 保存初始 seed/拓扑、规则集身份与指纹、会话资格元数据、有效命令，以及每个 settled turn 的 `ReplayCheckpoint`。回放在应用命令后立即比较 checkpoint；第一次不一致生成包含回合、命令及 expected/actual board/RNG/state 的 OOS 报告，并阻断继续步进和“从回放继续”。事件标记从 checkpoint 元数据确定性派生，前后标记定位仍通过有界命令历史重建并复核目标 checksum。
 7. 固定 seed 测试语料必须覆盖全部正式模式和多种拓扑，验证重复执行、UUID/插入顺序变化与序列化往返不改变 canonical checksum。表现档位与无障碍设置的切换也不得改变同一 seed/命令序列的领域结果。
 8. Composition Root 在全部构建中安装无 UI、严格有界的 `GFOperationDiagnosticsUtility`，最多保留 32 个完成操作、16 个活动操作、32 个 incident、64 个 sample stat 和每份 12 个业务 metadata 键；设置存取、账号目录变更、Profile 切换与场景路由都记录真实终态。运行时必需消费者（包括 `SceneRouterSystem`）必须在 `get_required_utilities()` 中声明该基线并用严格 `get_utility()` 解析，缺失时让初始化失败；只有真正可选的开发工具才可使用当前 Architecture 的 local lookup。开发构建只额外安装 Console、Overlay、Inspector 与支持报告界面；发布构建不得引入这些 UI 或扫描器。
@@ -250,7 +251,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 - 高频 Section 变更只向 `GameSaveGraphUtility` 排队 dirty generation：桌面默认使用 0.16 秒静默窗口，正式微信使用 2.5 秒 idle debounce，并以 12 秒 max staleness 保证连续操作仍周期提交；切后台、quiesce 和显式 flush 均绕过静默窗口并覆盖调用时最新 generation。该项目策略只配置 GF Profile 管线，不复制 GF 的串行化、重试、事务或 flush barrier。
 - 账号目录变更和异步 Profile 切换都通过 `GFAsyncKeyedGate.try_request_lease()` 取得单 key、单并发租约；busy 不排队，所有成功、失败、取消和 dispose 路径必须释放租约，不再维护平行布尔锁或手工 callback 保活字典。
 - Composition Root 把 `GFStorageSettingsStoreUtility` 注册为精确 `GFSettingsStoreUtility` alias；Store 只负责把 Settings 端口映射到已 ready 的 Storage。`GFSettingsUtility` 自身拥有 activation 自动加载、mutation admission、冻结保存记录、多目标 debounce/batch quiesce drain 与 dispose，`GameSettingsUtility` 只叠加损坏恢复授权、未来版本写入阻断和运行诊断，不读取框架私有队列或复制生命周期门禁。payload/envelope 损坏可经同一 Store 覆写为默认值；GF 已提供由同一 Utility 的原始 CORRUPT 读取签发、绑定 Storage root 与 logical identity 的一次性 family-reset 授权，但项目尚未接入，因此 catalog、owner 或事务身份等私有 family 结构损坏仍失败关闭：激活前检测到时由 Storage 阻止架构进入 READY，已激活后的显式重载则可使用内存默认值，但必须把持久化标记为不健康、保留证据、阻断后续写入。后续恢复切片只能消费该 source-bound 授权和类型化 reset 终态，项目不得直接修改私有成员。音量滑杆拖动期间由 `GFDisplaySettingsUtility` 以 `persist_changes=false` 更新内存真值并即时试听，拖动结束只在该 Utility 允许持久化时排队一次保存，不能让每个采样点进入存储热路径。
-- Profile operation、chunk 预算、Manifest schema、outcome-unknown、账号切换、UUID、恢复和开发期 schema 13 重置策略统一以 [`docs/save_model.md`](./save_model.md) 为权威，本架构文档不复制字段细节。
+- Profile operation、chunk 预算、Manifest schema、outcome-unknown、账号切换、UUID、恢复和开发期 schema 14 重置策略统一以 [`docs/save_model.md`](./save_model.md) 为权威，本架构文档不复制字段细节。
 
 ## GF 扩展
 
@@ -265,7 +266,7 @@ Installer 不得重复绑定已启用扩展拥有的模块。启用扩展但不�
 - `addons/gf/**` 是由 `.gf/vendor.lock.json` 锁定的上游快照，项目开发中视为只读；不得在项目功能提交中直接修补、格式化或重构 GF 源码。
 - 发现 GF 缺陷或通用能力缺口时，必须先在 `C76GN/gf-framework` 创建可复现的 GitHub issue，明确影响版本、最小复现、期望契约和验证标准。
 - GF 实现只能在独立 `gf-pr` 工作区的非 `main` 分支完成，并通过 GF 自身测试与维护门禁；`gf-pr` 只是隔离工作区名称，不代表授权创建 GitHub PR。对应 GitHub issue 是协作与验收的唯一记录，不得把 issue 转成 PR，也禁止直接向 GF `main` 提交或推送框架改动。
-- 项目调用侧迁移不得伪装成 GF 源码实现，也不得在 vendor 中携带临时补丁。游戏项目统一在 `main` 维护，可采用正式发布或 GF 官方 `main` 上游门禁通过的精确开发 commit，渠道由 vendor lock 声明；验证失败时不得宣称可发布，应完成项目误用排查、必要适配与二分。
+- 项目调用侧迁移不得伪装成 GF 源码实现，也不得在 vendor 中携带临时补丁。游戏项目统一在 `main` 维护，可采用正式发布或 GF 官方 `develop` 上游门禁通过的精确开发 commit，渠道由 vendor lock 声明；验证失败时不得宣称可发布，应完成项目误用排查、必要适配与二分。
 - 同步 GF 时必须更新 `.gf/vendor.lock.json` 的渠道、官方仓库、ref、commit、Git tree、上游 CI 和内容哈希，运行 vendor 完整性、GUT、LSP、Feature-Cohesive 和退出泄漏验证，并记录对应发布或开发身份。
 - 用户自有 `gf` 工作区只对本项目自动化与协作者开放只读分析；不得代替所有者整理、覆盖、提交或推送其中改动，但不限制用户本人继续维护。需要开发框架修复时只使用独立 `gf-pr` 工作区。
 

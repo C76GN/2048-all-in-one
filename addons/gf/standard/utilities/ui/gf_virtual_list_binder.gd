@@ -631,7 +631,7 @@ func bind(
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param owner: 生命周期 owner；退出 SceneTree 后 Binder 自动 dispose。
 ## [br]
@@ -1491,7 +1491,7 @@ func _build_identity_plan(
 		descriptors.append(
 			{
 				"index": item_index,
-				"identity": GFVariantData.duplicate_variant(item_id),
+				"identity": GFVariantData.duplicate_graph(item_id),
 				"token": token,
 				"reuse_key": reuse_key,
 			}

@@ -1,14 +1,14 @@
 {
   "schema_version": 2,
-  "framework_version": "12.0.0-dev.0",
+  "framework_version": "13.0.0-dev.0",
   "source_kind": "vendored_git_snapshot",
   "source_repository": "https://github.com/C76GN/gf-framework.git",
-  "source_ref": "refs/heads/main",
+  "source_ref": "refs/heads/develop",
   "channel": "development",
-  "source_commit": "4d70b56c0e84e59ffb8a05487f9bc2fd844c0590",
-  "source_git_tree": "01ad35f8b358f6828e9708b5b62400a2cce16704",
-  "upstream_ci_run": "https://github.com/C76GN/gf-framework/actions/runs/40068879233",
-  "vendor_file_count": 2237,
-  "vendor_tree_sha256": "52da18d55ab53189ffbeb64559e53f6bb7730d2656c19221410134030bc09682",
+  "source_commit": "7db68de0cbe21a59a44d1da61636e4f15a16b41c",
+  "source_git_tree": "f4ead382c74211cd0d0924abd437b716f6fb2190",
+  "upstream_ci_run": "https://github.com/C76GN/gf-framework/actions/runs/49222319190",
+  "vendor_file_count": 2531,
+  "vendor_tree_sha256": "8161e2d2ec5b6a72f52d9fd3b2aea7347dab89d0385690580f4bc4eb5970c6c5",
   "hash_record_format": "relative_path<TAB>file_sha256<LF>"
 }

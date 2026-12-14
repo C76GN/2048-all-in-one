@@ -91,10 +91,14 @@ func test_serialized_command_rejects_nonfinite_tile_capability_state() -> void:
 		MoveCommand.is_serialized_data_valid(command_data),
 		"MoveCommand 快照不得接纳 capability_state 中的 NaN。"
 	)
-	assert_push_error(
-		"deterministic_variant_serializer.serialization_failed",
-		"gameplay 领域校验应在持久化前拒绝非有限能力状态。"
+	var tiles: Array = GFVariantData.get_option_array(board, &"tiles")
+	var tile: Dictionary = GFVariantData.as_dictionary(tiles[0])
+	var report: Dictionary = GFDeterministicVariantSerializer.measure_canonical(
+		tile[&"capability_state"],
+		{"allow_floats": true}
 	)
+	assert_false(GFVariantData.get_option_bool(report, "ok", true))
+	assert_true(GFVariantData.get_option_string(report, "error_kind") == "nonfinite_float")
 
 
 func test_serialized_command_rejects_reverse_map_over_board_limit() -> void:

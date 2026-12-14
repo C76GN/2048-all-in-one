@@ -23,7 +23,7 @@ const GENERATED_OUTPUT_ROOTS: PackedStringArray = [
 ]
 const COPY_BUFFER_SIZE: int = 1_048_576
 const MAX_SOURCE_FILE_COUNT: int = 100000
-const MAX_CONFIG_FILE_BYTES: int = 1024 * 1024
+const MAX_CONFIG_FILE_BYTES: int = JSON_ENTRY_BUDGET_SCRIPT.MAX_FILE_BYTES
 const MAX_CONFIG_DEPTH: int = 16
 const MAX_CONFIG_ENTRIES: int = 50_000
 const ASSET_REVIEW_RECORD_SCRIPT = preload("res://features/asset_library/tools/support/data/asset_review_record.gd")
@@ -1139,10 +1139,10 @@ func _read_json_report(path: String, allow_missing: bool = false) -> Dictionary:
 			"observed_depth": 0,
 			"entry_count": 0,
 		}
-	var read_report: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var read_report: Dictionary = GFJsonDocumentReader.read_file(
 		path,
-		MAX_CONFIG_FILE_BYTES,
-		MAX_CONFIG_DEPTH
+		GFJsonDocumentReader.Root.OBJECT,
+		JSON_ENTRY_BUDGET_SCRIPT.reader_options(MAX_CONFIG_FILE_BYTES, MAX_CONFIG_DEPTH)
 	)
 	read_report = JSON_ENTRY_BUDGET_SCRIPT.apply_to_read_report(
 		read_report,

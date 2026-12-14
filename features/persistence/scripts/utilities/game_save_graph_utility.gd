@@ -31,8 +31,8 @@ signal section_reconciliation_settled(evidence: Dictionary)
 
 const PROFILE_FILE_NAME: String = "player_data.save"
 const PROFILE_SCHEMA_ID: StringName = &"player_data"
-## GFSaveProfile 格式首次启用；旧 v10 SaveGraph 只备份后重建，不在运行时双读。
-const PROFILE_SCHEMA_VERSION: int = 13
+## 规则指纹、回放与成绩摘要切换到 GF canonical v2，旧主文档备份后重建。
+const PROFILE_SCHEMA_VERSION: int = 14
 const PROGRESS_SECTION_ID: StringName = &"progress"
 const BOOKMARKS_SECTION_ID: StringName = &"bookmarks"
 const CUSTOM_BOARDS_SECTION_ID: StringName = &"custom_boards"
@@ -1095,7 +1095,7 @@ func _request_replace_sections_data(
 	var owned_sections: Dictionary = sections
 	if not take_ownership:
 		var duplicated_sections_value: Variant = (
-			GFVariantData.duplicate_variant(sections, true, false)
+			GFVariantData.duplicate_variant(sections)
 		)
 		if not duplicated_sections_value is Dictionary:
 			_complete_pending_section_operation(
@@ -1473,7 +1473,7 @@ func _register_active_profile(profile_file_name: String) -> Error:
 	)
 	if registered_value is GFSaveProfile:
 		var registered_profile: GFSaveProfile = registered_value
-		if registered_profile.file_name != profile_file_name:
+		if registered_profile.storage_key != profile_file_name:
 			return ERR_INVALID_DATA
 		if not _is_registered_profile_idle(profile_id):
 			_last_profile_transition_evidence = (
@@ -1548,11 +1548,11 @@ func _make_profile(profile_file_name: String) -> GFSaveProfile:
 	var profile: GFSaveProfile = GFSaveProfile.new()
 	profile.profile_id = _make_runtime_profile_id(profile_file_name)
 	profile.schema_id = PROFILE_SCHEMA_ID
-	profile.file_name = profile_file_name
+	profile.storage_key = profile_file_name
 	profile.schema_version = PROFILE_SCHEMA_VERSION
 	profile.providers = providers
 	profile.recovery_policy = policy
-	profile.unknown_section_policy = GFSaveProfile.UNKNOWN_SECTION_REJECT
+	profile.preserved_sections = PackedStringArray()
 	return profile
 
 

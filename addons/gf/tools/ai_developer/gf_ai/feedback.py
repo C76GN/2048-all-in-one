@@ -34,6 +34,7 @@ def analyze_candidate(
 	candidate: dict[str, Any],
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 ) -> dict[str, Any]:
+	"""Evaluate evidence and its eligibility for a framework issue under the project's declared policy."""
 	candidate = _enrich_environment(project_root, deepcopy(candidate))
 	contract_result = load_contract(project_root, contract_relative_path)
 	contract_data = contract_result.get("contract", {})
@@ -99,6 +100,7 @@ def draft_feedback(
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 	write: bool = True,
 ) -> dict[str, Any]:
+	"""Build a redacted local draft from an eligible candidate and report its project-relative path."""
 	analysis = analyze_candidate(project_root, candidate, contract_relative_path)
 	if not analysis.get("ok") or not analysis.get("eligible_for_official_issue"):
 		return {"ok": False, "analysis": analysis, "path": "", "draft": {}, "issues": analysis.get("issues", [])}
@@ -129,6 +131,7 @@ def draft_feedback(
 
 
 def load_draft(project_root: Path, relative_path: str) -> dict[str, Any]:
+	"""Read a saved feedback draft within the managed feedback directory and validate its integrity."""
 	normalized = relative_path.strip().replace("\\", "/")
 	if not normalized.startswith(DEFAULT_FEEDBACK_ROOT + "/"):
 		raise ValueError(f"Feedback drafts must stay under {DEFAULT_FEEDBACK_ROOT}.")
@@ -145,6 +148,7 @@ def prepare_submission(
 	draft: dict[str, Any],
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 ) -> dict[str, Any]:
+	"""Recheck the local draft and contract and return the confirmation digest for an eligible submission."""
 	try:
 		_validate_draft_integrity(draft)
 	except ValueError as exc:
@@ -181,6 +185,7 @@ def check_duplicates(
 	draft: dict[str, Any],
 	runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, Any]:
+	"""Query GitHub for issues with the draft's evidence fingerprint and return matches or a query failure."""
 	try:
 		_validate_draft_integrity(draft)
 	except ValueError as exc:
@@ -230,6 +235,19 @@ def submit_issue(
 	runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 	human_approved: bool = False,
 ) -> dict[str, Any]:
+	"""Submit a reviewed draft only after its confirmation digest and duplicate check succeed.
+
+	Args:
+	    project_root: Project that owns the draft and contract.
+	    draft: Prepared feedback with its evidence fingerprint and issue payload.
+	    confirmation_sha256: Digest returned for the exact reviewed submission.
+	    contract_relative_path: Intent contract path relative to the project.
+	    runner: Subprocess runner used for GitHub CLI commands.
+	    human_approved: Whether the interactive caller obtained human approval.
+
+	Returns:
+	    A result containing the created URL on success, or issues explaining why submission did not complete.
+	"""
 	if not human_approved:
 		return {
 			"ok": False,
@@ -297,9 +315,24 @@ def _classify(candidate: dict[str, Any]) -> tuple[str, str, list[str]]:
 	if scope == "adapter":
 		return "adapter_contract_gap", "medium", ["Candidate concerns a provider adapter boundary, not provider-specific business logic."]
 	if scope == "framework":
-		if candidate.get("expected") and candidate.get("actual") and candidate.get("reproduction_steps"):
-			return "framework_bug", "high", ["Framework scope includes expected, actual, and reproduction evidence."]
-		if candidate.get("requested_change"):
+		intent = candidate.get("intent", "unspecified")
+		contract = candidate.get("contract_reference", "").strip()
+		change = candidate.get("requested_change", "").strip()
+		if intent == "proposed_capability":
+			if change:
+				return "framework_feature", "high", ["The candidate explicitly requests a new framework capability."]
+			return "uncertain", "low", ["Describe the proposed capability in requested_change."]
+		if intent == "contract_violation" or contract:
+			reproduced = any(step.strip() for step in candidate.get("reproduction_steps", [])) or any(
+				item["kind"] == "minimal_reproduction" and item["text"].strip()
+				for item in candidate.get("evidence", [])
+			)
+			if contract and candidate["expected"].strip() and candidate["actual"].strip() and reproduced:
+				return "framework_bug", "high", ["A cited existing contract, observed difference and reproduction are present."]
+			return "uncertain", "low", ["Supply the existing contract, expected and actual behavior, and a reproduction."]
+		if candidate["expected"].strip() and candidate["actual"].strip():
+			return "uncertain", "low", ["Identify a proposed capability or cite the existing contract that is violated."]
+		if change:
 			return "framework_feature", "medium", ["Framework scope requests a provider-neutral reusable mechanism."]
 		return "uncertain", "low", ["Framework scope lacks bug evidence or a concrete reusable change."]
 	if candidate.get("expected") and candidate.get("actual") and candidate.get("reproduction_steps"):
@@ -311,7 +344,7 @@ def _has_minimum_evidence(candidate: dict[str, Any], classification: str) -> boo
 	if not candidate.get("title") or not candidate.get("summary"):
 		return False
 	if classification == "framework_bug":
-		return bool(candidate.get("expected") and candidate.get("actual") and candidate.get("reproduction_steps"))
+		return True  # The classifier already requires a cited contract and a reproduction.
 	if classification in ("framework_feature", "adapter_contract_gap"):
 		return bool(candidate.get("requested_change"))
 	if classification == "documentation_gap":
@@ -370,25 +403,26 @@ def _enrich_environment(project_root: Path, candidate: dict[str, Any]) -> dict[s
 	environment = candidate.get("environment")
 	if not isinstance(environment, dict):
 		return candidate
-	try:
-		from .snapshot import build_snapshot
-
-		snapshot = build_snapshot(project_root)
-	except (OSError, ValueError, RuntimeError):
+	missing = [field for field in ("gf_version", "packages", "godot_version") if not environment.get(field)]
+	if not missing:
 		return candidate
-	framework = snapshot.get("framework", {})
-	project = snapshot.get("project", {})
-	if isinstance(framework, dict):
-		if not environment.get("gf_version"):
-			environment["gf_version"] = str(framework.get("version", ""))
-		if not environment.get("packages"):
-			environment["packages"] = list(framework.get("packages", []))
-	if isinstance(project, dict) and not environment.get("godot_version"):
-		features = project.get("godot_features", [])
-		if isinstance(features, list):
-			versions = [str(item) for item in features if re.fullmatch(r"\d+\.\d+(?:\.\d+)?", str(item))]
-			if versions:
-				environment["godot_version"] = versions[0]
+	from . import catalog, snapshot
+
+	# 缺失的字段各有受预算约束的元数据读取入口，无需启动源码分析或依赖缓存。
+	for field in missing:
+		try:
+			if field == "gf_version":
+				environment[field] = catalog.project_framework_version(project_root)
+			elif field == "packages":
+				report = catalog.installed_package_report(project_root)
+				# 安装元数据无效时，读取结果已将包列表置空。
+				environment[field] = list(report["packages"])
+			else:
+				version = snapshot.read_project_godot_version(project_root)
+				if version:
+					environment[field] = version
+		except (OSError, ValueError, RuntimeError):
+			continue
 	return candidate
 
 
@@ -429,9 +463,15 @@ def _issue_body(candidate: dict[str, Any], analysis: dict[str, Any]) -> str:
 		"## Reproduction",
 		"",
 	]
-	lines.extend(f"{index}. {step}" for index, step in enumerate(steps, start=1))
-	if not steps:
+	steps = [step for step in steps if step.strip()]
+	if steps:
+		lines.extend(f"{index}. {step}" for index, step in enumerate(steps, start=1))
+	elif any(item["kind"] == "minimal_reproduction" and item["text"].strip() for item in evidence):
+		lines.append("See the minimal reproduction in Evidence below.")
+	else:
 		lines.append("Not applicable.")
+	if candidate.get("contract_reference", "").strip():
+		lines.extend(["", "## Existing Contract", "", candidate["contract_reference"]])
 	lines.extend(["", "## Requested Change", "", str(candidate.get("requested_change", "")) or "Not applicable."])
 	lines.extend(["", "## Evidence", ""])
 	lines.extend(

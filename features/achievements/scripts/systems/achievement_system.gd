@@ -276,11 +276,22 @@ func _initialize_quest_projection() -> void:
 		)
 		var quest_report: Dictionary = _quest.get_quest_report(runtime_quest_id)
 		if quest_report.is_empty():
-			_quest.start_quest(
+			var quest_definition: GFQuestDefinition = GFQuestDefinition.create(
 				runtime_quest_id,
 				_make_quest_event_id(definition.achievement_id),
-				definition.target_value
+				{
+					"mode": GFQuestDefinition.SINCE_ACCEPTANCE,
+					"target": definition.target_value,
+					"completion": GFQuestDefinition.AUTOMATIC,
+				}
 			)
+			if (
+				quest_definition == null
+				or not _quest.define_quest(quest_definition)
+				or not _quest.accept_quest(runtime_quest_id)
+			):
+				push_error("[AchievementSystem] Cannot project quest %s." % runtime_quest_id)
+				continue
 			quest_report = _quest.get_quest_report(runtime_quest_id)
 		var projected_value: int = GFVariantData.get_option_int(
 			quest_report,

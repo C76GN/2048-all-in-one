@@ -148,7 +148,7 @@ func show_modal_async(
 		{
 			"dismiss_on_cancel": modal_config.dismiss_on_cancel,
 			"focus_on_open": modal_config.auto_focus,
-			"modal": true,
+			"mode": GFUIUtility.PanelMode.MODAL,
 			"restore_focus_on_close": modal_config.restore_focus_on_close,
 		},
 		Callable(self, "_configure_modal_panel").bind(

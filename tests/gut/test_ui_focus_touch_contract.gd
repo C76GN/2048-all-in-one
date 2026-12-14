@@ -539,29 +539,41 @@ func test_player_profile_rows_update_in_place_by_stable_business_id() -> void:
 	)
 
 	dialog._prepare_progress_snapshot_pending()
-	var loading_cancel_source: GFCancellationSource = GFCancellationSource.new()
+	dialog._progress_loading.dispose()
+	dialog._progress_loading = GFUILoadingUtility.new()
+	var clock: GFManualClock = GFManualClock.new()
+	dialog._configure_progress_loading(clock)
 	dialog._progress_snapshot_generation = 10
 	dialog._progress_snapshot_completion = GFAsyncCompletion.new()
-	var _loading_cancelled: bool = loading_cancel_source.cancel(
-		&"superseded"
-	)
-	await dialog._show_progress_loading_after_delay(
-		10,
-		loading_cancel_source.get_token()
-	)
-	assert_false(
-		dialog._mode_empty_label.visible,
-		"被替代请求的延迟协程必须由 cancellation token 立即收束。"
-	)
-	loading_cancel_source.dispose()
-	dialog._progress_snapshot_completion = null
-	assert_true(
-		is_equal_approx(
-			dialog._get_loading_reveal_delay(),
-			GameUiMotionProfile.new().loading_indicator_delay
-		),
-		"异步 Loading 防闪延迟应来自 UI Motion Profile。"
-	)
+	dialog._begin_progress_loading()
+	assert_true(clock.advance_usec(179000))
+	dialog._process(0.0)
+	assert_false(dialog._mode_empty_label.visible, "快速请求不显示占位内容。")
+	dialog._cancel_progress_snapshot(&"superseded")
+	assert_true(clock.advance_usec(200000))
+	dialog._process(0.0)
+	assert_false(dialog._mode_empty_label.visible, "被替代请求不得再显示。")
+	assert_false(dialog.is_processing())
+
+	var current: GFAsyncCompletion = GFAsyncCompletion.new()
+	dialog._progress_snapshot_generation = 11
+	dialog._progress_snapshot_completion = current
+	dialog._begin_progress_loading()
+	assert_true(clock.advance_usec(180000))
+	dialog._process(0.0)
+	assert_true(dialog._mode_empty_label.visible)
+	assert_true(dialog._mode_empty_label.text == dialog.tr("PLAYER_PROFILE_LOADING"))
+	assert_true(current.succeed({&"active_account_id": "previous-player"}))
+	dialog._on_progress_snapshot_completed(current, current, 11)
+	assert_true(dialog.is_processing())
+	assert_true(clock.advance_usec(149000))
+	dialog._process(0.0)
+	assert_false(dialog.is_content_ready(), "已显示的占位内容应保持最短时间。")
+	assert_true(clock.advance_usec(1000))
+	dialog._process(0.0)
+	assert_true(dialog.is_content_ready())
+	assert_false(dialog.is_processing())
+	assert_true(dialog._progress_snapshot.is_empty(), "展示前必须再次核对活动账号。")
 	dialog._set_progress_snapshot_status("旧快照不可用", true, 10)
 	dialog._clear_progress_snapshot_status()
 	assert_true(

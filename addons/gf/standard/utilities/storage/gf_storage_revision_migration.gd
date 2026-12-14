@@ -9,12 +9,17 @@
 ## [br]
 ## @category tool_api
 ## [br]
-## @since unreleased
+## @since 12.0.0
 class_name GFStorageRevisionMigration
 extends RefCounted
 
 
 # --- 常量 ---
+
+## 写入迁移记录时共用存储成员的错误捕获逻辑。
+## [br]
+## @api private
+const _IO_TRACE = preload("res://addons/gf/standard/utilities/storage/gf_storage_io_trace.gd")
 
 ## 单条离线升级 JSON 记录允许的最大字节数。
 ## [br]
@@ -98,7 +103,7 @@ var _descriptors_captured: bool = false
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param save_dir_name: 与 GFStorageUtility.save_dir_name 相同的合法存储目录配置。
 ## [br]
@@ -134,12 +139,10 @@ func _write_upgrade_record(path: String, record: Dictionary) -> Error:
 		return ERR_INVALID_PARAMETER
 	if _is_link(path) or DirAccess.dir_exists_absolute(path):
 		return ERR_FILE_CORRUPT
-	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	var file: FileAccess = _IO_TRACE.open(path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	var _stored: bool = file.store_buffer(bytes) != null
-	file.flush()
-	var result: Error = file.get_error()
+	var result: Error = _IO_TRACE.write_buffer(file, bytes)
 	file.close()
 	return result
 

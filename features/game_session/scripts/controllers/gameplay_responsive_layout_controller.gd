@@ -353,14 +353,11 @@ func _apply_current_layout() -> void:
 		"bottom": gutter,
 		"right": gutter,
 	}
-	var _safe_area_report: Dictionary = _viewport_utility.apply_display_safe_area_margins(
+	var safe_area_report: Dictionary = _viewport_utility.apply_display_safe_area_margins(
 		_margin_container,
-		_root_control.get_viewport(),
 		extra_margins
 	)
-	var safe_area: Dictionary = _viewport_utility.get_display_safe_area_margins(
-		_root_control.get_viewport()
-	)
+	var safe_area: Dictionary = _safe_area_insets(safe_area_report)
 	var board_viewport_size: Vector2 = calculate_board_viewport_minimum(
 		_root_control.size,
 		safe_area,
@@ -398,6 +395,21 @@ func _apply_current_layout() -> void:
 	_board_world_viewport_controller.set_compact_view_controls(
 		_current_layout_mode == LayoutMode.PORTRAIT
 	)
+
+
+static func _safe_area_insets(report: Dictionary) -> Dictionary:
+	if not GFVariantData.get_option_bool(report, "ok"):
+		return {}
+	var logical: Rect2 = report["viewport"]
+	var visible: Rect2 = report["visible"]
+	if not visible.has_area():
+		return {}
+	return {
+		"top": visible.position.y - logical.position.y,
+		"left": visible.position.x - logical.position.x,
+		"bottom": logical.end.y - visible.end.y,
+		"right": logical.end.x - visible.end.x,
+	}
 
 
 func _apply_replay_controls_layout(mode: LayoutMode) -> void:

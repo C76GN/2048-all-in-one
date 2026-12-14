@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_wechat_minigame
 `-TemplateArchivePath` 传入同一份已校验归档。模板是社区工具链，不是 Godot 或微信官方支持的导出器。
 导出开始前会冻结当前内容而不是 Git HEAD：精确纳入 `project.godot`、`export_presets.cfg`、默认音频总线、图标及其 import 描述，并递归纳入 `addons/`、`app/`、`features/`、`shared/`；`.git/`、`.godot/`、`build/`、`tests/`、非导出文档及普通 `tools/` 不进入内容快照。真正参与组装、闭包、验证或隔离验证的项目工具和 policy 会单独记录路径与 SHA-256。GF 的 `.gf/vendor.lock.json`、`source_commit`、`source_git_tree`、锁文件 hash 与 `addons/gf` 实际全树 hash/文件数会在导出前后重算；其中任一项、导出内容快照、闭包或工具内容在组装期间漂移都会终止。正式候选还会在冻结前验证字体 coverage manifest、子集、OFL 和对应 hash；任一证据漂移都失败关闭。
 
-发布 stage 固定为同一候选根下的 `{wxgame/, export-report.json}`。schema 5 报告位于 `wxgame` 外，因此产物清单不会自引用；它包含除 `project.private.config.json` 本机 sidecar 外，按 ordinal path 排序的每个可发布文件 `path/bytes/sha256`、canonical manifest hash、输入快照 hash、build ID，main、engine、game_data 与 total 四组包体证据，以及 Godot、GF、模板、字体、DPR、启动协调器、分块读取器和工具身份。正式报告的 `resource_closure` 还绑定 policy/tool/closure SHA-256、完整依赖扫描终态与当次审计计数；build identity 4 将这些闭包证据纳入 build ID。替换时整候选根先备份再一次发布，任一注入或 I/O 失败都恢复旧报告和旧 `wxgame` 的同一 build ID，不会留下新报告配旧产物。
+发布 stage 固定为同一候选根下的 `{wxgame/, export-report.json}`。schema 5 报告位于 `wxgame` 外，因此产物清单不会自引用；它包含除 `project.private.config.json` 本机 sidecar 外，按 ordinal path 排序的每个可发布文件 `path/bytes/sha256`、canonical manifest hash、输入快照 hash、build ID，main、engine、game_data 与 total 四组包体证据，以及 Godot、GF、模板、字体、DPR、启动协调器、分块读取器和工具身份。正式报告的 `resource_closure` 还绑定 policy/tool/closure SHA-256、完整依赖扫描终态与当次审计计数；build identity 5 将这些闭包证据纳入 build ID。替换时整候选根先备份再一次发布，任一注入或 I/O 失败都恢复旧报告和旧 `wxgame` 的同一 build ID，不会留下新报告配旧产物。
 
 发布 stage 在替换旧候选前会在不含项目资源的临时最小 Godot 宿主中调用同一份可测试的产物验证器，重算报告绑定的完整可发布清单、包体和 build ID，并检查 JSON、loader、精确文件白名单、AppID、资源闭包身份、包内字体重映射和编辑器插件泄漏；失败时不会覆盖旧候选。DevTools 可自行生成或改写的 `project.private.config.json` 不进入包体、manifest 或 build ID，但仍须位于精确白名单中，并单独通过 JSON 与身份覆盖检查；任何其他额外文件仍会失败。完整包内检查必须由该隔离宿主执行，避免工作区中的同路径资源掩盖 PCK 缺失；在项目宿主中可复核报告绑定的结构部分：
 
@@ -96,7 +96,7 @@ node --test `
 - `build/platform_readiness_report.json`：GFCompatibilityPreflight 项目契约；
 - `build/platform_environment_report.json`：编辑器、匹配导出模板和微信开发者工具环境。
 - `build/wechat_minigame_smoke/export-report.json`：与同根 `wxgame/` 原子发布的完整可发布产物 manifest（不含本机 private sidecar）、输入/GF/Godot/工具身份、build ID、DPR、启动协调、主包、engine、game_data 与总包字节数和预算结论。
-- `build/wechat_minigame_release_candidate/export-report.json`：完整游戏候选的同等证据，并额外记录正式字体 coverage、子集/OFL 身份和精确 `resource_closure`；当前规范是 report schema 5 / build identity 4。
+- `build/wechat_minigame_release_candidate/export-report.json`：完整游戏候选的同等证据，并额外记录正式字体 coverage、子集/OFL 身份和精确 `resource_closure`；当前规范是 report schema 5 / build identity 5。
 
 CI 或正式导出不得传 `-AllowEnvironmentBlockers`。本地仅审查项目配置时才允许该开关。
 
@@ -167,7 +167,7 @@ node --test tests/tooling/wechat_release_font_coverage.test.cjs
 
 ## 后续实施顺序
 
-1. `full_game_release_candidate` 必须通过 schema 5 / build identity 4 隔离产物门禁。当前候选身份和验证状态只记录于 `docs/roadmap.md` 与本机 `build/wechat_minigame_release_candidate/export-report.json`。本文件属于导出输入快照，不回写自身构建 ID，以免形成身份自引用；源码、闭包、模板、AppID 或工具变化后必须重测，闭包计数只读当次报告。
+1. `full_game_release_candidate` 必须通过 schema 5 / build identity 5 隔离产物门禁。当前候选身份和验证状态只记录于 `docs/roadmap.md` 与本机 `build/wechat_minigame_release_candidate/export-report.json`。本文件属于导出输入快照，不回写自身构建 ID，以免形成身份自引用；源码、闭包、模板、AppID 或工具变化后必须重测，闭包计数只读当次报告。
 2. 按当前候选验证 engine 与 game_data 同轮请求、最多两个跨资源 chunk、四方 barrier、PCK 探针、WASM、GF、玩家手势与长时游玩、音频首次解锁、前后台恢复和重启存档。模拟器进入主菜单只证明启动主流程，不证明交互或性能通过；记录实际启动阶段耗时与目录刷新告警，不以历史成功替代 Android/iOS 真机终态。官方 automator 无法响应小游戏时，保留原始超时，使用开发者工具手动交互及手机预览补证，不注入合成样本冒充真实输入。
 3. 根据产品范围先定义登录、存储、分享、支付和开放数据域中真正需要的 capability / bridge contract，再实现并注册 `WeChatMinigamePlatformAdapter`；未选择的能力不得被 UI 假定存在。
 4. 将现有本地成就、图鉴与本地排行榜分别接到平台 bridge；线上排行榜和平台成就同步由平台或服务端裁决，本地 Profile 只保留离线状态与待同步事实。

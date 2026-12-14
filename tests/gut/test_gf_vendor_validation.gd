@@ -9,7 +9,7 @@ const _PROJECT_CONFIG_PATH: String = "res://project.godot"
 const _GF_PLUGIN_CONFIG_PATH: String = "res://addons/gf/plugin.cfg"
 const _GF_RETIRED_PACKAGE_CLI_PATH: String = "res://addons/gf/kernel/package/gf_package_cli.gd"
 const _GF_RETIRED_PACKAGE_BACKEND_PATH: String = "res://addons/gf/kernel/package/gf_package_manager_backend.gd"
-const _GF_BOUNDED_ZIP_PATH: String = "res://addons/gf/tools/config_pipeline/gf_bounded_zip_support.gd"
+const _GF_BOUNDED_ZIP_PATH: String = "res://addons/gf/extensions/archive/runtime/gf_bounded_zip_support.gd"
 const _GF_EXTENSION_ROOT_PATH: String = "res://addons/gf/extensions"
 const _GITIGNORE_PATH: String = "res://.gitignore"
 const _GF_VENDOR_VERIFY_PATH: String = "res://tools/verify_gf_vendor.ps1"
@@ -136,8 +136,8 @@ func test_vendored_gf_source_is_pinned() -> void:
 		_append_string(issues, "GF vendor lock channel 必须是 stable 或 development。")
 	if channel == "stable" and source_ref != "refs/tags/%s" % plugin_version:
 		_append_string(issues, "GF stable vendor 必须锁定与版本一致的 tag ref。")
-	if channel == "development" and source_ref != "refs/heads/main":
-		_append_string(issues, "GF development vendor 必须来自 refs/heads/main。")
+	if channel == "development" and source_ref != "refs/heads/develop":
+		_append_string(issues, "GF development vendor 必须来自 refs/heads/develop。")
 	if not upstream_ci_run.begins_with(
 		"https://github.com/C76GN/gf-framework/actions/runs/"
 	):
@@ -216,7 +216,7 @@ func test_gf_11_package_manager_retirement_is_fully_migrated() -> void:
 	if ResourceLoader.exists(_GF_RETIRED_PACKAGE_BACKEND_PATH, "Script"):
 		_append_string(issues, "GF 11 已退役的 Package Manager 后端不应残留。")
 	if not ResourceLoader.exists(_GF_BOUNDED_ZIP_PATH, "Script"):
-		_append_string(issues, "配置流水线应保留迁移后的有界 ZIP 支持：%s。" % _GF_BOUNDED_ZIP_PATH)
+		_append_string(issues, "归档扩展应保留迁移后的有界 ZIP 支持：%s。" % _GF_BOUNDED_ZIP_PATH)
 	if FileAccess.file_exists("res://.gf/packages.lock.json"):
 		_append_string(issues, "本项目已完成 GF 11 迁移，不应恢复 GF 10 packages.lock.json。")
 
@@ -446,19 +446,11 @@ func test_generated_logs_user_data_and_exports_are_ignored() -> void:
 
 func _count_declared_script_classes(root_path: String) -> int:
 	var count: int = 0
-	var paths: PackedStringArray = GFScriptStructureTools.scan_script_paths(root_path, {
-		"recursive": true,
-		"include_addons": true,
-		"include_hidden": false,
-		"max_scan_depth": 64,
-		"max_resource_paths": 10000,
-	})
-	for path: String in paths:
-		var lines: PackedStringArray = _read_text(path).split("\n")
-		for raw_line: String in lines:
-			if raw_line.strip_edges().begins_with("class_name "):
-				count += 1
-				break
+	# 只统计 Godot 注册的类，排除编辑器脚本模板中的 class_name 占位符。
+	var prefix: String = root_path.trim_suffix("/") + "/"
+	for entry: Dictionary in ProjectSettings.get_global_class_list():
+		if GFVariantData.get_option_string(entry, "path").begins_with(prefix):
+			count += 1
 	return count
 
 

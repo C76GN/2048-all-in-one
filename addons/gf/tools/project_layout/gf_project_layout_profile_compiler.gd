@@ -11,7 +11,7 @@ extends RefCounted
 ## [br]
 ## @api private
 ## [br]
-const _BOUNDED_JSON_OBJECT_READER_SCRIPT = preload("res://addons/gf/kernel/core/gf_bounded_json_object_reader.gd")
+const _JSON_READER_SCRIPT = preload("res://addons/gf/kernel/core/gf_json_document_reader.gd")
 
 ## 提供 profile 编译资源边界的 analysis contract 脚本。
 ## [br]
@@ -23,6 +23,11 @@ const _ANALYSIS_CONTRACT_SCRIPT = preload("res://addons/gf/tools/project_layout/
 ## [br]
 ## @api private
 const _CAPTURE_SCOPE_SCRIPT = preload("res://addons/gf/tools/project_layout/gf_project_layout_capture_scope.gd")
+
+## 显式依赖声明的纯数据契约。
+## [br]
+## @api private
+const _DEPENDENCIES_SCRIPT = preload("res://addons/gf/tools/project_layout/gf_project_layout_dependencies.gd")
 
 ## canonical profile contract 文件的资源路径。
 ## [br]
@@ -48,7 +53,7 @@ const _CONTRACT_ID: String = "gf.project_layout.profile.v2"
 ## [br]
 ## @api private
 ## [br]
-const _CANONICAL_CONTRACT_SHA256: String = "a6a5499ef307ba4b255c34f97b51371501bf1952e58cdad75091aa3b29c7a0e9"
+const _CANONICAL_CONTRACT_SHA256: String = "a939e34dc4bfc6a3d4af5c3368110ce21fa03fce1355819363117d518c2e922e"
 
 ## contract 文件不可用时使用的 bootstrap reason key。
 ## [br]
@@ -925,7 +930,11 @@ func _fail_profile_compile_limit(result: Dictionary, _limit_name: String) -> voi
 ## [br]
 ## @api private
 func _load_contract() -> Dictionary:
-	var read_result: Dictionary = _BOUNDED_JSON_OBJECT_READER_SCRIPT.read_object_with_content_sha256(_CONTRACT_PATH)
+	var read_result: Dictionary = _JSON_READER_SCRIPT.read_file(
+		_CONTRACT_PATH,
+		_JSON_READER_SCRIPT.Root.OBJECT,
+		{ "include_content_sha256": true }
+	)
 	if not _get_bool(read_result, "ok"):
 		return _contract_read_failure_result(read_result)
 	var contract_digest: String = _get_string(read_result, "content_sha256")
@@ -975,19 +984,27 @@ func _contract_read_failure_result(read_result: Dictionary) -> Dictionary:
 			"reason_code": _BOOTSTRAP_REASON_CONTRACT_UNAVAILABLE,
 			"message": "项目结构 profile contract 无法在读取边界内取得。",
 		}
-	return {
+	var message_report: Dictionary = {
 		"success": false,
 		"kind": "profile_contract_invalid",
 		"reason_code": _BOOTSTRAP_REASON_CONTRACT_INVALID,
-		"message": (
-			"项目结构 profile contract 不是有效的有界 JSON Dictionary：%s"
-			% _get_string(
-				read_result,
-				"error",
-				"读取失败。"
-			)
-		),
 	}
+	GFDiagnosticMessage.set_field(
+		message_report,
+		"message",
+		GFDiagnosticMessage.create(
+			"project_layout.profiles.invalid_contract_json",
+			"项目结构 profile contract 不是有效的有界 JSON Dictionary：%s",
+			[
+				_get_string(
+					read_result,
+					"error",
+					"读取失败。"
+				),
+			]
+		)
+	)
+	return message_report
 
 
 ## 检查契约闭合字段、版本和固定 domain，再验证字段与规则描述符、唯一原因码及实现支持的语义设置。
@@ -1612,6 +1629,29 @@ func _compile_profile_data(
 					error,
 					{}
 				)
+	if compiled.has("dependency_policy"):
+		var declaration: Dictionary = _get_dictionary(compiled, "dependency_policy")
+		for field: String in ["max_startup_files", "max_startup_source_bytes"]:
+			if declaration.has(field) and _is_exact_integer(declaration[field]):
+				declaration[field] = _exact_integer_value(declaration[field])
+		for raw_owner: Variant in _get_array(declaration, "owners"):
+			if raw_owner is Dictionary:
+				var owner: Dictionary = raw_owner
+				if owner.has("max_source_bytes") and _is_exact_integer(owner["max_source_bytes"]):
+					owner["max_source_bytes"] = _exact_integer_value(owner["max_source_bytes"])
+		var normalized: Dictionary = _DEPENDENCIES_SCRIPT.normalize_declaration(declaration)
+		if normalized.is_empty():
+			_add_issue(
+				result,
+				"error",
+				"invalid_dependency_policy",
+				"PROJECT_LAYOUT_DEPENDENCY_POLICY_INVALID",
+				"dependency_policy",
+				"依赖声明必须符合路径、所有权和源文件预算契约。",
+				{}
+			)
+		else:
+			compiled["dependency_policy"] = normalized
 	return compiled
 
 

@@ -9,7 +9,7 @@
 ## [br]
 ## @category runtime_handle
 ## [br]
-## @since unreleased
+## @since 12.0.0
 class_name GFStorageOwnedRead
 extends RefCounted
 
@@ -23,7 +23,7 @@ extends RefCounted
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param receipt: 不含载荷或领取权限的不可变 caller 终态。
 signal completed(receipt: GFStorageOwnedReadReceipt)
@@ -35,7 +35,7 @@ signal completed(receipt: GFStorageOwnedReadReceipt)
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 enum State {
 	## 未绑定请求的手动构造实例。
 	INVALID,
@@ -84,14 +84,34 @@ var _read_result: GFStorageReadResult = null
 ## [br]
 var _completion_notified: bool = false
 
+## 本次操作的数值计时，不含文件名、数据或所有者。
+## [br]
+## @api private
+var _delivery_metrics: Dictionary = {}
+
 
 # --- 公共方法 ---
+
+## 返回本次独占读取的阶段诊断副本。关闭计时或未收到物理结果时为空。
+## 时间不包括排队和帧间等待。迁移内的回调和预检计入 migration_usec。
+## validation_usec 只计原始图。变换后的主线程最终校验单列为 final_validation_usec。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return: 各已执行阶段的耗时和校验推进次数。
+## [br]
+## @schema return: read_usec、decode_usec、migration_usec、validation_usec、max_validation_slice_usec、final_validation_usec、isolation_usec 为微秒数，validation_slices 为次数，validation_on_worker 表示工作线程参与校验。
+func get_delivery_metrics() -> Dictionary:
+	return _delivery_metrics.duplicate()
+
 
 ## 检查句柄是否由 Storage 绑定到合法请求。
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 已绑定的句柄返回 true，包括失败、已领取或已释放的句柄。
 func is_valid() -> bool:
@@ -102,7 +122,7 @@ func is_valid() -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 合法请求的大于零 ID；无效句柄返回 0。
 func get_request_id() -> int:
@@ -113,7 +133,7 @@ func get_request_id() -> int:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 合法 consumer 的大于零 ID；无效句柄返回 0。
 func get_consumer_id() -> int:
@@ -124,7 +144,7 @@ func get_consumer_id() -> int:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 已验证的逻辑文件名；文件名校验前失败时可能为空。
 func get_file_name() -> String:
@@ -135,7 +155,7 @@ func get_file_name() -> String:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 当前 State 枚举值。
 func get_state() -> State:
@@ -148,7 +168,7 @@ func get_state() -> State:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 合法请求尚未取得 caller 终态时返回 true。
 func is_pending() -> bool:
@@ -159,7 +179,7 @@ func is_pending() -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 已取得成功、失败或取消诊断时返回 true。
 func is_completed() -> bool:
@@ -170,7 +190,7 @@ func is_completed() -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 已完成时返回同一不可变诊断，等待中或无效句柄返回 null。
 func get_result() -> GFStorageOwnedReadReceipt:
@@ -181,7 +201,7 @@ func get_result() -> GFStorageOwnedReadReceipt:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 已冻结的终态诊断；手动构造的无效句柄返回 null。
 func wait_result_async() -> GFStorageOwnedReadReceipt:
@@ -197,7 +217,7 @@ func wait_result_async() -> GFStorageOwnedReadReceipt:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param reason: 由共享生命周期规范化的稳定取消原因。
 ## [br]
@@ -215,7 +235,7 @@ func cancel_observation(reason: StringName = &"cancelled") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 包含闭合状态的领取结果，只有 SUCCESS 持有完整 GFStorageReadResult。
 func take() -> GFStorageOwnedReadTakeResult:
@@ -245,7 +265,7 @@ func take() -> GFStorageOwnedReadTakeResult:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 首次从 WAITING 或 READY 释放时返回 true；其他状态或非主线程返回 false。
 func release() -> bool:
@@ -262,7 +282,7 @@ func release() -> bool:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param request_state: 已分配请求与 consumer 身份的共享内部状态。
 ## [br]
@@ -289,7 +309,7 @@ func configure_for_framework(request_state: GFStorageAsyncRequestState) -> bool:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param receipt: 已冻结且与请求身份匹配的小型诊断。
 ## [br]
@@ -297,11 +317,16 @@ func configure_for_framework(request_state: GFStorageAsyncRequestState) -> bool:
 ## [br]
 ## @param emit_completion_signal: Utility 使用 false 安装终态，清除内部结果引用后另行通知。
 ## [br]
+## @param metrics: 本次已完成的计时记录，取消或未测量时为空。
+## [br]
 ## @return 首次接受 caller 终态时返回 true。
+## [br]
+## @schema metrics: 与 get_delivery_metrics() 相同，仅含计数、耗时和线程标志。
 func complete_for_framework(
 	receipt: GFStorageOwnedReadReceipt,
 	read_result: GFStorageReadResult = null,
-	emit_completion_signal: bool = true
+	emit_completion_signal: bool = true,
+	metrics: Dictionary = {}
 ) -> bool:
 	if (
 		not Thread.is_main_thread()
@@ -328,6 +353,7 @@ func complete_for_framework(
 	elif read_result != null:
 		return false
 	_receipt = receipt
+	_delivery_metrics = metrics.duplicate()
 	if _state == State.WAITING:
 		if receipt.is_ok():
 			_read_result = read_result

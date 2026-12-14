@@ -445,6 +445,7 @@ func _create_discovery_setup(save_dir_name: String) -> Dictionary:
 	)
 
 	await architecture.register_utility(GFStorageUtility, storage)
+	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
 	await architecture.register_utility(
 		GFSaveProfileUtility,
 		GFSaveProfileUtility.new()

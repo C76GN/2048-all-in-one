@@ -238,7 +238,7 @@ func _clear_action_queues() -> void:
 
 	if is_instance_valid(_action_queue):
 		_action_queue.clear_queue(true)
-		_action_queue.clear_all_named_queues(true)
+		_action_queue.clear_all_named_queues()
 
 
 func _register_level_runtime_cleanup() -> void:

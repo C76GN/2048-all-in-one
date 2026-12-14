@@ -57,6 +57,11 @@ const _PROFILE_COMPILER_SCRIPT = preload("res://addons/gf/tools/project_layout/g
 ## @api private
 const _CAPTURE_SCOPE_SCRIPT = preload("res://addons/gf/tools/project_layout/gf_project_layout_capture_scope.gd")
 
+## 冻结依赖证据的唯一纯数据解释器。
+## [br]
+## @api private
+const _DEPENDENCIES_SCRIPT = preload("res://addons/gf/tools/project_layout/gf_project_layout_dependencies.gd")
+
 ## bucket_size 规则的 kind 值。
 ## [br]
 ## @api private
@@ -101,6 +106,7 @@ const _SNAPSHOT_FIELDS: PackedStringArray = [
 	"files",
 	"directories",
 	"issues",
+	"dependencies",
 ]
 
 ## snapshot 接受的 capture_status 值集合。
@@ -306,6 +312,7 @@ const _COMPILATION_CAPABILITY_FIELDS: PackedStringArray = [
 ## @api private
 ## [br]
 const _COMPILED_PROFILE_FIELDS: PackedStringArray = [
+	"dependency_policy",
 	"capture_scope",
 	"schema_version",
 	"id",
@@ -503,7 +510,7 @@ var _runtime_report: Dictionary = {}
 ## [br]
 ## @api public
 ## [br]
-## @since 11.0.0
+## @since 12.0.0
 ## [br]
 ## @param options: 分析选项。
 ## [br]
@@ -511,7 +518,7 @@ var _runtime_report: Dictionary = {}
 ## [br]
 ## @return: 只读分析报告。
 ## [br]
-## @schema return: Dictionary，精确包含 schema_version、kind、evaluation_status、evaluation_complete、input_complete、success、profile_id、root_path、input_digest、file_count、directory_count、graph、issues、findings、error_count、warning_count、info_count、rule_results、capabilities 和 effects；graph 精确包含 schema_version、kind、complete、capture_status、scope、dependency_coverage、nodes、edges 和 evidence；effects 精确包含 writes_project=false。
+## @schema return: Dictionary，精确包含 schema_version、kind、evaluation_status、evaluation_complete、input_complete、success、profile_id、root_path、input_digest、file_count、directory_count、graph、issues、findings、error_count、warning_count、info_count、rule_results、capabilities 和 effects；graph包含schema_version、kind、complete、capture_status、scope、dependency_coverage、nodes、edges、evidence，以及可选dependencies；dependencies包含input、digest、coverage、capture_status、edges、startup_files、startup_source_bytes、startup_complete、unreachable_files、duplicate_owners、cross_owner_edges、cycles、issues，coverage恒为partial；effects 精确包含 writes_project=false。
 func analyze(options: Dictionary = {}) -> Dictionary:
 	_capture_binding = {}
 	_reset_evaluation_runtime()
@@ -679,11 +686,11 @@ func analyze_profile(profile: Dictionary, options: Dictionary = {}) -> Dictionar
 ## [br]
 ## @api public
 ## [br]
-## @since 11.0.0
+## @since 12.0.0
 ## [br]
 ## @param snapshot: data-only 项目库存。
 ## [br]
-## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues；root_path 必须是规范 res:// 或绝对本地根，scope 精确包含 kind、root_path、include_hidden、excluded_prefixes、max_scanned_files、max_scanned_directories、max_scan_depth、capture_scope、source_root、protected_roots、profile_source_path、policy_digest，files/directories 必须形成完整父目录闭包。
+## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues、dependencies；dependencies精确包含capture:Dictionary、declaration:Dictionary、observations:Array，三类证据按资源依赖契约分别验收；root_path 必须是规范 res:// 或绝对本地根，scope 精确包含 kind、root_path、include_hidden、excluded_prefixes、max_scanned_files、max_scanned_directories、max_scan_depth、capture_scope、source_root、protected_roots、profile_source_path、policy_digest，files/directories 必须形成完整父目录闭包。
 ## [br]
 ## @return: observation-only 只读分析报告。
 ## [br]
@@ -698,7 +705,7 @@ func analyze_snapshot(snapshot: Dictionary) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
-## @since 11.0.0
+## @since 12.0.0
 ## [br]
 ## @param profile: 已解析的严格 profile。
 ## [br]
@@ -706,7 +713,7 @@ func analyze_snapshot(snapshot: Dictionary) -> Dictionary:
 ## [br]
 ## @param snapshot: data-only 项目库存。
 ## [br]
-## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues；scope 必须描述 project_source 捕获范围，files/directories 必须形成完整父目录闭包。
+## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues、dependencies；dependencies精确包含capture:Dictionary、declaration:Dictionary、observations:Array，三类证据按资源依赖契约分别验收；scope 必须描述 project_source 捕获范围，files/directories 必须形成完整父目录闭包。
 ## [br]
 ## @return: 带 policy findings 的只读分析报告。
 ## [br]
@@ -741,7 +748,7 @@ func explain_finding(analysis: Dictionary, finding_id: String) -> Dictionary:
 	return explainer.explain_finding(analysis, finding_id)
 
 
-## 在冻结分析图上模拟 move、rename 或 delete 的影响。
+## 在冻结分析图上模拟 move 或 delete 的影响。
 ##
 ## 该方法只返回影响状态和 blocker，不执行变更。依赖覆盖不完整时必须返回 unknown，
 ## 不能把“没有观察到引用”解释成安全。
@@ -754,9 +761,9 @@ func explain_finding(analysis: Dictionary, finding_id: String) -> Dictionary:
 ## [br]
 ## @schema analysis: Dictionary，必须是本类型生成并通过闭合 analysis/graph contract 的完整 project_layout_analysis 报告，不能手工拼装字段子集。
 ## [br]
-## @param change: Dictionary，包含 kind、source_path，move/rename 还需 target_path。
+## @param change: Dictionary，包含 kind、source_path，move 还需 target_path。
 ## [br]
-## @schema change: Dictionary，字段闭集为 kind、source_path 和 target_path；kind 只能是 delete、move 或 rename。
+## @schema change: Dictionary，字段闭集为 kind、source_path 和 target_path；kind 只能是 delete 或 move。
 ## [br]
 ## @return: 只读影响报告，status 为 safe、unsafe 或 unknown。
 ## [br]
@@ -776,7 +783,7 @@ func analyze_change_impact(analysis: Dictionary, change: Dictionary) -> Dictiona
 ## [br]
 ## @param snapshot: data-only 项目库存。
 ## [br]
-## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues；scope 必须描述 project_source 捕获范围，files/directories 必须形成完整父目录闭包。
+## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues、dependencies；dependencies精确包含capture:Dictionary、declaration:Dictionary、observations:Array，三类证据按资源依赖契约分别验收；scope 必须描述 project_source 捕获范围，files/directories 必须形成完整父目录闭包。
 ## [br]
 ## @param runtime: 协作式取消、工作量和 finding 数量边界。
 ## [br]
@@ -795,7 +802,8 @@ func analyze_snapshot_for_framework(snapshot: Dictionary, runtime: Dictionary) -
 		{},
 		root_path,
 		_snapshot_binding_options(snapshot),
-		report
+		report,
+		true
 	)
 	_configure_evaluation_runtime(runtime, report)
 	if _runtime_is_aborted():
@@ -806,6 +814,11 @@ func analyze_snapshot_for_framework(snapshot: Dictionary, runtime: Dictionary) -
 			report,
 			scan,
 			true
+		)
+		_attach_dependencies(
+			snapshot,
+			{},
+			report
 		)
 	return _finalize_report(report)
 
@@ -853,7 +866,7 @@ func compile_profile(profile: Dictionary) -> Dictionary:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 闭合 capability 字典。
 ## [br]
@@ -874,7 +887,7 @@ func get_profile_capabilities() -> Dictionary:
 ## [br]
 ## @param snapshot: data-only 项目库存。
 ## [br]
-## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues；scope 必须描述 project_source 捕获范围，files/directories 必须形成完整父目录闭包。
+## @schema snapshot: Dictionary，字段闭集为 schema_version、kind、root_path、scope、complete、capture_status、files、directories 和可选 issues、dependencies；dependencies精确包含capture:Dictionary、declaration:Dictionary、observations:Array，三类证据按资源依赖契约分别验收；scope 必须描述 project_source 捕获范围，files/directories 必须形成完整父目录闭包。
 ## [br]
 ## @param runtime: 可选的协作式取消、工作量和 finding 数量边界。
 ## [br]
@@ -910,7 +923,8 @@ func analyze_compiled_profile_snapshot(
 		compiled_profile,
 		root_path,
 		_snapshot_binding_options(snapshot),
-		report
+		report,
+		true
 	)
 	if _get_int(report, "error_count") > 0:
 		return _finalize_report(report)
@@ -926,6 +940,11 @@ func analyze_compiled_profile_snapshot(
 		report,
 		scan,
 		true
+	)
+	_attach_dependencies(
+		snapshot,
+		compiled_profile,
+		report
 	)
 	if not _get_bool(report, "input_complete"):
 		return _finalize_report(report)
@@ -1034,6 +1053,11 @@ func analyze_compiled_profile(compilation: Dictionary, options: Dictionary = {})
 	)
 	if _get_int(report, "error_count") > 0:
 		return _finalize_report(report)
+	_attach_dependencies(
+		{},
+		compiled_profile,
+		report
+	)
 	if not _get_bool(report, "input_complete"):
 		return _finalize_report(report)
 
@@ -1496,6 +1520,12 @@ func _compiled_profile_is_valid(
 			return false
 	if profile.has("metadata") and not profile["metadata"] is Dictionary:
 		return false
+	if profile.has("dependency_policy"):
+		if not profile["dependency_policy"] is Dictionary:
+			return false
+		var dependency_policy: Dictionary = profile["dependency_policy"]
+		if _DEPENDENCIES_SCRIPT.normalize_declaration(dependency_policy) != dependency_policy:
+			return false
 	var zone_ids: Dictionary = {}
 	for zone_value: Variant in _get_array(profile, "zones"):
 		if not _evaluation_checkpoint(report):
@@ -2345,7 +2375,11 @@ func _validate_options(options: Dictionary, report: Dictionary) -> void:
 				"error",
 				"invalid_option_type",
 				field_name,
-				"%s 必须是 bool。" % field_name,
+				GFDiagnosticMessage.create(
+					"project_layout.must_be_a_bool",
+					"%s 必须是 bool。",
+					[field_name]
+				),
 				{ "actual": _describe_value(options[field_name]) }
 			)
 	for field_name: String in _VALIDATOR_INTEGER_OPTION_FIELDS:
@@ -2359,7 +2393,11 @@ func _validate_options(options: Dictionary, report: Dictionary) -> void:
 			"error",
 			"invalid_integer_option",
 			field_name,
-			"项目结构扫描选项 %s 必须是正整数。" % field_name,
+			GFDiagnosticMessage.create(
+				"project_layout.project_layout_scan_option_must_be_a_positive",
+				"项目结构扫描选项 %s 必须是正整数。",
+				[field_name]
+			),
 			{ "option": field_name, "actual": _describe_value(value) }
 		)
 
@@ -2700,7 +2738,11 @@ func _snapshot_path_list(
 			"error",
 			"invalid_snapshot_path_list",
 			field_name,
-			"项目结构 snapshot %s 必须是字符串数组。" % field_name
+			GFDiagnosticMessage.create(
+				"project_layout.project_layout_snapshot_must_be_an_array_of",
+				"项目结构 snapshot %s 必须是字符串数组。",
+				[field_name]
+			)
 		)
 		return result
 	var values: Array = []
@@ -2717,8 +2759,11 @@ func _snapshot_path_list(
 			"error",
 			"snapshot_path_limit_reached",
 			field_name,
-			"项目结构 snapshot %s 超过 %d 条路径上限。"
-			% [field_name, maximum_count,]
+			GFDiagnosticMessage.create(
+				"project_layout.project_layout_snapshot_exceeds_the_limit_of_paths",
+				"项目结构 snapshot %s 超过 %d 条路径上限。",
+				[field_name, maximum_count,]
+			)
 		)
 		return result
 	for index: int in values.size():
@@ -3362,12 +3407,14 @@ func _prepare_capture_scope(
 	profile: Dictionary,
 	root_path: String,
 	options: Dictionary,
-	report: Dictionary
+	report: Dictionary,
+	frozen_input: bool = false
 ) -> void:
 	var prepared: Dictionary = _CAPTURE_SCOPE_SCRIPT.prepare(
 		profile,
 		root_path,
-		options
+		options,
+		frozen_input
 	)
 	if not _get_bool(prepared, "success"):
 		_capture_binding = {}
@@ -3814,7 +3861,11 @@ func _validate_zones(
 					severity,
 					"missing_required_zone_root",
 					relative_root,
-					"项目结构缺少必需目录：%s。" % relative_root,
+					GFDiagnosticMessage.create(
+						"project_layout.required_project_directory_missing",
+						"项目结构缺少必需目录：%s。",
+						[relative_root]
+					),
 					{ "zone_id": _get_string(zone, "id") }
 				)
 		var allow_extensions: PackedStringArray = _get_string_list(zone, "allow_extensions")
@@ -4154,7 +4205,11 @@ func _validate_forbid_root_files(
 				severity,
 				"forbidden_root_file",
 				file_path,
-				"项目根目录文件未被 profile 声明：%s。" % file_path
+				GFDiagnosticMessage.create(
+					"project_layout.project_root_file_is_not_declared_in_the",
+					"项目根目录文件未被 profile 声明：%s。",
+					[file_path]
+				)
 			)
 
 
@@ -4211,7 +4266,11 @@ func _validate_naming_convention(
 				severity,
 				"path_naming_mismatch",
 				relative_path,
-				"项目路径不符合命名约定：%s。" % relative_path,
+				GFDiagnosticMessage.create(
+					"project_layout.the_project_path_does_not_match_the_naming",
+					"项目路径不符合命名约定：%s。",
+					[relative_path]
+				),
 				{
 					"pattern": pattern,
 					"target": target,
@@ -4287,7 +4346,11 @@ func _validate_feature_module_contract(
 					severity,
 					"invalid_feature_id",
 					feature_root,
-					"Feature 目录名不符合 profile 约定：%s。" % feature_id,
+					GFDiagnosticMessage.create(
+						"project_layout.the_feature_directory_name_does_not_match_the",
+						"Feature 目录名不符合 profile 约定：%s。",
+						[feature_id]
+					),
 					{ "pattern": feature_id_pattern }
 				)
 			_validate_feature_subdirs(
@@ -4385,7 +4448,11 @@ func _validate_feature_subdirs(
 				severity,
 				"missing_feature_subdir",
 				required_path,
-				"Feature 模块缺少必需子目录：%s。" % required_path
+				GFDiagnosticMessage.create(
+					"project_layout.the_feature_module_is_missing_a_required_subdirectory",
+					"Feature 模块缺少必需子目录：%s。",
+					[required_path]
+				)
 			)
 
 	for child_dir: String in child_dirs:
@@ -4399,7 +4466,11 @@ func _validate_feature_subdirs(
 			severity,
 			"unsupported_feature_subdir",
 			feature_root.path_join(child_dir),
-			"Feature 模块包含未声明子目录：%s。" % child_dir,
+			GFDiagnosticMessage.create(
+				"project_layout.the_feature_module_contains_an_undeclared_subdirectory",
+				"Feature 模块包含未声明子目录：%s。",
+				[child_dir]
+			),
 			{ "rule_id": _get_string(rule, "id") }
 		)
 
@@ -4426,7 +4497,11 @@ func _validate_feature_root_files(
 			severity,
 			"feature_root_file",
 			file_path,
-			"Feature 模块根目录不应直接放置文件：%s。" % file_path
+			GFDiagnosticMessage.create(
+				"project_layout.files_cannot_be_placed_directly_in_the_feature",
+				"Feature 模块根目录不应直接放置文件：%s。",
+				[file_path]
+			)
 		)
 
 
@@ -4466,7 +4541,11 @@ func _validate_generated_boundary(
 				severity,
 				"generated_path_outside_roots",
 				relative_path,
-				"生成物路径必须位于 profile 声明的 generated roots 中：%s。" % relative_path
+				GFDiagnosticMessage.create(
+					"project_layout.the_generated_output_must_be_under_a_generated",
+					"生成物路径必须位于 profile 声明的 generated roots 中：%s。",
+					[relative_path]
+				)
 			)
 
 
@@ -4500,8 +4579,11 @@ func _validate_bucket_size(
 				severity,
 				"bucket_size_exceeded",
 				root,
-				"大桶目录文件数量超过上限：%d > %d。"
-				% [count, max_files],
+				GFDiagnosticMessage.create(
+					"project_layout.the_directory_exceeds_its_file_count_limit",
+					"大桶目录文件数量超过上限：%d > %d。",
+					[count, max_files]
+				),
 				{ "file_count": count, "max_files": max_files }
 			)
 
@@ -4556,7 +4638,7 @@ func _add_rule_issue(
 	severity: String,
 	kind: String,
 	path: String,
-	message: String,
+	message: Variant,
 	context: Dictionary = {}
 ) -> void:
 	var semantic_context: Dictionary = context.duplicate(true)
@@ -4580,7 +4662,7 @@ func _add_issue(
 	severity: String,
 	kind: String,
 	path: String,
-	message: String,
+	message: Variant,
 	context: Dictionary = {},
 	reason_code: String = ""
 ) -> void:
@@ -4603,7 +4685,7 @@ func _try_add_issue(
 	severity: String,
 	kind: String,
 	path: String,
-	message: String,
+	message: Variant,
 	context: Dictionary = {},
 	reason_code: String = ""
 ) -> bool:
@@ -4648,7 +4730,7 @@ func _append_issue_unchecked(
 	severity: String,
 	kind: String,
 	path: String,
-	message: String,
+	message: Variant,
 	context: Dictionary = {},
 	reason_code: String = ""
 ) -> void:
@@ -4658,11 +4740,15 @@ func _append_issue_unchecked(
 		"severity": severity,
 		"kind": kind,
 		"path": path,
-		"message": message,
 		"context": _sanitize_issue_context(context),
 		"confidence": "known",
 		"evidence_ids": [],
 	}
+	GFDiagnosticMessage.set_field(
+		issue,
+		"message",
+		message
+	)
 	if not reason_code.is_empty():
 		issue["reason_code"] = reason_code
 	var contract: _ANALYSIS_CONTRACT_SCRIPT = _ANALYSIS_CONTRACT_SCRIPT.new()
@@ -4870,6 +4956,85 @@ func _attach_scan_result(
 	report["input_complete"] = _get_bool(scan, "complete")
 	report["input_digest"] = _get_string(attachment, "input_digest")
 	report["graph"] = _get_dictionary(attachment, "graph")
+
+
+## 接收显式依赖证据，绑定同一库存；输入失败不发布部分推导。
+## [br]
+## @api private
+func _attach_dependencies(
+	snapshot: Dictionary,
+	profile: Dictionary,
+	report: Dictionary
+) -> void:
+	if not snapshot.has("dependencies") and not profile.has("dependency_policy"):
+		return
+	var raw: Variant = snapshot.get(
+		"dependencies",
+		{
+			"capture": {},
+			"declaration": {},
+			"observations": [],
+		}
+	)
+	if not raw is Dictionary:
+		_add_issue(
+			report,
+			"error",
+			"dependency_evidence_invalid",
+			"dependencies",
+			"依赖证据必须为纯数据字典。"
+		)
+		return
+	var admitted: Dictionary = raw
+	var input: Dictionary = admitted.duplicate(true)
+	if profile.has("dependency_policy"):
+		input["declaration"] = profile["dependency_policy"]
+	var graph: Dictionary = _get_dictionary(report, "graph")
+	var scope: Dictionary = _get_dictionary(graph, "scope")
+	var files: PackedStringArray = []
+	for node: Dictionary in graph.get("nodes", []):
+		if node["node_kind"] == "file":
+			var path: String = node["relative_path"]
+			var _appended: bool = files.append(path)
+	var dependencies: Dictionary = _DEPENDENCIES_SCRIPT.analyze(
+		input,
+		_DEPENDENCIES_SCRIPT.inventory_key(scope, files),
+		_get_string(report, "root_path"),
+		files,
+		Callable(self, "_runtime_checkpoint_callback") if _runtime_active else Callable()
+	)
+	if dependencies.is_empty():
+		_add_issue(
+			report,
+			"error",
+			"dependency_evidence_invalid",
+			"dependencies",
+			"依赖证据的结构、范围绑定、摘要或预算不符合契约。"
+		)
+		return
+	graph["dependencies"] = dependencies
+	graph["dependency_coverage"] = "resource_evidence_partial"
+	var inventory_digest: String = report["input_digest"]
+	var dependency_digest: String = dependencies["digest"]
+	report["input_digest"] = (inventory_digest + ":" + dependency_digest).sha256_text()
+	if dependencies["capture_status"] != "captured":
+		_add_issue(
+			report,
+			"warning",
+			"dependency_capture_incomplete",
+			"dependencies",
+			"资源依赖捕获不可用、过期或不完整；报告只解释已取得的证据。"
+		)
+	for issue: Dictionary in dependencies["issues"]:
+		var kind: String = issue["kind"]
+		var path: String = issue["path"]
+		_add_issue(
+			report,
+			"warning",
+			kind,
+			path,
+			"依赖证据存在未观察目标或超出项目声明预算。"
+		)
 
 
 ## 判断当前报告是否已有相同 scope 的未开始空图和摘要，避免将等价的无观察结果误判为附件构建失败。
@@ -5326,7 +5491,11 @@ func _get_positive_integer_option(
 		"error",
 		"invalid_integer_option",
 		key,
-		"项目结构扫描选项 %s 必须是正整数。" % key,
+		GFDiagnosticMessage.create(
+			"project_layout.project_layout_scan_option_must_be_a_positive",
+			"项目结构扫描选项 %s 必须是正整数。",
+			[key]
+		),
 		{ "option": key, "actual_value": value }
 	)
 	return default_value

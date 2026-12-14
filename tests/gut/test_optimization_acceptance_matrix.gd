@@ -52,19 +52,20 @@ const _MODE_ROWS: Array[Dictionary] = [
 	},
 ]
 
+## GF canonical v2 同时决定规则指纹、结构化 seed 和汇总摘要。
 const _EXPECTED_GOLDEN_SUMMARIES: Dictionary = {
-	"gameplay.classic|rectangle": "aeec590bb2bda57bc75ecd61b27752456c1958fbd7648e56c0e174896164bc25",
-	"gameplay.classic|sparse_cross": "1692275e72b083d532604edf193afe01b4da77063ad60f1ab7fa65a4ebc3c354",
-	"gameplay.step_by_step|rectangle": "9fe9bff4664adbba18f64ce6338f724bc309fe73a79de37a2d640a3b0550c226",
-	"gameplay.step_by_step|sparse_cross": "c6513ea2b491a93300c7ceae9317246c312be9f9d0cfa50072eee14ef3ff2267",
-	"gameplay.ratio|rectangle": "b7fb4e1a46bafc25cc9c05d5ead3e1baa3166dc037cf0334dfcc69e871331eac",
-	"gameplay.ratio|sparse_cross": "9126dbaccef7f8d6153258494205e50ca94c3ed6333f1cba29e4938c624d30b6",
-	"gameplay.progressive|rectangle": "875bf6f75ed536afc6f55ad45c08940aa156bc5bf8da64d9721b715b28494b0c",
-	"gameplay.progressive|sparse_cross": "61ea0dcbb2fc11d7302536591179b07fd9ae98545e0d71660d22b500d6ab553e",
-	"gameplay.fibonacci|rectangle": "30cc2a0beae267fc5d0b28e1cae922ce7cbb14ccd68224fc9fce11abf78a40d4",
-	"gameplay.fibonacci|sparse_cross": "cf465f341624526489e8a4209d3e3f97873057c6655a930c80e95ef9afeb8608",
-	"gameplay.lucas_fibonacci|rectangle": "6230fcd7dfd21c6e7483813bc6c9e647b8b5a5779befdd424c6f4cf123caed58",
-	"gameplay.lucas_fibonacci|sparse_cross": "740e995578bc0b59fc8526814952d0ba80f04ef6af878c433de7b1b75c48d5a9",
+	"gameplay.classic|rectangle": "b41ab012af1094cd217ee920bfd2ee1436aab2721e9c26745c07c9225f61c818",
+	"gameplay.classic|sparse_cross": "9cf2dacae637eef625a8ea5b5b21d89ab51ce0d59cfe88ac3589c6df6d746c1e",
+	"gameplay.step_by_step|rectangle": "0b096d4675f6a21458f9b49b0c07ea930574faab9625d5ee07c02c07d5d4b3a1",
+	"gameplay.step_by_step|sparse_cross": "bf6ee13c656cb6c99cb882728660dca3a7edd7c66b50225fa68d7727bacb7199",
+	"gameplay.ratio|rectangle": "0d5a1715fa018da411bad06daa16227c5c8463d345af4d847f51b1e78253ebb7",
+	"gameplay.ratio|sparse_cross": "7cef0d0487a60510a242b54be61b7d5c2644e77044a95a10e7ad5ac805f402ee",
+	"gameplay.progressive|rectangle": "6425bbe981c59ed40be6afcb3d7423770bb474d4be25716c5f701349ccdc3db0",
+	"gameplay.progressive|sparse_cross": "0afb851d552c9aa1465a7ab5ab76750c6f29604f462bfe697969ab48dc79cefd",
+	"gameplay.fibonacci|rectangle": "83b88c9a212bc4edffaef6c5b35156d71aaa4a34d317acff6befea695c036396",
+	"gameplay.fibonacci|sparse_cross": "1a79edc22a5a0b541ec8228fc935ba682368d212d1aec869d1aa23785c9f0ade",
+	"gameplay.lucas_fibonacci|rectangle": "e8d63c5ce2a0eec1b150cf5af2ef654bfdda228647f385066ffed0e9b396a838",
+	"gameplay.lucas_fibonacci|sparse_cross": "9f8cdcbb91e23cd93b7bcf87e1d68635c406d509880376e70d447c4ccbe283ec",
 }
 
 

@@ -111,7 +111,12 @@ func test_persisted_game_result_advances_gf_quest_once() -> void:
 		&"achievement.ten_games"
 	)
 	assert_true(
-		GFVariantData.get_option_int(quest_report, "current_count") == 1,
+		GFVariantData.get_option_int(quest_report, "current_count") == 1
+		and GFVariantData.get_option_int(quest_report, "target_count") == 10
+		and GFVariantData.get_option_string_name(quest_report, "metric_mode")
+		== GFQuestDefinition.SINCE_ACCEPTANCE
+		and GFVariantData.get_option_string_name(quest_report, "completion_policy")
+		== GFQuestDefinition.AUTOMATIC,
 		"项目进度应投影到 GFQuestUtility。"
 	)
 
@@ -344,6 +349,7 @@ func _create_setup(
 	storage.use_integrity_checksum = true
 
 	await architecture.register_utility(GFStorageUtility, storage)
+	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
 	await architecture.register_utility(
 		GFSaveProfileUtility,
 		GFSaveProfileUtility.new()

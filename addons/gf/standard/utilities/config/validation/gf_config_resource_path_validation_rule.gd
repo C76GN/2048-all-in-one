@@ -121,7 +121,7 @@ func _validate_value(
 				"String or StringName"
 			),
 			"resource_path_invalid_type",
-			"资源路径校验只支持 String 或 StringName。"
+			GFDiagnosticMessage.create("config_pipeline.resource_path_validation_requires_a_string_or_stringname", "资源路径校验只支持 String 或 StringName。")
 		)
 		return
 
@@ -137,7 +137,7 @@ func _validate_value(
 				_describe_allowed_prefixes()
 			),
 			"resource_path_invalid_prefix",
-			"资源路径前缀不在允许范围内。"
+			GFDiagnosticMessage.create("config_pipeline.the_resource_path_prefix_is_not_allowed", "资源路径前缀不在允许范围内。")
 		)
 		return
 	if not _extension_allowed(path):
@@ -149,7 +149,7 @@ func _validate_value(
 				_describe_allowed_extensions()
 			),
 			"resource_path_extension_not_allowed",
-			"资源路径扩展名不在允许范围内。"
+			GFDiagnosticMessage.create("config_pipeline.the_resource_path_extension_is_not_allowed", "资源路径扩展名不在允许范围内。")
 		)
 		return
 	var existence: Dictionary = _resolve_path_existence(path, context)
@@ -169,7 +169,11 @@ func _validate_value(
 				"existing resource path"
 			),
 			"resource_path_missing",
-			"资源路径不存在：%s。" % path
+			GFDiagnosticMessage.create(
+				"config_pipeline.the_resource_path_does_not_exist",
+				"资源路径不存在：%s。",
+				[path]
+			)
 		)
 
 
@@ -181,9 +185,11 @@ func _validate_value(
 ## [br]
 ## @param max_unique_checks: 本次会话允许的不同路径探测次数，至少为一。
 ## [br]
+## @param require_source_file: 制作期导表需确认资源源文件仍可读取。
+## [br]
 ## @return 新建的独立会话，供表校验上下文持有。
-static func _make_validation_session(max_unique_checks: int) -> RefCounted:
-	return _ResourcePathValidationSession.new(max_unique_checks)
+static func _make_validation_session(max_unique_checks: int, require_source_file: bool = false) -> RefCounted:
+	return _ResourcePathValidationSession.new(max_unique_checks, require_source_file)
 
 
 ## 识别可由本规则复用的会话，供表校验保留已有预算与缓存。
@@ -237,6 +243,31 @@ func _path_exists(path: String) -> bool:
 	return false
 
 
+## 制作项目中的资源必须仍有源文件。ResourceLoader 单独查询时也会命中仍驻留的旧 Resource。
+## [br]
+## @api private
+func _source_path_exists(path: String) -> bool:
+	var source: String = _resolve_extension_source_path(path.get_slice("::", 0))
+	if source.is_empty():
+		return false
+	source = source.simplify_path()
+	if source.is_relative_path():
+		source = "res://".path_join(source)
+	# Godot 也将项目自定义 URI 视为绝对路径。只有文件系统根需要物理文件。
+	var filesystem_path: bool = (
+		source.begins_with("res://")
+		or source.begins_with("user://")
+		or source.begins_with("/")
+		or (
+			OS.has_feature("windows")
+			and source.substr(1, 2) == ":/"
+		)
+	)
+	if filesystem_path and not FileAccess.file_exists(ProjectSettings.localize_path(source)):
+		return false
+	return _path_exists(path)
+
+
 ## 通过共享会话缓存并限制预算的路径探测结果。
 ## [br]
 ## @api private
@@ -245,9 +276,10 @@ func _resolve_path_existence(path: String, context: Dictionary) -> Dictionary:
 	var session_value: Variant = GFVariantData.get_option_value(context, _VALIDATION_SESSION_CONTEXT_KEY)
 	if session_value is _ResourcePathValidationSession:
 		var session: _ResourcePathValidationSession = session_value
+		var check: Callable = _source_path_exists if session._require_source_file else _path_exists
 		return session._resolve(
 			_make_existence_cache_key(path),
-			_path_exists.bind(path)
+			check.bind(path)
 		)
 	return {
 		"checked": true,
@@ -298,7 +330,7 @@ func _add_budget_exhausted_issue(
 		report,
 		issue_context,
 		"resource_path_check_budget_exhausted",
-		"资源路径存在性探测超过本次配置校验预算。"
+		GFDiagnosticMessage.create("config_pipeline.resource_existence_checks_exceeded_the_limit_for_this", "资源路径存在性探测超过本次配置校验预算。")
 	)
 
 
@@ -339,9 +371,9 @@ func _make_issue_context(
 ) -> Dictionary:
 	var issue_context: Dictionary = context.duplicate(true)
 	var _session_erased: bool = issue_context.erase(_VALIDATION_SESSION_CONTEXT_KEY)
-	issue_context["value"] = GFVariantData.duplicate_variant(value)
-	issue_context["actual_value"] = GFVariantData.duplicate_variant(value)
-	issue_context["expected_value"] = GFVariantData.duplicate_variant(expected_value)
+	issue_context["value"] = GFVariantData.duplicate_graph(value)
+	issue_context["actual_value"] = GFVariantData.duplicate_graph(value)
+	issue_context["expected_value"] = GFVariantData.duplicate_graph(expected_value)
 	issue_context["supported_formats"] = _describe_supported_formats()
 	return issue_context
 
@@ -412,13 +444,19 @@ class _ResourcePathValidationSession:
 	## @api private
 	var _budget_notice_severities: Dictionary = {}
 
+	## 本次制作期校验须核对磁盘上的源文件。
+	## [br]
+	## @api private
+	var _require_source_file: bool = false
+
 
 	# --- Godot 生命周期方法 ---
 
 	## 把会话的唯一探测次数上限钳制为至少一，缓存初始为空。
 	## [br]
 	## @api private
-	func _init(max_unique_checks: int) -> void:
+	func _init(max_unique_checks: int, require_source_file: bool) -> void:
+		_require_source_file = require_source_file
 		_budget = GFExecutionBudget.new({ "max_steps": maxi(max_unique_checks, 1) })
 
 

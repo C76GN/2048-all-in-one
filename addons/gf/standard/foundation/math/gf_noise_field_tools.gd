@@ -114,11 +114,17 @@ static func sample_grid_2d(grid_size: Vector2i, options: Dictionary = {}) -> Dic
 	var sum: float = 0.0
 	var source_name: String = GFVariantData.get_option_string(source, "source")
 	var metadata: Dictionary = GFVariantData.get_option_dictionary(options, "metadata")
+	var noise: FastNoiseLite = null
+	var sampler: Callable = Callable()
+	var noise_value: Variant = source.get("noise")
+	if noise_value is FastNoiseLite:
+		noise = noise_value
+	else:
+		sampler = source["sampler"]
 	var sample_index: int = 0
 
 	for y: int in range(grid_size.y):
 		for x: int in range(grid_size.x):
-			var cell: Vector2i = Vector2i(x, y)
 			var position: Vector2 = origin + Vector2(
 				float(x) * step.x,
 				float(y) * step.y
@@ -132,12 +138,17 @@ static func sample_grid_2d(grid_size: Vector2i, options: Dictionary = {}) -> Dic
 					origin,
 					step
 				)
-			var sample_value: float = _sample_source(
-				source,
-				position,
-				cell,
-				metadata
-			)
+			var sample_value: float
+			if noise != null:
+				sample_value = noise.get_noise_2d(position.x, position.y)
+			else:
+				sample_value = _variant_to_float_sample(
+					sampler.call(
+						position,
+						Vector2i(x, y),
+						metadata
+					)
+				)
 			if not _is_finite_float(sample_value):
 				return _make_grid_result(
 					false,
@@ -187,17 +198,16 @@ static func sample_grid_2d(grid_size: Vector2i, options: Dictionary = {}) -> Dic
 		"include_normalized",
 		true
 	):
-		var normalized_report: Dictionary = normalize_samples(
+		var normalized_report: Dictionary = _normalize_valid_samples(
 			samples,
-			{
-				"minimum": min_value,
-				"maximum": max_value,
-				"constant_value": GFVariantData.get_option_float(
-					options,
-					"constant_value",
-					0.0
-				),
-			}
+			min_value,
+			max_value,
+			GFVariantData.get_option_float(
+				options,
+				"constant_value",
+				0.0
+			),
+			true
 		)
 		if GFVariantData.get_option_bool(
 			normalized_report,
@@ -274,74 +284,22 @@ static func normalize_samples(samples: PackedFloat32Array, options: Dictionary =
 			max_value
 		)
 
-	var constant_value: float = GFVariantData.get_option_float(
-		options,
-		"constant_value",
-		0.0
-	)
-	if not _is_finite_float(min_value) or not _is_finite_float(max_value):
-		report["error"] = "minimum and maximum must be finite."
-		return report
-	if max_value < min_value:
-		report["error"] = "maximum must be greater than or equal to minimum."
-		return report
-	if not _is_finite_float(constant_value):
-		report["error"] = "constant_value must be finite."
-		return report
-
-	var normalized_samples: PackedFloat32Array = PackedFloat32Array()
-	var _resize_result: int = normalized_samples.resize(samples.size())
-	var span: float = max_value - min_value
-	var constant_range: bool = span <= 0.0
-	var normalization_scale: float = 1.0
-	var scaled_minimum: float = min_value
-	var scaled_span: float = span
-	if not constant_range and not _is_finite_float(span):
-		normalization_scale = maxf(
-			absf(min_value),
-			absf(max_value)
-		)
-		if normalization_scale <= 0.0 or not _is_finite_float(normalization_scale):
-			report["error"] = "sample range could not be normalized safely."
-			return report
-		scaled_minimum = min_value / normalization_scale
-		scaled_span = max_value / normalization_scale - scaled_minimum
-		if scaled_span <= 0.0 or not _is_finite_float(scaled_span):
-			report["error"] = "sample range could not be normalized safely."
-			return report
-	var should_clamp: bool = GFVariantData.get_option_bool(
-		options,
-		"clamp",
+	return _normalize_valid_samples(
+		samples,
+		min_value,
+		max_value,
+		GFVariantData.get_option_float(
+			options,
+			"constant_value",
+			0.0
+		),
+		GFVariantData.get_option_bool(
+			options,
+			"clamp",
+			true
+		),
 		true
 	)
-	for index: int in range(samples.size()):
-		var normalized_value: float = constant_value
-		if not constant_range:
-			if normalization_scale == 1.0:
-				normalized_value = (samples[index] - min_value) / span
-			else:
-				normalized_value = ((samples[index] / normalization_scale - scaled_minimum) / scaled_span)
-			if should_clamp:
-				normalized_value = clampf(
-					normalized_value,
-					0.0,
-					1.0
-				)
-		if not _is_finite_float(normalized_value):
-			report["error"] = "normalized samples must contain only finite values."
-			return report
-		normalized_samples[index] = normalized_value
-		if not _is_finite_float(normalized_samples[index]):
-			report["error"] = "normalized samples must be representable as finite float32 values."
-			return report
-
-	report["ok"] = true
-	report["min_value"] = min_value
-	report["max_value"] = max_value
-	report["constant_value"] = constant_value
-	report["constant_range"] = constant_range
-	report["normalized_samples"] = normalized_samples
-	return report
 
 
 ## 将噪声工具报告转换为 JSON.stringify() 安全的结构。
@@ -366,6 +324,138 @@ static func to_json_compatible_report(report: Dictionary, options: Dictionary = 
 
 
 # --- 私有/辅助方法 ---
+
+## 将已验证的有限样本按给定范围映射，并检查输出的 float32 表示。
+## [br]
+## @api private
+static func _normalize_valid_samples(
+	samples: PackedFloat32Array,
+	min_value: float,
+	max_value: float,
+	constant_value: float,
+	should_clamp: bool,
+	allow_native: bool = false
+) -> Dictionary:
+	var report: Dictionary = _make_normalize_result(
+		false,
+		"",
+		samples.size()
+	)
+	if not _is_finite_float(min_value) or not _is_finite_float(max_value):
+		report["error"] = "minimum and maximum must be finite."
+		return report
+	if max_value < min_value:
+		report["error"] = "maximum must be greater than or equal to minimum."
+		return report
+	if not _is_finite_float(constant_value):
+		report["error"] = "constant_value must be finite."
+		return report
+
+	var span: float = max_value - min_value
+	var constant_range: bool = span <= 0.0
+	var normalization_scale: float = 1.0
+	var scaled_minimum: float = min_value
+	var scaled_span: float = span
+	if not constant_range and not _is_finite_float(span):
+		normalization_scale = maxf(
+			absf(min_value),
+			absf(max_value)
+		)
+		if normalization_scale <= 0.0 or not _is_finite_float(normalization_scale):
+			report["error"] = "sample range could not be normalized safely."
+			return report
+		scaled_minimum = min_value / normalization_scale
+		scaled_span = max_value / normalization_scale - scaled_minimum
+		if scaled_span <= 0.0 or not _is_finite_float(scaled_span):
+			report["error"] = "sample range could not be normalized safely."
+			return report
+	var normalized_samples: PackedFloat32Array = PackedFloat32Array()
+	if span > 0.0 and is_finite(span):
+		if allow_native and samples.size() >= 4096:
+			normalized_samples = _try_native_normalize(
+				samples,
+				min_value,
+				span,
+				should_clamp
+			)
+		if normalized_samples.is_empty() and should_clamp:
+			# 输入已经验证为有限 float32，有限正跨度的结果经限制后可直接存回 float32。
+			var _resize_result: int = normalized_samples.resize(samples.size())
+			for index: int in range(samples.size()):
+				normalized_samples[index] = clampf(
+					(samples[index] - min_value) / span,
+					0.0,
+					1.0
+				)
+	if normalized_samples.is_empty():
+		var _resize_result: int = normalized_samples.resize(samples.size())
+		for index: int in range(samples.size()):
+			var normalized_value: float = constant_value
+			if not constant_range:
+				if normalization_scale == 1.0:
+					normalized_value = (samples[index] - min_value) / span
+				else:
+					normalized_value = ((samples[index] / normalization_scale - scaled_minimum) / scaled_span)
+				if should_clamp:
+					normalized_value = clampf(
+						normalized_value,
+						0.0,
+						1.0
+					)
+			if not _is_finite_float(normalized_value):
+				report["error"] = "normalized samples must contain only finite values."
+				return report
+			normalized_samples[index] = normalized_value
+			if not _is_finite_float(normalized_samples[index]):
+				report["error"] = "normalized samples must be representable as finite float32 values."
+				return report
+
+	report["ok"] = true
+	report["min_value"] = min_value
+	report["max_value"] = max_value
+	report["constant_value"] = constant_value
+	report["constant_range"] = constant_range
+	report["normalized_samples"] = normalized_samples
+	return report
+
+
+## 在主线程上批量归一化普通有限范围。缺少兼容后端或遇到特殊值时交回脚本处理。
+## [br]
+## @api private
+## [br]
+static func _try_native_normalize(
+	samples: PackedFloat32Array,
+	minimum: float,
+	span: float,
+	should_clamp: bool
+) -> PackedFloat32Array:
+	const SERVICE: StringName = &"GfNoiseNormalizationBackend"
+	if not Thread.is_main_thread() or not Engine.has_singleton(SERVICE):
+		return PackedFloat32Array()
+	var backend: Object = Engine.get_singleton(SERVICE)
+	if (
+		not is_instance_valid(backend)
+		or not backend.is_class(SERVICE)
+		or not backend.has_method(&"protocol_version")
+		or not backend.has_method(&"normalize")
+	):
+		return PackedFloat32Array()
+	var version: Variant = backend.call(&"protocol_version")
+	if not version is int or version != 1:
+		return PackedFloat32Array()
+	var result: Variant = backend.call(
+		&"normalize",
+		samples,
+		minimum,
+		span,
+		should_clamp
+	)
+	if result is PackedFloat32Array:
+		var normalized: PackedFloat32Array = result
+		if normalized.size() == samples.size():
+			return normalized
+	return PackedFloat32Array()
+
 
 ## 按顺序检查网格正尺寸、有限原点与步长、正采样预算及总样本上限。
 ## [br]
@@ -486,41 +576,6 @@ static func _resolve_source(options: Dictionary) -> Dictionary:
 		"error": "",
 		"noise": noise,
 	}
-
-
-## 从解析结果调用 sampler 或 FastNoiseLite 采样，并把不支持的值变为 NAN。
-## [br]
-## @api private
-## [br]
-static func _sample_source(
-	source: Dictionary,
-	position: Vector2,
-	cell: Vector2i,
-	metadata: Dictionary
-) -> float:
-	var source_name: String = GFVariantData.get_option_string(source, "source")
-	if source_name == "callable":
-		var sampler_value: Variant = GFVariantData.get_option_value(
-			source,
-			"sampler",
-			Callable()
-		)
-		if sampler_value is Callable:
-			var sampler: Callable = sampler_value
-			return _variant_to_float_sample(
-				sampler.call(
-					position,
-					cell,
-					metadata
-				)
-			)
-		return NAN
-
-	var noise_value: Variant = GFVariantData.get_option_value(source, "noise")
-	if noise_value is FastNoiseLite:
-		var noise: FastNoiseLite = noise_value
-		return noise.get_noise_2d(position.x, position.y)
-	return NAN
 
 
 ## 验证样本均有限并计算数量、最小值、最大值与平均值。

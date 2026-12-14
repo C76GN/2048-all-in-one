@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://cf6o5qtrn5qud" path="res://features/game_session/scripts/ui/target_reached_menu.gd" id="1_target"]
 [ext_resource type="Script" path="res://shared/scripts/ui/surface_vbox_container.gd" id="2_surface"]
 
-[node name="TargetReachedMenu" type="Control" unique_id=926126856]
+[node name="TargetReachedMenu" type="Control" unique_id=926126856 node_paths=PackedStringArray("modal_backdrop", "modal_surface")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,6 +11,8 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_target")
+modal_backdrop = NodePath("ColorRect")
+modal_surface = NodePath("CenterContainer")
 
 [node name="ColorRect" type="ColorRect" parent="." unique_id=864103103]
 layout_mode = 0

@@ -82,7 +82,7 @@ func test_asset_json_callers_delegate_file_and_parse_boundary_to_gf() -> void:
 		var source: String = FileAccess.get_file_as_string(path)
 		assert_false(source.is_empty(), "素材 JSON 调用方源码必须可读取：%s。" % path)
 		assert_true(
-			source.contains("GFBoundedJsonObjectReader.read_object("),
+			source.contains("GFJsonDocumentReader.read_file("),
 			"素材 JSON 调用方必须使用 GF 有界读取器：%s。" % path
 		)
 		assert_true(

@@ -918,7 +918,6 @@ func _apply_responsive_layout() -> void:
 		var _safe_area_report: Dictionary = (
 			_viewport_utility.apply_display_safe_area_margins(
 				_outer_margin,
-				get_viewport(),
 				extra_margins
 			)
 		)

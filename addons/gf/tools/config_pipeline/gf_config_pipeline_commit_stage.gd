@@ -15,6 +15,11 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 同一制作宿主保留未终结的配置文件事务。
+## [br]
+## @api private
+const _RECOVERY = preload("gf_config_export_recovery.gd")
+
 ## Commit 阶段的稳定实现标识。
 ## [br]
 ## @api public
@@ -27,7 +32,7 @@ const STAGE_ID: String = "gf.config.commit.filesystem"
 ## @api public
 ## [br]
 ## @since 9.0.0
-const IMPLEMENTATION_VERSION: int = 3
+const IMPLEMENTATION_VERSION: int = 4
 
 ## artifact write transaction 报告的格式标识。
 ## [br]
@@ -45,7 +50,12 @@ const _TRANSACTION_VERSION: int = 1
 ## [br]
 ## @api private
 ## [br]
-const _GF_ARTIFACT_WRITE_TRANSACTION_SCRIPT = preload("res://addons/gf/kernel/editor/gf_artifact_write_transaction.gd")
+const _GF_ARTIFACT_WRITE_TRANSACTION_SCRIPT = preload("res://addons/gf/kernel/core/gf_artifact_write_transaction.gd")
+
+## 沿用配置产物路径域与框架源保护。
+## [br]
+## @api private
+const _OUTPUT_PATH_POLICY_SCRIPT = preload("res://addons/gf/tools/config_pipeline/gf_config_pipeline_output_path_policy.gd")
 
 
 # --- 公共方法 ---
@@ -83,7 +93,13 @@ func begin(paths: PackedStringArray, options: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @schema return: Dictionary，包含 ok、status、restored_paths、failed_paths、issues、recovery_required、recovery_action 和 recovery_transaction。
 func rollback(transaction: Dictionary) -> Dictionary:
-	return _GF_ARTIFACT_WRITE_TRANSACTION_SCRIPT.rollback(transaction)
+	var report: Dictionary = _GF_ARTIFACT_WRITE_TRANSACTION_SCRIPT.rollback(transaction)
+	_RECOVERY.update_recovery(
+		self,
+		transaction,
+		report
+	)
+	return report
 
 
 ## 完成事务并删除全部回滚快照。
@@ -100,7 +116,13 @@ func rollback(transaction: Dictionary) -> Dictionary:
 ## [br]
 ## @schema return: Dictionary，包含 ok、status、restored_paths、failed_paths、issues、recovery_required、recovery_action 和 recovery_transaction。
 func complete(transaction: Dictionary) -> Dictionary:
-	return _GF_ARTIFACT_WRITE_TRANSACTION_SCRIPT.complete(transaction)
+	var report: Dictionary = _GF_ARTIFACT_WRITE_TRANSACTION_SCRIPT.complete(transaction)
+	_RECOVERY.update_recovery(
+		self,
+		transaction,
+		report
+	)
+	return report
 
 
 ## 返回阶段实现的稳定描述，用于流水线诊断和编译指纹。
@@ -116,8 +138,24 @@ func get_stage_descriptor() -> Dictionary:
 	return {
 		"stage_id": STAGE_ID,
 		"implementation_version": IMPLEMENTATION_VERSION,
-		"implementation_dependencies": ["res://addons/gf/kernel/editor/gf_artifact_write_transaction.gd",],
+		"implementation_dependencies": [
+			"res://addons/gf/kernel/core/gf_artifact_write_transaction.gd",
+			"res://addons/gf/kernel/core/gf_file_operations.gd",
+			"res://addons/gf/tools/config_pipeline/gf_config_pipeline_output_path_policy.gd",
+		],
 		"input_contract": "PackedStringArray",
 		"output_contract": "%s@%d"
 		% [_TRANSACTION_FORMAT, _TRANSACTION_VERSION],
 	}
+
+
+# --- 私有/辅助方法 ---
+
+## 摘要绑定实际读取或写入的字节，避免另一次读取形成不同收据。
+## [br]
+## @api private
+static func _digest_bytes(bytes: PackedByteArray) -> String:
+	var hashing: HashingContext = HashingContext.new()
+	if hashing.start(HashingContext.HASH_SHA256) != OK or hashing.update(bytes) != OK:
+		return ""
+	return hashing.finish().hex_encode()

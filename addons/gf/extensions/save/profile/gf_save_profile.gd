@@ -12,30 +12,6 @@ class_name GFSaveProfile
 extends Resource
 
 
-# --- 常量 ---
-
-## 拒绝当前 Profile 未声明的 section。
-## [br]
-## @api public
-## [br]
-## @since 10.0.0
-const UNKNOWN_SECTION_REJECT: StringName = &"reject"
-
-## 读取时接受未知 section，并在后续保存中原样保留。
-## [br]
-## @api public
-## [br]
-## @since 10.0.0
-const UNKNOWN_SECTION_PRESERVE: StringName = &"preserve"
-
-## 读取时接受未知 section，并在后续保存中显式丢弃。
-## [br]
-## @api public
-## [br]
-## @since 10.0.0
-const UNKNOWN_SECTION_DROP: StringName = &"drop"
-
-
 # --- 导出变量 ---
 
 ## 稳定运行时 Profile ID。
@@ -54,12 +30,12 @@ const UNKNOWN_SECTION_DROP: StringName = &"drop"
 ## @since 10.0.0
 @export var schema_id: StringName = &""
 
-## `GFStorageUtility` 管理的相对文件名。
+## `GFSaveProfileStore` 解析的持久化标识，文件实现使用既有相对路径。
 ## [br]
 ## @api public
 ## [br]
-## @since 10.0.0
-@export var file_name: String = ""
+## @since unreleased
+@export var storage_key: String = ""
 
 ## 当前文档 schema 版本。
 ## [br]
@@ -96,14 +72,27 @@ const UNKNOWN_SECTION_DROP: StringName = &"drop"
 ## @since 10.0.0
 @export var load_enabled: bool = true
 
-## 未声明 section 的处理政策。
+## 允许保留但不进入运行状态的分区 ID 清单。
 ##
-## 默认拒绝，避免一次读取后再保存时静默删除未知数据。
+## 默认拒绝所有未知分区；清单在注册时冻结。永久删除分区应由显式文档迁移执行。
 ## [br]
 ## @api public
 ## [br]
-## @since 10.0.0
-@export var unknown_section_policy: StringName = UNKNOWN_SECTION_REJECT
+## @since 12.0.0
+@export var preserved_sections: PackedStringArray = PackedStringArray()
+
+
+# --- Godot 生命周期方法 ---
+
+## 读取既有 .tres 定义中保存的相对文件名，后续序列化使用 storage_key。
+## [br]
+## @api private
+func _set(property: StringName, value: Variant) -> bool:
+	if property != &"file_name" or not value is String:
+		return false
+	if storage_key.is_empty():
+		storage_key = value
+	return true
 
 
 # --- 公共方法 ---
@@ -133,12 +122,12 @@ func validate_profile() -> Dictionary:
 			"Schema id must be empty or trimmed.",
 			"schema_id"
 		)
-	if file_name.is_empty() or file_name != file_name.strip_edges():
+	if storage_key.is_empty() or storage_key != storage_key.strip_edges():
 		_append_issue(
 			report,
-			&"invalid_file_name",
-			"Profile file name must be non-empty and trimmed.",
-			"file_name"
+			&"invalid_storage_key",
+			"Profile storage key must be non-empty and trimmed.",
+			"storage_key"
 		)
 	if schema_version <= 0:
 		_append_issue(
@@ -160,20 +149,6 @@ func validate_profile() -> Dictionary:
 			&"profile_disabled",
 			"Profile must support save, load, or both.",
 			"save_enabled"
-		)
-	if (
-		unknown_section_policy
-		not in [
-			UNKNOWN_SECTION_REJECT,
-			UNKNOWN_SECTION_PRESERVE,
-			UNKNOWN_SECTION_DROP,
-		]
-	):
-		_append_issue(
-			report,
-			&"invalid_unknown_section_policy",
-			"Unknown section policy is not supported.",
-			"unknown_section_policy"
 		)
 	var seen_ids: Dictionary = {}
 	for index: int in range(providers.size()):
@@ -212,6 +187,11 @@ func validate_profile() -> Dictionary:
 				{ "section_id": provider.section_id }
 			)
 		seen_ids[provider.section_id] = true
+	_append_nested_issues(
+		report,
+		build_schema().validate_schema(),
+		"schema"
+	)
 	if recovery_policy == null:
 		_append_issue(
 			report,
@@ -233,14 +213,13 @@ func validate_profile() -> Dictionary:
 			"next_actions": {
 				"invalid_profile_id": "Assign one stable non-empty trimmed runtime profile id.",
 				"invalid_schema_id": "Use an empty schema id or one stable trimmed schema id.",
-				"invalid_file_name": "Assign one owned storage-relative file name.",
+				"invalid_storage_key": "Assign one unique store key.",
 				"invalid_schema_version": "Use a positive current document version.",
 				"missing_providers": "Register at least one section owner.",
 				"missing_provider": "Remove null entries or provide a valid provider.",
 				"duplicate_section_provider": "Keep exactly one owner for each section id.",
 				"missing_recovery_policy": "Assign an explicit recovery policy.",
 				"profile_disabled": "Enable save, load, or both for the Profile.",
-				"invalid_unknown_section_policy": "Use reject, preserve, or drop.",
 				"required_provider_not_saveable": "Enable save or make the load section optional.",
 			},
 			"fallback_action": "Review the first save profile issue.",
@@ -270,7 +249,7 @@ func build_schema() -> GFSaveDocumentSchema:
 			get_effective_schema_id(),
 			schema_version,
 			section_versions,
-			{ "required_sections": required_sections, "allow_unknown_sections": unknown_section_policy != UNKNOWN_SECTION_REJECT, }
+			{ "required_sections": required_sections, "preserved_sections": preserved_sections, }
 		)
 	)
 

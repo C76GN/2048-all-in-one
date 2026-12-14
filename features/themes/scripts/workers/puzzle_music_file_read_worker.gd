@@ -14,10 +14,13 @@ const _WAV_TYPE_HINT: String = "AudioStreamWAV"
 
 # --- 公共方法 ---
 
-## @param input_data: 包含 path、resource_key、generation、max_bytes 和 type_hint。
+## @param input_snapshot: 包含 path、resource_key、generation、max_bytes 和 type_hint。
 ## @return 始终返回可应用的纯数据结果；读取失败由 `loaded = false` 表示。
-func run(input_data: Variant) -> Dictionary:
-	var payload: Dictionary = GFVariantData.as_dictionary(input_data)
+func run(input_snapshot: GFDataSnapshot) -> Dictionary:
+	var copy: Dictionary = input_snapshot.copy_value()
+	if not GFVariantData.get_option_bool(copy, "ok"):
+		return {"loaded": false}
+	var payload: Dictionary = GFVariantData.get_option_dictionary(copy, "value")
 	var path: String = GFVariantData.get_option_string(payload, "path").strip_edges()
 	var resource_key: StringName = GFVariantData.get_option_string_name(
 		payload,

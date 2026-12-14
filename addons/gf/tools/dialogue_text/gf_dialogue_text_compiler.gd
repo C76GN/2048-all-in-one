@@ -17,6 +17,18 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 有限浮点规范化时保留的十进制有效数字上限。
+## [br]
+## @api private
+## [br]
+const _MAX_FLOAT_SIGNIFICANT_DIGITS: int = 768
+
+## 规范化指数为 308 时用于边界比较的十进制前缀。
+## [br]
+## @api private
+## [br]
+const _MAX_FLOAT_DECIMAL_PREFIX: String = "17976931348623157"
+
 ## 对话文本格式标识。
 ## [br]
 ## @api public
@@ -35,7 +47,7 @@ const SOURCE_SCHEMA_VERSION: int = 1
 ## [br]
 ## @api private
 ## [br]
-const _JSON_SOURCE_PARSER_SCRIPT = preload("res://addons/gf/tools/dialogue_text/gf_dialogue_json_source_parser.gd")
+const _JSON_SOURCE_PARSER_SCRIPT = preload("res://addons/gf/kernel/core/gf_json_source_parser.gd")
 
 ## 将诊断报告投影为受约束 JSON-safe 值的内部 codec 脚本。
 ## [br]
@@ -186,7 +198,7 @@ const _RESPONSE_FIELDS: PackedStringArray = [
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param text: strict JSON 文本；整数限 int64，非零浮点规范化十进制指数限 -307..308。
 ## [br]
@@ -212,7 +224,7 @@ func compile_structure_text(text: String, options: Dictionary = {}) -> Dictionar
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param source_key: 注册 key 或加载器根目录内相对路径。
 ## [br]
@@ -245,7 +257,7 @@ func compile_structure_source(
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param text: strict JSON 文本；整数限 int64，非零浮点规范化十进制指数限 -307..308。
 ## [br]
@@ -271,7 +283,7 @@ func build_runner_text(text: String, options: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param source_key: 注册 key 或加载器根目录内相对路径。
 ## [br]
@@ -298,6 +310,118 @@ func build_runner_source(
 
 
 # --- 私有/辅助方法 ---
+
+## 将已通过词法检查的数字归一为有界科学计数文本，截断有效位时保留非零尾部标记；拒绝超出支持指数范围、非有限或非零变零的结果。
+## [br]
+## @api private
+func _convert_finite_float_token(token: String) -> Dictionary:
+	var negative: bool = token.begins_with("-")
+	var unsigned_token: String = token.substr(1) if token.begins_with("-") else token
+	var exponent_index: int = unsigned_token.find("e")
+	if exponent_index < 0:
+		exponent_index = unsigned_token.find("E")
+	var mantissa: String = unsigned_token
+	var explicit_exponent: int = 0
+	if exponent_index >= 0:
+		mantissa = unsigned_token.substr(0, exponent_index)
+		var exponent_text: String = unsigned_token.substr(exponent_index + 1)
+		var exponent_negative: bool = exponent_text.begins_with("-")
+		if exponent_text.begins_with("+") or exponent_negative:
+			exponent_text = exponent_text.substr(1)
+		explicit_exponent = _read_saturating_decimal_exponent(
+			exponent_text,
+			exponent_negative,
+			token.length() + 1024
+		)
+	var decimal_index: int = mantissa.find(".")
+	var digits_before_decimal: int = mantissa.length() if decimal_index < 0 else decimal_index
+	var digits: String = mantissa.replace(".", "")
+	var first_nonzero: int = _find_first_nonzero_digit(digits)
+	if first_nonzero < 0:
+		return { "ok": true, "value": -0.0 if negative else 0.0, }
+	var normalized_exponent: int = digits_before_decimal - first_nonzero - 1 + explicit_exponent
+	if normalized_exponent > 308 or normalized_exponent < -307:
+		return { "ok": false }
+	var significant_digits: String = digits.substr(first_nonzero)
+	if normalized_exponent == 308:
+		var comparable_prefix: String = significant_digits.substr(
+			0,
+			mini(
+				significant_digits.length(),
+				_MAX_FLOAT_DECIMAL_PREFIX.length()
+			)
+		)
+		while comparable_prefix.length() < _MAX_FLOAT_DECIMAL_PREFIX.length():
+			comparable_prefix += "0"
+		if comparable_prefix.casecmp_to(_MAX_FLOAT_DECIMAL_PREFIX) > 0:
+			return { "ok": false }
+	var canonical_digits: String = significant_digits.substr(
+		0,
+		mini(
+			significant_digits.length(),
+			_MAX_FLOAT_SIGNIFICANT_DIGITS
+		)
+	)
+	if (significant_digits.length() > _MAX_FLOAT_SIGNIFICANT_DIGITS and _contains_nonzero_digit(significant_digits, _MAX_FLOAT_SIGNIFICANT_DIGITS)):
+		canonical_digits += "1"
+	var canonical_token: String = "-" if negative else ""
+	canonical_token += canonical_digits.left(1)
+	canonical_token += "."
+	canonical_token += canonical_digits.substr(1) if canonical_digits.length() > 1 else "0"
+	canonical_token += "e%d" % normalized_exponent
+	var number: float = canonical_token.to_float()
+	if (
+		is_nan(number)
+		or is_inf(number)
+		or number == 0.0
+	):
+		return { "ok": false }
+	return { "ok": true, "value": number, }
+
+
+## 累加十进制指数，并在绝对值超过 saturation 后停止累加并返回带符号结果。
+## [br]
+## @api private
+## [br]
+func _read_saturating_decimal_exponent(
+	digits: String,
+	negative: bool,
+	saturation: int
+) -> int:
+	var value: int = 0
+	for index: int in range(digits.length()):
+		var digit: int = digits.unicode_at(index) - 48
+		value = value * 10 + digit
+		if value > saturation:
+			value = saturation + 1
+			break
+	return -value if negative else value
+
+
+## 返回十进制字符串中首个非零数字的索引；全为零时返回 -1。
+## [br]
+## @api private
+## [br]
+func _find_first_nonzero_digit(digits: String) -> int:
+	for index: int in range(digits.length()):
+		if digits.unicode_at(index) != 48:
+			return index
+	return -1
+
+
+## 检查从 start_index 开始的十进制字符串后缀是否含非零数字。
+## [br]
+## @api private
+## [br]
+func _contains_nonzero_digit(digits: String, start_index: int) -> bool:
+	for index: int in range(
+		start_index,
+		digits.length()
+	):
+		if digits.unicode_at(index) != 48:
+			return true
+	return false
+
 
 ## 验证内置 Runner 同样使用的默认完整身份边界；仅报告计数与路径，不复制身份内容进诊断。
 ## [br]
@@ -380,7 +504,11 @@ func _compile_text(
 
 	var content_hash: String = text.sha256_text()
 	var source_parser: _JSON_SOURCE_PARSER_SCRIPT = _JSON_SOURCE_PARSER_SCRIPT.new()
-	var parse_result: Dictionary = source_parser.parse_text(text, limits)
+	var parse_result: Dictionary = source_parser.parse_text(
+		text,
+		limits,
+		_convert_finite_float_token
+	)
 	var provenance: Dictionary = _make_provenance(parse_result, limits)
 	if not GFVariantData.get_option_bool(parse_result, "ok"):
 		_add_error_at_explicit_span(
@@ -868,6 +996,7 @@ func _compile_line(
 				response_data,
 				response_path,
 				line.line_id,
+				resource_index,
 				line.responses.size(),
 				report,
 				source_path,
@@ -884,6 +1013,7 @@ func _compile_response(
 	data: Dictionary,
 	path: String,
 	line_id: StringName,
+	line_resource_index: int,
 	resource_index: int,
 	report: GFValidationReport,
 	source_path: String,
@@ -961,6 +1091,7 @@ func _compile_response(
 		response,
 		line_id,
 		path,
+		line_resource_index,
 		resource_index,
 		source_path,
 		provenance
@@ -1111,14 +1242,14 @@ func _read_dictionary(
 	return {}
 
 
-## 读取 payload 字段并通过 GFVariantData.duplicate_variant() 复制其值；缺失时返回 null。
+## 读取 payload 字段并通过 GFVariantData.duplicate_graph() 复制其值；缺失时返回 null。
 ## [br]
 ## @api private
 ## [br]
 func _read_payload(data: Dictionary, field: String) -> Variant:
 	if not data.has(field):
 		return null
-	return GFVariantData.duplicate_variant(data[field])
+	return GFVariantData.duplicate_graph(data[field])
 
 
 ## 将 PackedStringArray 或 String/StringName 数组读取为 PackedStringArray，并为无效类型写入诊断。
@@ -1298,6 +1429,13 @@ func _resolve_limits(
 			"hard": _HARD_MAX_DIAGNOSTICS,
 		},
 	]
+	# 选项自身的错误也使用最终诊断上限；无效的诊断上限回退默认值。
+	var diagnostic_limit: int = _DEFAULT_MAX_DIAGNOSTICS
+	var raw_diagnostic_limit: Variant = options.get("max_diagnostics", diagnostic_limit)
+	if raw_diagnostic_limit is int:
+		if raw_diagnostic_limit > 0 and raw_diagnostic_limit <= _HARD_MAX_DIAGNOSTICS:
+			diagnostic_limit = raw_diagnostic_limit
+	var budget: Dictionary = { "max_diagnostics": diagnostic_limit, "diagnostic_budget_reported": false, }
 	var result: Dictionary = {}
 	for definition: Dictionary in definitions:
 		var key: String = GFVariantData.get_option_string(definition, "key")
@@ -1308,26 +1446,36 @@ func _resolve_limits(
 			continue
 		var raw_limit: Variant = options[key]
 		if not (raw_limit is int):
-			_add_unlocated_error(
+			if _reserve_diagnostic_slot(
 				report,
-				&"invalid_compile_option",
-				"Dialogue compiler limits must be strict integers.",
 				source_path,
-				"#",
-				{ "option": key, "hard_max": hard_limit }
-			)
+				budget
+			):
+				_add_unlocated_error(
+					report,
+					&"invalid_compile_option",
+					"Dialogue compiler limits must be strict integers.",
+					source_path,
+					"#",
+					{ "option": key, "hard_max": hard_limit }
+				)
 			result[key] = default_limit
 			continue
 		var requested_limit: int = raw_limit
 		if requested_limit <= 0 or requested_limit > hard_limit:
-			_add_unlocated_error(
+			if _reserve_diagnostic_slot(
 				report,
-				&"invalid_compile_option",
-				"Dialogue compiler limits must be positive and no larger than the framework hard maximum.",
 				source_path,
-				"#",
-				{ "option": key, "hard_max": hard_limit }
-			)
+				budget
+			):
+				_add_unlocated_error(
+					report,
+					&"invalid_compile_option",
+					"Dialogue compiler limits must be positive and no larger than the framework hard maximum.",
+					source_path,
+					"#",
+					{ "option": key, "hard_max": hard_limit }
+				)
 			result[key] = default_limit
 			continue
 		result[key] = requested_limit
@@ -1487,6 +1635,7 @@ func _record_response_provenance(
 	response: GFDialogueResponse,
 	line_id: StringName,
 	path: String,
+	line_resource_index: int,
 	resource_index: int,
 	_source_path: String,
 	provenance: Dictionary
@@ -1506,8 +1655,7 @@ func _record_response_provenance(
 		_record_occurrence(
 			provenance,
 			"response_occurrences",
-			"%s.responses.%s"
-			% [line_id, response.response_id],
+			JSON.stringify([line_resource_index, String(response.response_id)]),
 			response_id_pointer
 		)
 	_record_transition_provenance(
@@ -1585,16 +1733,30 @@ func _merge_resource_report(
 			"path",
 			GFVariantData.get_option_string(issue, "subject")
 		)
+		# subject 仅供展示；来源索引用结构化身份，避免合法 ID 中的分隔符串项。
+		var identity: String = subject
+		if kind == &"duplicate_response_id":
+			var identity_metadata: Dictionary = GFVariantData.get_option_dictionary(issue, "metadata")
+			identity = JSON.stringify(
+				[
+					GFVariantData.get_option_int(
+						identity_metadata,
+						"line_index",
+						-1
+					),
+					GFVariantData.get_option_string(identity_metadata, "response_id"),
+				]
+			)
 		var pointers: Array = _resolve_resource_issue_pointers(
 			kind,
-			subject,
+			identity,
 			provenance
 		)
 		var primary_pointer: String = ""
 		if not pointers.is_empty():
 			var primary_index: int = _consume_primary_pointer_index(
 				kind,
-				subject,
+				identity,
 				pointers.size(),
 				pointer_offsets
 			)

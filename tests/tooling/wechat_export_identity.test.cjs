@@ -15,8 +15,11 @@ const toolPaths = [
 	"tools/export_wechat_minigame_smoke.ps1",
 	"tools/wechat_minigame_artifact_verifier.gd",
 	"tools/wechat_minigame_artifact_check.gd",
-	"addons/gf/kernel/core/gf_bounded_json_object_reader.gd",
+	"addons/gf/kernel/core/gf_json_document_reader.gd",
 	"addons/gf/kernel/core/gf_path_tools.gd",
+	"addons/gf/kernel/core/gf_utf8.gd",
+	"addons/gf/kernel/core/gf_json_source_parser.gd",
+	"addons/gf/kernel/core/gf_file_operations.gd",
 	"tools/wechat_minigame/chunked_file_loader.js",
 	"tools/wechat_minigame/subpackage_startup_coordinator.js",
 	"tools/wechat_minigame/wxmemfs_rename_patch.ps1",
@@ -743,13 +746,13 @@ test("candidate build identity uses the documented canonical UTF-8 framing", () 
 		const body = [
 			"$godotIdentity = [ordered]@{ version = '4.7.2.stable.official.abcdef123' }",
 			"$gfIdentity = [ordered]@{ framework_version = '11.0.0-dev.0'; source_commit = ('a' * 40); source_git_tree = ('b' * 40); vendor_tree_sha256 = ('c' * 64); vendor_file_count = 1967; lock_sha256 = ('d' * 64) }",
-			"$toolIdentity = [ordered]@{ export_tool = [ordered]@{ sha256 = ('0' * 64) }; artifact_verifier = [ordered]@{ sha256 = ('1' * 64) }; artifact_check = [ordered]@{ sha256 = ('2' * 64) }; bounded_json_reader = [ordered]@{ sha256 = ('3' * 64) }; path_tools = [ordered]@{ sha256 = ('4' * 64) }; chunk_loader = [ordered]@{ sha256 = ('5' * 64) }; startup_coordinator = [ordered]@{ sha256 = ('6' * 64) }; wxmemfs_patch = [ordered]@{ sha256 = ('7' * 64) }; release_resource_closure = [ordered]@{ sha256 = ('8' * 64) }; release_resource_policy = [ordered]@{ sha256 = ('9' * 64) } }",
+			"$toolIdentity = [ordered]@{ export_tool = [ordered]@{ sha256 = ('0' * 64) }; artifact_verifier = [ordered]@{ sha256 = ('1' * 64) }; artifact_check = [ordered]@{ sha256 = ('2' * 64) }; bounded_json_reader = [ordered]@{ sha256 = ('3' * 64) }; path_tools = [ordered]@{ sha256 = ('4' * 64) }; utf8 = [ordered]@{ sha256 = ('a' * 64) }; json_source_parser = [ordered]@{ sha256 = ('b' * 64) }; file_operations = [ordered]@{ sha256 = ('c' * 64) }; chunk_loader = [ordered]@{ sha256 = ('5' * 64) }; startup_coordinator = [ordered]@{ sha256 = ('6' * 64) }; wxmemfs_patch = [ordered]@{ sha256 = ('7' * 64) }; release_resource_closure = [ordered]@{ sha256 = ('8' * 64) }; release_resource_policy = [ordered]@{ sha256 = ('9' * 64) } }",
 			"Get-CandidateBuildId -GodotIdentity $godotIdentity -GfIdentity $gfIdentity -InputSnapshotSha256 ('e' * 64) -InputSnapshotFileCount 1234 -ArtifactManifestSha256 ('f' * 64) -ToolIdentity $toolIdentity",
 		].join("\n");
 		const result = runPowerShell(fixtureRoot, body);
 		assert.equal(
 			result.stdout.trim(),
-			"c49fe442704031e85050b14d3f91232d79928e74354c6eb5756b98cb20535947",
+			"b98cda88dcb72a5c5fa791bdfb00f1ccaf20a47d95b83fb977220fc08cb401d2",
 		);
 	} finally {
 		fs.rmSync(fixtureRoot, {recursive: true, force: true});

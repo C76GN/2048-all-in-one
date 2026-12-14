@@ -6,6 +6,11 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 同一制作宿主保留未终结的配置文件事务。
+## [br]
+## @api private
+const _RECOVERY = preload("../gf_config_export_recovery.gd")
+
 ## 新草稿使用版本化预设；当前会话不在保存时重新覆盖用户编辑值。
 ## [br]
 ## @api private
@@ -15,11 +20,6 @@ const _PRESET_SCRIPT = preload("res://addons/gf/tools/config_pipeline/editor/gf_
 ## [br]
 ## @api private
 const _COMMAND_SCRIPT = preload("res://addons/gf/tools/config_pipeline/gf_config_pipeline_command.gd")
-
-## 保存 Profile 前解析目标路径，沿用导表管线的输出边界检查。
-## [br]
-## @api private
-const _OUTPUT_PATH_POLICY_SCRIPT = preload("res://addons/gf/tools/config_pipeline/gf_config_pipeline_output_path_policy.gd")
 
 ## 工作台同步执行的来源数量上限；更大批次交由独立 CLI 处理。
 ## [br]
@@ -74,10 +74,42 @@ var _result: Dictionary = {}
 ## @api private
 var _input_digests: Dictionary = {}
 
+## 本次执行所选的文件读取限额。
+## [br]
+## @api private
+## [br]
+## @schema _digest_options: Dictionary，核验只读取 max_freshness_file_bytes、max_freshness_total_bytes 和 max_freshness_entries。
+var _digest_options: Dictionary = {}
+
+## 只读取不可变文件凭据的核验线程，不访问草稿或编辑器对象。
+## [br]
+## @api private
+var _freshness_thread: Thread
+
+## 核验线程存续期间保留读者对象。
+## [br]
+## @api private
+var _verifier: GFConfigPipelineArtifactManifest = GFConfigPipelineArtifactManifest.new()
+
+## 线程对应的输入字典。换任务或采用新结果后不再接收旧线程结论。
+## [br]
+## @api private
+var _checking_inputs: Dictionary = {}
+
 ## 后端尚需恢复的事务报告；保留其原始句柄和终态动作，未解决前拒绝新的保存与执行。
 ## [br]
 ## @api private
 var _recovery_result: Dictionary = {}
+
+## 当前恢复事务已登记在宿主；其他页面成功恢复时可解除本页的占用状态。
+## [br]
+## @api private
+var _shared_recovery: bool = false
+
+## 后台导出在宿主创建的提交阶段，直到恢复完成才释放。
+## [br]
+## @api private
+var _recovery_owner: GFConfigPipelineCommitStage
 
 ## 每次草稿编辑递增；保存后的确认只清除对应版本的脏状态，不吞掉较晚编辑。
 ## [br]
@@ -88,6 +120,16 @@ var _edit_revision: int = 0
 ## [br]
 ## @api private
 var _pending_profile_save: Dictionary = {}
+
+
+# --- Godot 生命周期方法 ---
+
+## 销毁会话前回收尚在核对文件的线程。
+## [br]
+## @api private
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _freshness_thread != null:
+		var _finished: Variant = _freshness_thread.wait_to_finish()
 
 
 # --- 框架内部方法 ---
@@ -107,12 +149,18 @@ func get_profile() -> GFConfigPipelineProfile:
 ## [br]
 ## @return: 当前快照。
 ## [br]
-## @schema return: Dictionary，包含 profile_path、dirty、stale、result、recovery_required。
+## @schema return: Dictionary，包含 profile_path、dirty、stale、input_verification（checking/verified/stale）、result、recovery_required。
 func get_state() -> Dictionary:
+	_refresh_recovery()
+	var checking: bool = not _stale and _freshness_thread != null
+	var verification: String = "stale" if _stale else "verified"
+	if checking:
+		verification = "checking"
 	return {
 		"profile_path": _profile_path,
 		"dirty": _dirty,
-		"stale": _stale,
+		"stale": _stale or checking,
+		"input_verification": verification,
 		"result": _result,
 		"recovery_required": GFVariantData.get_option_bool(_recovery_result, "recovery_required"),
 	}
@@ -157,9 +205,14 @@ func load_profile(path: String) -> bool:
 		_result = loaded
 		return false
 	var original: GFConfigPipelineProfile = value
-	var editor_error: String = _check_editor_resources(original)
-	if not editor_error.is_empty():
-		_result = { "success": false, "error": editor_error }
+	var editor_error: Variant = _check_editor_resources(original)
+	if not GFDiagnosticMessage.raw_text(editor_error).is_empty():
+		_result = { "success": false }
+		GFDiagnosticMessage.set_field(
+			_result,
+			"error",
+			editor_error
+		)
 		return false
 	var candidate: GFConfigPipelineProfile = original.duplicate_profile()
 	if candidate == null:
@@ -197,7 +250,7 @@ func clear_profile() -> void:
 	_dirty = false
 	_stale = true
 	_result = {}
-	_input_digests.clear()
+	_input_digests = {}
 
 
 ## 显式保存草稿。原文件变化或新路径已存在时拒绝覆盖；Schema 以草稿副本嵌入。
@@ -217,13 +270,13 @@ func save_profile(path: String = "") -> Dictionary:
 		or not target.ends_with(".tres")
 	):
 		return { "success": false, "error": "Select a .tres Profile path." }
-	var resolved: Dictionary = _OUTPUT_PATH_POLICY_SCRIPT.resolve_output_path(
+	var resolved: Dictionary = _RECOVERY.resolve_write_path(
 		target,
 		{},
 		"Profile "
 	)
 	if not GFVariantData.get_option_bool(resolved, "success"):
-		return { "success": false, "error": GFVariantData.get_option_string(resolved, "error") }
+		return resolved
 	target = GFVariantData.get_option_string(resolved, "path")
 	if target.begins_with("res://.godot/"):
 		return { "success": false, "error": "Save the Profile in a user-owned project directory." }
@@ -292,7 +345,7 @@ func save_profile(path: String = "") -> Dictionary:
 	}
 
 
-## 使用保存的 Profile 与显式执行参数调用既有 Command；严格失败可发生在文件提交之后。
+## 使用保存的 Profile 与显式执行参数调用既有 Command；严格模式先结算诊断再提交。
 ## [br]
 ## @api framework_internal
 ## [br]
@@ -300,7 +353,7 @@ func save_profile(path: String = "") -> Dictionary:
 ## [br]
 ## @param options: 本次执行开关。
 ## [br]
-## @schema options: Dictionary，支持 dry_run、changed_only、write_manifest、strict。
+## @schema options: Dictionary，支持 dry_run、write_manifest、strict 和显式 expected_input_digest。
 ## [br]
 ## @return: 原始 Command 报告，附 elapsed_msec。
 ## [br]
@@ -319,10 +372,21 @@ func run_operation(operation: String, options: Dictionary) -> Dictionary:
 		return _result
 	var before_inputs: Dictionary = _capture_inputs()
 	var start_usec: int = Time.get_ticks_usec()
-	_result = _COMMAND_SCRIPT.new().run(make_arguments(operation, options))
+	_result = _COMMAND_SCRIPT.new().run(
+		make_arguments(operation, options),
+		{ "report_rule_source": true, }
+	)
 	_result["elapsed_msec"] = float(Time.get_ticks_usec() - start_usec) / 1000.0
 	var runner_result: Dictionary = GFVariantData.get_option_dictionary(_result, "runner_result")
-	_recovery_result = GFVariantData.get_option_dictionary(runner_result, "export_result")
+	_adopt_export_recovery(GFVariantData.get_option_dictionary(runner_result, "export_result"))
+	_digest_options = {}
+	for key: String in [
+		"max_freshness_file_bytes",
+		"max_freshness_total_bytes",
+		"max_freshness_entries",
+	]:
+		if options.has(key):
+			_digest_options[key] = options[key]
 	_input_digests = before_inputs
 	_stale = before_inputs != _capture_inputs()
 	return _result
@@ -336,7 +400,7 @@ func run_operation(operation: String, options: Dictionary) -> Dictionary:
 ## [br]
 ## @param options: 本次执行开关。
 ## [br]
-## @schema options: Dictionary，支持 dry_run、changed_only、write_manifest、strict。
+## @schema options: Dictionary，支持 dry_run、write_manifest、strict 和显式 expected_input_digest。
 ## [br]
 ## @return: 不包含 shell 语法的参数数组。
 func make_arguments(operation: String, options: Dictionary) -> PackedStringArray:
@@ -346,48 +410,97 @@ func make_arguments(operation: String, options: Dictionary) -> PackedStringArray
 		"--operation",
 		operation,
 		"--json",
-		"--max-validation-cells",
-		"4000",
-		"--max-source-bytes",
-		str(_MAX_SOURCE_BYTES),
 	]
+	if not GFVariantData.get_option_bool(
+		options,
+		"scan_filesystem",
+		true
+	):
+		var _disabled: bool = arguments.append("--no-scan-filesystem")
 	for option: String in [
 		"dry_run",
-		"changed_only",
 		"write_manifest",
 		"strict",
 	]:
 		if GFVariantData.get_option_bool(options, option):
 			var _appended: bool = arguments.append("--" + option.replace("_", "-"))
+	for option: String in [
+		"target",
+		"targets",
+		"baseline_profile",
+		"expected_input_digest",
+	]:
+		var value: String = GFVariantData.get_option_string(options, option)
+		if not value.is_empty():
+			arguments.append_array(["--" + option.replace("_", "-"), value])
+	if not GFVariantData.get_option_bool(options, "background"):
+		arguments.append_array(
+			[
+				"--max-validation-cells",
+				"4000",
+				"--max-source-bytes",
+				str(_MAX_SOURCE_BYTES),
+			]
+		)
 	return arguments
 
 
-## 检查工作台小表支持范围；该字节预算不构成执行时长或内存保证。
+## 检查工作台来源和资源。后台导出结果由独立编译进程执行 Profile 的预算。
+## [br]
+## @param background: 是否执行已保存的后台导出结果。
 ## [br]
 ## @api framework_internal
 ## [br]
 ## @return: 有界来源准入报告。
 ## [br]
 ## @schema return: Dictionary，包含 success、error、source_count、total_bytes。
-func get_admission_report() -> Dictionary:
+func get_admission_report(background: bool = false) -> Dictionary:
+	_refresh_recovery()
 	if (
 		_profile == null
 		or _profile.sources.is_empty()
-		or _profile.sources.size() > _MAX_SOURCES
+		or (
+			not background
+			and _profile.sources.size() > _MAX_SOURCES
+		)
 	):
 		return { "success": false, "error": "The workbench supports 1–16 sources. Use the CLI for larger batches." }
 	if GFVariantData.get_option_bool(_recovery_result, "recovery_required"):
 		return { "success": false, "error": "A file transaction requires recovery before another operation." }
-	var editor_error: String = _check_editor_resources(_profile)
-	if not editor_error.is_empty():
-		return { "success": false, "error": editor_error }
+	var editor_error: Variant = _check_editor_resources(_profile)
+	if not GFDiagnosticMessage.raw_text(editor_error).is_empty():
+		var rejected: Dictionary = { "success": false }
+		GFDiagnosticMessage.set_field(
+			rejected,
+			"error",
+			editor_error
+		)
+		return rejected
+	if background:
+		if (
+			_dirty
+			or _profile_path.is_empty()
+			or _saved_digest != FileAccess.get_sha256(_profile_path)
+		):
+			return { "success": false, "error": "Save or reload the Profile before running." }
+		return { "success": true, "source_count": _profile.sources.size() }
 	var total: int = 0
 	for source: GFConfigPipelineTableSource in _profile.sources:
 		if source == null:
 			return { "success": false, "error": "A table source is null." }
 		var file: FileAccess = FileAccess.open(source.source_path, FileAccess.READ)
 		if file == null:
-			return { "success": false, "error": "Cannot read source: " + source.source_path }
+			var rejected: Dictionary = { "success": false }
+			GFDiagnosticMessage.set_field(
+				rejected,
+				"error",
+				GFDiagnosticMessage.create(
+					"config_pipeline.cannot_read_source",
+					"Cannot read source: %s",
+					[source.source_path]
+				)
+			)
+			return rejected
 		var size: int = file.get_length()
 		file.close()
 		total += size
@@ -406,11 +519,41 @@ func get_admission_report() -> Dictionary:
 func refresh_freshness() -> void:
 	if _stale or _input_digests.is_empty():
 		return
-	if not GFVariantData.get_option_bool(
-		get_admission_report(),
-		"success"
-	) or _capture_inputs() != _input_digests:
+	if _freshness_thread != null:
+		var _completed: bool = poll_freshness()
+		return
+	if _input_digests.values().has("missing") or _input_digests.values().has(""):
 		_stale = true
+		return
+	_checking_inputs = _input_digests
+	_freshness_thread = Thread.new()
+	if _freshness_thread.start(
+		_verifier._files_match.bind(
+			_checking_inputs,
+			_digest_options,
+			true
+		)
+	) != OK:
+		_freshness_thread = null
+		_stale = true
+
+
+## 仅回收已完成的核验；返回 true 时页面可刷新状态。
+## [br]
+## @api framework_internal
+## [br]
+## @return: 是否回收了一次核验。
+func poll_freshness() -> bool:
+	if _freshness_thread == null or _freshness_thread.is_alive():
+		return false
+	var matches: bool = _freshness_thread.wait_to_finish()
+	_freshness_thread = null
+	if not _stale:
+		if is_same(_checking_inputs, _input_digests):
+			_stale = not matches
+		else:
+			refresh_freshness()
+	return true
 
 
 ## 接管创建样例时尚未终结的事务报告，供同一恢复入口继续处理。
@@ -422,7 +565,9 @@ func refresh_freshness() -> void:
 ## @schema report: Dictionary，包含 recovery_required、recovery_action、recovery_transaction。
 func adopt_recovery_report(report: Dictionary) -> void:
 	if GFVariantData.get_option_bool(report, "recovery_required"):
-		_recovery_result = report
+		_shared_recovery = false
+		_recovery_owner = null
+		_recovery_result = report.duplicate(true)
 
 
 ## 重试后端要求的终态动作，保留 opaque 恢复句柄。
@@ -433,11 +578,18 @@ func adopt_recovery_report(report: Dictionary) -> void:
 ## [br]
 ## @schema return: Dictionary，GFArtifactWriteTransaction 恢复结果。
 func recover() -> Dictionary:
+	_refresh_recovery()
 	var transaction: Dictionary = GFVariantData.get_option_dictionary(_recovery_result, "recovery_transaction")
 	var action: String = GFVariantData.get_option_string(_recovery_result, "recovery_action")
 	if transaction.is_empty() or action not in ["complete", "rollback"]:
 		return { "ok": false, "error": "No pending recovery." }
-	_recovery_result = (GFArtifactWriteTransaction.complete(transaction) if action == "complete" else GFArtifactWriteTransaction.rollback(transaction))
+	if not _RECOVERY.transaction_for(transaction).is_empty():
+		_recovery_result = GFConfigPipeline.recover_export(transaction)
+	else:
+		var stage: GFConfigPipelineCommitStage = _recovery_owner if _recovery_owner != null else GFConfigPipelineCommitStage.new()
+		_recovery_result = stage.complete(transaction) if action == "complete" else stage.rollback(transaction)
+	if not GFVariantData.get_option_bool(_recovery_result, "recovery_required"):
+		_recovery_owner = null
 	if GFVariantData.get_option_bool(_recovery_result, "ok"):
 		if (
 			action == "complete"
@@ -453,10 +605,69 @@ func recover() -> Dictionary:
 			)
 		_pending_profile_save.clear()
 	_stale = true
-	return _recovery_result
+	return _recovery_result.duplicate(true)
+
+
+## 将独立工作进程完成的同一份报告交给工作台。
+## [br]
+## @api framework_internal
+## [br]
+## @param result: 命令的 JSON 结果。
+## [br]
+## @schema result: success、runner_result、dry_run 和 error。
+## [br]
+## @param captured_inputs: 启动工作进程时保存的文件状态。
+## [br]
+## @schema captured_inputs: files 映射作者文件路径到启动时核验的 SHA-256，limits 为本次读取上限。
+## [br]
+## @param commit_owner: 最终文件事务所属的宿主提交阶段。
+func adopt_export_result(
+	result: Dictionary,
+	captured_inputs: Dictionary,
+	commit_owner: GFConfigPipelineCommitStage = null
+) -> void:
+	_result = result
+	var runner: Dictionary = GFVariantData.get_option_dictionary(result, "runner_result")
+	_adopt_export_recovery(GFVariantData.get_option_dictionary(runner, "export_result"))
+	_recovery_owner = commit_owner if GFVariantData.get_option_bool(_recovery_result, "recovery_required") else null
+	_input_digests = GFVariantData.get_option_dictionary(captured_inputs, "files").duplicate()
+	_digest_options = GFVariantData.get_option_dictionary(captured_inputs, "limits").duplicate()
+	_stale = _dirty or _input_digests.is_empty()
+	refresh_freshness()
 
 
 # --- 私有/辅助方法 ---
+
+## 只接收终态动作与句柄，调用方可独立编辑用于显示的结果。
+## [br]
+## @api private
+func _adopt_export_recovery(report: Dictionary) -> void:
+	var handle: Dictionary = GFVariantData.get_option_dictionary(report, "recovery_transaction")
+	_recovery_result = {
+		"recovery_required": true,
+		"recovery_action": report.get("recovery_action"),
+		"recovery_transaction": handle.duplicate(true),
+	} if GFVariantData.get_option_bool(report, "recovery_required") else {}
+	_shared_recovery = not handle.is_empty() and not _RECOVERY.transaction_for(handle).is_empty()
+
+
+## 允许多个工作台观察同一恢复事务，原阶段完成后同步释放各会话。
+## [br]
+## @api private
+func _refresh_recovery() -> void:
+	if not _shared_recovery:
+		return
+	var handle: Dictionary = GFVariantData.get_option_dictionary(_recovery_result, "recovery_transaction")
+	var held: Dictionary = _RECOVERY.transaction_for(handle)
+	if held.is_empty():
+		_shared_recovery = false
+		_recovery_result = {}
+		_recovery_owner = null
+		_stale = true
+	else:
+		var current: Dictionary = GFVariantData.get_option_dictionary(held, "report")
+		_recovery_result["recovery_action"] = GFVariantData.get_option_string_name(current, "recovery_action")
+
 
 ## 仅确认仍属于当前草稿的写入；编辑版本或磁盘内容已改变时保留脏状态，避免恢复旧事务覆盖新草稿状态。
 ## [br]
@@ -484,10 +695,11 @@ func _finalize_profile_save(
 ## 编辑器内检查 Profile、Schema 及校验规则的脚本是否支持 @tool；不支持时返回首个原因，引导改走 CLI。
 ## [br]
 ## @api private
-func _check_editor_resources(profile: GFConfigPipelineProfile) -> String:
+func _check_editor_resources(profile: GFConfigPipelineProfile) -> Variant:
 	if not _is_editor_context():
 		return ""
 	var resources: Array[Resource] = [profile]
+	resources.append_array(profile.consumer_targets)
 	for source: GFConfigPipelineTableSource in profile.sources:
 		if source == null:
 			continue
@@ -514,7 +726,11 @@ func _check_editor_resources(profile: GFConfigPipelineProfile) -> String:
 		if script_value is Script:
 			var script: Script = script_value
 			if not script.is_tool():
-				return ("Editor execution requires @tool on configuration Resources and custom rules. Use the CLI for: " + script.resource_path)
+				return GFDiagnosticMessage.create(
+					"config_pipeline.editor.tool_required",
+					"Editor execution requires @tool on configuration Resources and custom rules. Use the CLI for: %s",
+					[script.resource_path]
+				)
 	return ""
 
 
@@ -563,10 +779,12 @@ func _append_structured_editor_resources(resources: Array[Resource]) -> bool:
 ## [br]
 ## @api private
 func _capture_inputs() -> Dictionary:
-	var result: Dictionary = { _profile_path: FileAccess.get_sha256(_profile_path) }
+	var result: Dictionary = { _profile_path: _input_hash(_profile_path) }
 	_capture_resource_dependencies(_profile_path, result)
 	for source: GFConfigPipelineTableSource in _profile.sources:
-		result[source.source_path] = FileAccess.get_sha256(source.source_path)
+		if source != null:
+			var path: String = source.source_path.replace("\\", "/").simplify_path()
+			result[path] = _input_hash(path)
 	return result
 
 
@@ -585,6 +803,13 @@ func _capture_resource_dependencies(path: String, result: Dictionary) -> void:
 			"gd",
 		]:
 			continue
-		result[dependency_path] = FileAccess.get_sha256(dependency_path)
+		result[dependency_path] = _input_hash(dependency_path)
 		if dependency_path.get_extension() != "gd":
 			_capture_resource_dependencies(dependency_path, result)
+
+
+## 同步路径保留缺失输入标记，避免对不存在的文件打开句柄。
+## [br]
+## @api private
+func _input_hash(path: String) -> String:
+	return FileAccess.get_sha256(path) if FileAccess.file_exists(path) else "missing"

@@ -15,7 +15,7 @@ const DEFAULT_PRESET_PATH: String = "res://export_presets.cfg"
 const REPORT_SCHEMA_VERSION: int = 1
 const IDENTITY_OUTPUT_PREFIX: String = "WECHAT_RELEASE_RESOURCE_CLOSURE="
 
-const _BOUNDED_JSON_READER = preload("res://addons/gf/kernel/core/gf_bounded_json_object_reader.gd")
+const _JSON_READER = preload("res://addons/gf/kernel/core/gf_json_document_reader.gd")
 const _CONTENT_PACKAGE_CATALOG = preload("res://addons/gf/extensions/content_package/runtime/gf_content_package_catalog.gd")
 const _CONTENT_PACKAGE_EXPORT_PLAN = preload("res://addons/gf/extensions/content_package/runtime/gf_content_package_export_plan.gd")
 const _CONTENT_PACKAGE_MANIFEST = preload("res://addons/gf/extensions/content_package/resources/gf_content_package_manifest.gd")
@@ -59,7 +59,10 @@ static func build_report(
 	check_preset: bool = true
 ) -> Dictionary:
 	var report: Dictionary = _make_report(policy_path, preset_path, check_preset)
-	var policy_read: Dictionary = _BOUNDED_JSON_READER.read_object(policy_path)
+	var policy_read: Dictionary = _JSON_READER.read_file(
+		policy_path,
+		_JSON_READER.Root.OBJECT
+	)
 	if not _bool_value(policy_read.get("ok", false)):
 		_append_issue(report, "policy_read_failed", "资源闭包策略无法完整读取。", {
 			"error_kind": str(policy_read.get("error_kind", "")),

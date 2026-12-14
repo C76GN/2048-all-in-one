@@ -88,6 +88,7 @@ asset.<kind>.<domain>.<theme_or_pack>.<name>
 - 运行时业务通过 `GameAssetLibraryUtility` 和稳定 key 解析素材，不使用作者路径后备。
 - `ProjectContentCatalogUtility` 以 `project.content_catalog` owner scope 独占 GF 内容目录重建；包级条件使用 `GFContentPackageQuery`，资源级 `type_hint`、key 前缀和 metadata 保持项目薄筛选。
 - 运行时目录由 `GFContentPackageAssetCatalogProvider` 构建并交给 `GFAssetCatalogRuntime` 原子挂载；规范目录 ID 为 `package_id/resource_key`，Resolver 与业务加载 API 继续使用原稳定资源键。首次 `ready()` 建立 mount，后续 `ProjectContentCatalogUtility.catalog_refreshed` 由 `GameAssetLibraryUtility` 通过 owner-bound `GFSignalUtility` 消费，并以 `replace_mount_catalog()` 原子提交新 revision；候选构建或替换失败时保留旧目录，`dispose()` 断开 owner 信号并释放 mount。
+- 素材导入通过 `GFJsonDocumentReader` 验证 UTF-8、嵌套深度与 JSON 对象根。`AssetJsonEntryBudget` 将单文件限制为 1 MiB，并独立统计成员及元素数量，默认上限为 100,000。
 - `GFAssetCatalog` 统一暴露运行时和评审查询接口。
 - `GFProjectReferenceScanner` 与 `GFAssetAttributionTools` 分别负责强引用和第三方归因证据。
 - 主题内容包依赖素材库 manifest，但候选目录不得进入主题或运行时 manifest。

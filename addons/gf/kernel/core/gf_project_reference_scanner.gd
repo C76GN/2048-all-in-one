@@ -29,6 +29,11 @@ const _GF_VARIANT_ACCESS_SCRIPT = preload("res://addons/gf/kernel/core/gf_varian
 ## @api private
 const _GF_PATH_TOOLS = preload("res://addons/gf/kernel/core/gf_path_tools.gd")
 
+## 按 Godot 文本资源语法核对段标签和外部依赖声明。
+## [br]
+## @api private
+const _RESOURCE_TEXT_READER_SCRIPT = preload("res://addons/gf/kernel/core/gf_resource_text_reader.gd")
+
 ## Godot 依赖图确认的资源引用。
 ## [br]
 ## @api public
@@ -1665,7 +1670,7 @@ static func _common_class_name_prefix(class_names: Array[String]) -> String:
 	return prefix
 
 
-## 在单文件和总字节预算内读取文本，二进制资源仅验证头和可加载性；成功才累加扫描数及声明大小，总预算超限要求停止扫描。
+## 按已准入的字节数有界读取文本并复核长度；文件增长、短读或读取失败均不接纳正文。二进制资源仅验证头和可加载性，总预算超限要求停止扫描。
 ## [br]
 ## @api private
 static func _read_scan_source(
@@ -1767,27 +1772,53 @@ static func _read_scan_source(
 			return result
 
 	if not _is_binary_resource_file(path):
-		result["source"] = file.get_as_text()
+		# 不让文件增长扩大本次读取分配；读取后再拒绝变化中的来源。
+		var source_bytes: PackedByteArray = file.get_buffer(size_bytes)
 		var read_error: Error = file.get_error()
-		if read_error != OK:
+		var final_size: int = file.get_length()
+		if max_file_bytes > 0 and final_size > max_file_bytes:
+			file.close()
+			_mark_budget_exceeded(
+				path,
+				"max_file_bytes",
+				final_size,
+				max_file_bytes,
+				scan_state
+			)
+			return result
+		if max_total_bytes > 0 and final_size > max_total_bytes - scanned_bytes:
+			file.close()
+			_mark_budget_exceeded(
+				path,
+				"max_total_bytes",
+				scanned_bytes + final_size,
+				max_total_bytes,
+				scan_state
+			)
+			scan_state["stop_scan"] = true
+			return result
+		var source_changed: bool = final_size != size_bytes or source_bytes.size() != size_bytes
+		if read_error != OK or source_changed:
 			file.close()
 			_mark_scan_partial(scan_state)
 			_append_skipped_file(
 				path,
-				"read_failed",
+				"source_changed" if source_changed else "read_failed",
 				size_bytes,
 				"",
 				0,
 				scan_state
 			)
 			_append_scan_issue(
-				"scan_file_read_failed",
+				"scan_file_changed" if source_changed else "scan_file_read_failed",
 				path,
 				"",
-				"读取候选扫描文件失败。",
+				"读取期间候选扫描文件长度发生变化。" if source_changed else "读取候选扫描文件失败。",
 				scan_state
 			)
 			return result
+		result["source"] = source_bytes.get_string_from_utf8()
+		size_bytes = source_bytes.size()
 	result["ok"] = true
 	file.close()
 	scan_state["scanned_file_count"] = _GF_VARIANT_ACCESS_SCRIPT.get_option_int(scan_state, "scanned_file_count") + 1
@@ -1806,19 +1837,20 @@ static func _collect_resource_dependency_paths(
 	var result: PackedStringArray = PackedStringArray()
 	var follow_paths: PackedStringArray = PackedStringArray()
 	var follow_required: bool = _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(scan_state, "respect_gdignore")
-	if _is_loadable_text_resource_file(path) and not _resource_text_has_valid_header(path, source):
-		_mark_resource_dependencies_unavailable(path, scan_state)
-		return result
+	var has_external_resources: bool = false
+	if _is_loadable_text_resource_file(path):
+		var header: String = "gd_scene" if path.get_extension().to_lower() == "tscn" else "gd_resource"
+		var sections: Dictionary = _RESOURCE_TEXT_READER_SCRIPT.new().read_dependency_sections(source, header)
+		if sections.is_empty():
+			_mark_resource_dependencies_unavailable(path, scan_state)
+			return result
+		has_external_resources = sections["has_external_resources"]
 	if not ResourceLoader.exists(path):
 		if _is_loadable_resource_file(path):
 			_mark_resource_dependencies_unavailable(path, scan_state)
 		return result
 	var dependency_entries: PackedStringArray = ResourceLoader.get_dependencies(path)
-	if (
-		dependency_entries.is_empty()
-		and _is_loadable_text_resource_file(path)
-		and source.contains("[ext_resource")
-	):
+	if dependency_entries.is_empty() and has_external_resources:
 		_mark_resource_dependencies_unavailable(path, scan_state)
 		return result
 	for dependency_entry: String in dependency_entries:
@@ -2524,41 +2556,6 @@ static func _is_loadable_resource_file(path: String) -> bool:
 ## @api private
 static func _is_loadable_text_resource_file(path: String) -> bool:
 	return ["tres", "tscn"].has(path.get_extension().to_lower())
-
-
-## 检查 tscn/tres 的起始头及已识别段行是否闭合；允许 BOM 和外围空白，此预检不保证完整资源可解析。
-## [br]
-## @api private
-static func _resource_text_has_valid_header(path: String, source: String) -> bool:
-	var normalized_source: String = source.trim_prefix("\uFEFF").strip_edges()
-	match path.get_extension().to_lower():
-		"tscn":
-			if not normalized_source.begins_with("[gd_scene"):
-				return false
-		"tres":
-			if not normalized_source.begins_with("[gd_resource"):
-				return false
-	for raw_line: String in normalized_source.split("\n"):
-		var line: String = raw_line.strip_edges()
-		if _is_resource_section_prefix(line) and not line.ends_with("]"):
-			return false
-	return true
-
-
-## 判断去除首尾空白后的行是否以已识别的资源段标记开头。
-## [br]
-## @api private
-static func _is_resource_section_prefix(line: String) -> bool:
-	return (
-		line.begins_with("[gd_scene")
-		or line.begins_with("[gd_resource")
-		or line.begins_with("[ext_resource")
-		or line.begins_with("[sub_resource")
-		or line.begins_with("[resource")
-		or line.begins_with("[node")
-		or line.begins_with("[connection")
-		or line.begins_with("[editable")
-	)
 
 
 ## 判断扩展名是否属于包含资源路径字段的文本配置类型。

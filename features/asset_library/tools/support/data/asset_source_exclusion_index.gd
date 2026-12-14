@@ -9,7 +9,7 @@ extends RefCounted
 # --- 常量 ---
 
 const SCHEMA_VERSION: int = 1
-const MAX_INDEX_FILE_BYTES: int = GFBoundedJsonObjectReader.ABSOLUTE_MAX_BYTES
+const MAX_INDEX_FILE_BYTES: int = AssetJsonEntryBudget.MAX_FILE_BYTES
 const MAX_INDEX_DEPTH: int = 8
 const MAX_INDEX_ENTRIES: int = 500_000
 const _GENERATED_OUTPUT_ROOTS: PackedStringArray = [
@@ -120,10 +120,10 @@ func load_report_from_path(path: String) -> Dictionary:
 			"exists": false,
 			"loaded_count": 0,
 		}
-	var read_report: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var read_report: Dictionary = GFJsonDocumentReader.read_file(
 		path,
-		MAX_INDEX_FILE_BYTES,
-		MAX_INDEX_DEPTH
+		GFJsonDocumentReader.Root.OBJECT,
+		_JSON_ENTRY_BUDGET_SCRIPT.reader_options(MAX_INDEX_FILE_BYTES, MAX_INDEX_DEPTH)
 	)
 	read_report = _JSON_ENTRY_BUDGET_SCRIPT.apply_to_read_report(
 		read_report,

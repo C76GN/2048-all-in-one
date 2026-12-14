@@ -122,7 +122,7 @@ const _MAX_ELEMENT_RULE_CHECKS_PER_VALIDATION: int = GFConfigElementValidation.M
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 @export_range(1, 65536, 1) var max_elements_per_validation: int = 4096
 
 ## 单次记录或整表校验可准入的元素规则调用数，按数组长度乘以启用规则数预留。
@@ -132,7 +132,7 @@ const _MAX_ELEMENT_RULE_CHECKS_PER_VALIDATION: int = GFConfigElementValidation.M
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 @export_range(1, 262144, 1) var max_element_rule_checks_per_validation: int = 16384
 
 ## 可选复合索引声明。唯一索引会参与表级校验。
@@ -503,17 +503,20 @@ func validate_table(table_data: Variant, options: Dictionary = {}) -> Dictionary
 	var runtime_options: Dictionary = _with_type_compilation_session(_with_element_validation_session(_with_resource_path_validation_session(options)))
 	if not _admit_type_compilation(report, runtime_options):
 		return report
+	var session: _ValidationSession = _make_validation_session()
 	if table_data is Array:
 		_validate_array_table(
 			GFVariantData.as_array(table_data),
 			report,
-			runtime_options
+			runtime_options,
+			session
 		)
 	elif table_data is Dictionary:
 		_validate_dictionary_table(
 			GFVariantData.as_dictionary(table_data),
 			report,
-			runtime_options
+			runtime_options,
+			session
 		)
 	else:
 		_add_issue(
@@ -522,7 +525,7 @@ func validate_table(table_data: Variant, options: Dictionary = {}) -> Dictionary
 			"invalid_table",
 			null,
 			&"",
-			"表数据必须是 Array 或 Dictionary。",
+			GFDiagnosticMessage.create("config_pipeline.validation.invalid_table", "表数据必须是 Array 或 Dictionary。"),
 			_make_record_context(null, runtime_options)
 		)
 
@@ -560,7 +563,7 @@ func coerce_record(record: Dictionary, options: Dictionary = {}) -> Dictionary:
 		var report: Dictionary = try_coerce_record(record, options)
 		var data: Variant = report.get("data")
 		return data if data is Dictionary else {}
-	var result: Dictionary = GFVariantData.as_dictionary(GFVariantData.duplicate_variant(record))
+	var result: Dictionary = GFVariantData.as_dictionary(GFVariantData.duplicate_graph(record))
 	for column: GFConfigTableColumn in columns:
 		if column == null or column.get_field_key() == &"":
 			continue
@@ -577,7 +580,7 @@ func coerce_record(record: Dictionary, options: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param record: 不会被修改的输入记录。
 ## [br]
@@ -732,6 +735,54 @@ func describe(options: Dictionary = {}) -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 只在原生标量声明且没有项目回调的表操作内复用定义检查；不接受外部缓存标记。
+## 转换、结构类型、子类和自定义规则保留逐行重验，错误行也撤销剩余行的复用资格。
+## [br]
+## @api private
+func _make_validation_session() -> _ValidationSession:
+	var session: _ValidationSession = _ValidationSession.new()
+	if (
+		get_script() != GFConfigTableSchema
+		or coerce_values
+		or not record_validation_rules.is_empty()
+		or not table_validation_rules.is_empty()
+	):
+		return session
+	var has_declared_id: bool = false
+	for column: GFConfigTableColumn in columns:
+		if (
+			column == null
+			or column.get_script() != GFConfigTableColumn
+			or column.type_definition != null
+			or not column.validation_rules.is_empty()
+			or not column.element_validation_rules.is_empty()
+			or column.value_type not in [
+				GFConfigTableColumn.ValueType.BOOL,
+				GFConfigTableColumn.ValueType.INT,
+				GFConfigTableColumn.ValueType.FLOAT,
+				GFConfigTableColumn.ValueType.STRING,
+				GFConfigTableColumn.ValueType.STRING_NAME,
+				GFConfigTableColumn.ValueType.VECTOR2,
+				GFConfigTableColumn.ValueType.VECTOR2I,
+				GFConfigTableColumn.ValueType.COLOR,
+			]
+		):
+			return session
+		if column.field_name == id_field:
+			has_declared_id = true
+	# 未声明的 ID 可以在唯一性比较时调用项目的 _to_string，不能复用无回调假设。
+	if (
+		require_unique_id
+		and id_field != &""
+		and not has_declared_id
+	):
+		return session
+	session._columns = columns.duplicate()
+	session._columns.make_read_only()
+	session._reusable_definitions = true
+	return session
+
+
 ## 同次表操作先编译所有结构列，再执行默认值规则，后续各行只消费冻结节点。
 ## [br]
 ## @api private
@@ -806,7 +857,7 @@ func _copy_validated_data(
 				str(budget_report["error_kind"]),
 				null,
 				&"",
-				str(budget_report["error"]),
+				GFDiagnosticMessage.get_field(budget_report, "error"),
 				_make_record_context(null, options)
 			)
 			_finalize_report(report)
@@ -861,7 +912,8 @@ func _get_row_entry_key(row_entry: Dictionary) -> Variant:
 func _validate_array_table(
 	rows: Array,
 	report: Dictionary,
-	options: Dictionary
+	options: Dictionary,
+	session: _ValidationSession
 ) -> void:
 	report["row_count"] = rows.size()
 	var seen_ids: Dictionary = {}
@@ -870,13 +922,14 @@ func _validate_array_table(
 	for index: int in range(rows.size()):
 		var row: Variant = rows[index]
 		if not (row is Dictionary):
+			session._reusable_definitions = false
 			_add_issue(
 				report,
 				"error",
 				"invalid_row",
 				index,
 				&"",
-				"行数据必须是 Dictionary。",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_row", "行数据必须是 Dictionary。"),
 				_make_record_context(
 					index,
 					_make_row_options(options, index)
@@ -892,9 +945,11 @@ func _validate_array_table(
 			record,
 			row_key,
 			row_report,
-			row_options
+			row_options,
+			session
 		)
 		if not prepared._admitted:
+			session._reusable_definitions = false
 			_finalize_report(row_report)
 			_merge_report(report, row_report)
 			continue
@@ -914,6 +969,8 @@ func _validate_array_table(
 			row_options,
 			prepared
 		)
+		if not row_report["ok"]:
+			session._reusable_definitions = false
 		_finalize_report(row_report)
 		_merge_report(report, row_report)
 		_validate_unique_id(
@@ -942,7 +999,8 @@ func _validate_array_table(
 func _validate_dictionary_table(
 	table: Dictionary,
 	report: Dictionary,
-	options: Dictionary
+	options: Dictionary,
+	session: _ValidationSession
 ) -> void:
 	report["row_count"] = table.size()
 	var seen_ids: Dictionary = {}
@@ -951,13 +1009,14 @@ func _validate_dictionary_table(
 	for key: Variant in table.keys():
 		var row: Variant = table[key]
 		if not (row is Dictionary):
+			session._reusable_definitions = false
 			_add_issue(
 				report,
 				"error",
 				"invalid_row",
 				key,
 				&"",
-				"行数据必须是 Dictionary。",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_row", "行数据必须是 Dictionary。"),
 				_make_record_context(key, options)
 			)
 			continue
@@ -969,9 +1028,11 @@ func _validate_dictionary_table(
 			record,
 			row_key,
 			row_report,
-			options
+			options,
+			session
 		)
 		if not prepared._admitted:
+			session._reusable_definitions = false
 			_finalize_report(row_report)
 			_merge_report(report, row_report)
 			continue
@@ -985,6 +1046,8 @@ func _validate_dictionary_table(
 			options,
 			prepared
 		)
+		if not row_report["ok"]:
+			session._reusable_definitions = false
 		_finalize_report(row_report)
 		_merge_report(report, row_report)
 		_validate_unique_id(
@@ -1030,7 +1093,7 @@ func _validate_column_definitions(report: Dictionary, options: Dictionary) -> vo
 				"null_column",
 				null,
 				&"",
-				"字段声明为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_column", "字段声明为空。"),
 				context
 			)
 			continue
@@ -1044,7 +1107,7 @@ func _validate_column_definitions(report: Dictionary, options: Dictionary) -> vo
 				"empty_field",
 				null,
 				&"",
-				"字段名为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.empty_field", "字段名为空。"),
 				context
 			)
 			continue
@@ -1055,7 +1118,11 @@ func _validate_column_definitions(report: Dictionary, options: Dictionary) -> vo
 				"duplicate_column_field",
 				null,
 				field_key,
-				"字段声明重复：%s。" % String(field_key),
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.duplicate_column",
+					"字段声明重复：%s。",
+					[String(field_key)]
+				),
 				context
 			)
 		seen_fields[field_key] = true
@@ -1090,7 +1157,7 @@ func _validate_column_rule_definitions(
 				"null_validation_rule",
 				null,
 				column.get_field_key(),
-				"字段校验规则为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_field_rule", "字段校验规则为空。"),
 				context
 			)
 
@@ -1109,7 +1176,7 @@ func _validate_index_definitions(report: Dictionary, options: Dictionary) -> voi
 				"null_index",
 				null,
 				&"",
-				"索引声明为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_index", "索引声明为空。"),
 				_make_record_context(null, options)
 			)
 			continue
@@ -1120,7 +1187,7 @@ func _validate_index_definitions(report: Dictionary, options: Dictionary) -> voi
 				"invalid_index",
 				null,
 				&"",
-				"索引声明无效。",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_index", "索引声明无效。"),
 				_make_record_context(null, options)
 			)
 			continue
@@ -1133,7 +1200,11 @@ func _validate_index_definitions(report: Dictionary, options: Dictionary) -> voi
 				"duplicate_index_id",
 				null,
 				&"",
-				"索引 ID 重复：%s。" % String(index_id),
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.duplicate_index_id",
+					"索引 ID 重复：%s。",
+					[String(index_id)]
+				),
 				_make_record_context(null, options)
 			)
 		seen_index_ids[index_id] = true
@@ -1145,7 +1216,11 @@ func _validate_index_definitions(report: Dictionary, options: Dictionary) -> voi
 					"index_unknown_field",
 					null,
 					StringName(field_name),
-					"索引字段未声明：%s。" % field_name,
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.unknown_index_field",
+						"索引字段未声明：%s。",
+						[field_name]
+					),
 					_make_field_context(
 						null,
 						StringName(field_name),
@@ -1168,7 +1243,7 @@ func _validate_reference_definitions(report: Dictionary, options: Dictionary) ->
 				"null_reference",
 				null,
 				&"",
-				"引用声明为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_reference", "引用声明为空。"),
 				_make_record_context(null, options)
 			)
 			continue
@@ -1179,7 +1254,7 @@ func _validate_reference_definitions(report: Dictionary, options: Dictionary) ->
 				"invalid_reference",
 				null,
 				&"",
-				"引用声明无效。",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_reference_declaration", "引用声明无效。"),
 				_make_record_context(null, options)
 			)
 			continue
@@ -1192,7 +1267,11 @@ func _validate_reference_definitions(report: Dictionary, options: Dictionary) ->
 				"duplicate_reference_id",
 				null,
 				&"",
-				"引用 ID 重复：%s。" % String(reference_id),
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.duplicate_reference_id",
+					"引用 ID 重复：%s。",
+					[String(reference_id)]
+				),
 				_make_record_context(null, options)
 			)
 		seen_reference_ids[reference_id] = true
@@ -1204,7 +1283,11 @@ func _validate_reference_definitions(report: Dictionary, options: Dictionary) ->
 					"reference_unknown_source_field",
 					null,
 					StringName(field_name),
-					"引用来源字段未声明：%s。" % field_name,
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.unknown_reference_field",
+						"引用来源字段未声明：%s。",
+						[field_name]
+					),
 					_make_field_context(
 						null,
 						StringName(field_name),
@@ -1226,7 +1309,7 @@ func _validate_rule_definitions(report: Dictionary, options: Dictionary) -> void
 				"null_record_validation_rule",
 				null,
 				&"",
-				"记录校验规则为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_record_rule", "记录校验规则为空。"),
 				_make_record_context(null, options)
 			)
 	for rule: GFConfigValidationRule in table_validation_rules:
@@ -1237,7 +1320,7 @@ func _validate_rule_definitions(report: Dictionary, options: Dictionary) -> void
 				"null_table_validation_rule",
 				null,
 				&"",
-				"表校验规则为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_table_rule", "表校验规则为空。"),
 				_make_record_context(null, options)
 			)
 
@@ -1250,7 +1333,8 @@ func _prepare_record_for_validation(
 	record: Dictionary,
 	row_key: Variant,
 	report: Dictionary,
-	options: Dictionary
+	options: Dictionary,
+	session: _ValidationSession = null
 ) -> _PreparedValidationRecord:
 	var prepared: _PreparedValidationRecord = _PreparedValidationRecord.new()
 	if options.has("__gf_config_type_compiler"):
@@ -1261,9 +1345,22 @@ func _prepare_record_for_validation(
 				compiler.get_report()
 			)
 			return prepared
-	if not _validate_element_limits(report, options) or not _validate_element_definitions(report, options):
-		return prepared
-	prepared._columns = columns.duplicate()
+	if (
+		session != null
+		and session._reusable_definitions
+		and not allow_extra_fields
+	):
+		# 严格字段检查会转换非文本键；该转换可能回调项目并修改后续行的声明。
+		for field_key: Variant in record:
+			if not field_key is String and not field_key is StringName:
+				session._reusable_definitions = false
+				break
+	if session != null and session._reusable_definitions:
+		prepared._columns = session._columns
+	else:
+		if not _validate_element_limits(report, options) or not _validate_element_definitions(report, options):
+			return prepared
+		prepared._columns = columns.duplicate()
 	prepared._coerced = coerce_values
 	if not prepared._coerced:
 		prepared._record = record
@@ -1301,7 +1398,7 @@ func _prepare_record_for_validation(
 	var _resized: int = prepared._element_batches.resize(prepared._columns.size())
 	for column_index: int in range(prepared._columns.size()):
 		var column: GFConfigTableColumn = prepared._columns[column_index]
-		if column == null:
+		if column == null or column.element_validation_rules.is_empty():
 			continue
 		var field_key: StringName = column.get_field_key()
 		var value: Variant = record.get(field_key, column.default_value)
@@ -1371,7 +1468,7 @@ func _validate_coerced_element_shapes(
 			"invalid_element_validation_value",
 			row_key,
 			field_key,
-			"元素必须为单层值，不接受集合、对象或可执行引用。",
+			GFDiagnosticMessage.create("config_pipeline.validation.invalid_element", "元素必须为单层值，不接受集合、对象或可执行引用。"),
 			issue_context
 		)
 
@@ -1398,17 +1495,12 @@ func _validate_prepared_record(
 				"null_column",
 				row_key,
 				&"",
-				"字段声明为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_column", "字段声明为空。"),
 				_make_record_context(row_key, options)
 			)
 			continue
 
 		var field_key: StringName = column.get_field_key()
-		var field_context: Dictionary = _make_field_context(
-			row_key,
-			field_key,
-			options
-		)
 		if field_key == &"":
 			_add_issue(
 				report,
@@ -1416,8 +1508,12 @@ func _validate_prepared_record(
 				"empty_field",
 				row_key,
 				&"",
-				"字段名为空。",
-				field_context
+				GFDiagnosticMessage.create("config_pipeline.validation.empty_field", "字段名为空。"),
+				_make_field_context(
+					row_key,
+					field_key,
+					options
+				)
 			)
 			continue
 		declared_fields[field_key] = true
@@ -1428,7 +1524,11 @@ func _validate_prepared_record(
 				"missing_required",
 				row_key,
 				field_key,
-				"缺少必填字段：%s。" % str(field_key),
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.missing_required_field",
+					"缺少必填字段：%s。",
+					[str(field_key)]
+				),
 				_make_value_context(
 					row_key,
 					field_key,
@@ -1451,7 +1551,11 @@ func _validate_prepared_record(
 				"null_value",
 				row_key,
 				field_key,
-				"字段不允许为空：%s。" % str(field_key),
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.null_field_value",
+					"字段不允许为空：%s。",
+					[str(field_key)]
+				),
 				_make_value_context(
 					row_key,
 					field_key,
@@ -1467,7 +1571,11 @@ func _validate_prepared_record(
 				"invalid_type",
 				row_key,
 				field_key,
-				"字段类型不匹配：%s。" % str(field_key),
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.invalid_field_type",
+					"字段类型不匹配：%s。",
+					[str(field_key)]
+				),
 				_make_value_context(
 					row_key,
 					field_key,
@@ -1500,7 +1608,11 @@ func _validate_prepared_record(
 					"extra_field",
 					row_key,
 					field_name,
-					"存在未声明字段：%s。" % str(field_name),
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.undeclared_field",
+						"存在未声明字段：%s。",
+						[str(field_name)]
+					),
 					_make_value_context(
 						row_key,
 						field_name,
@@ -1528,7 +1640,7 @@ func _coerce_record_for_validation(
 	options: Dictionary,
 	validation_columns: Array[GFConfigTableColumn]
 ) -> Dictionary:
-	var result: Dictionary = GFVariantData.as_dictionary(GFVariantData.duplicate_variant(record))
+	var result: Dictionary = GFVariantData.as_dictionary(GFVariantData.duplicate_graph(record))
 	for column: GFConfigTableColumn in validation_columns:
 		if column == null or column.get_field_key() == &"":
 			continue
@@ -1563,10 +1675,10 @@ func _coerce_record_for_validation(
 				"coerce_failed",
 				row_key,
 				field_key,
-				GFVariantData.get_option_string(
-					coerce_result,
-					"message",
-					"字段类型转换失败：%s。" % str(field_key)
+				GFDiagnosticMessage.get_field(coerce_result, "message") if coerce_result.has("message") else GFDiagnosticMessage.create(
+					"config_pipeline.validation.coercion_failed",
+					"字段类型转换失败：%s。",
+					[str(field_key)]
 				),
 				_make_value_context(
 					row_key,
@@ -1611,7 +1723,11 @@ func _validate_unique_id(
 			"duplicate_id",
 			row_key,
 			id_field,
-			"记录 ID 重复：%s。" % str(id_value),
+			GFDiagnosticMessage.create(
+				"config_pipeline.validation.duplicate_record_id",
+				"记录 ID 重复：%s。",
+				[str(id_value)]
+			),
 			_make_field_context(
 				row_key,
 				id_field,
@@ -1636,7 +1752,7 @@ func _validate_index_constraints(rows: Array[Dictionary], report: Dictionary) ->
 				"null_index",
 				null,
 				&"",
-				"索引声明为空。"
+				GFDiagnosticMessage.create("config_pipeline.validation.null_index", "索引声明为空。")
 			)
 			continue
 		if not index.is_valid_definition():
@@ -1646,7 +1762,7 @@ func _validate_index_constraints(rows: Array[Dictionary], report: Dictionary) ->
 				"invalid_index",
 				null,
 				&"",
-				"索引声明无效。"
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_index", "索引声明无效。")
 			)
 			continue
 		for field_name: String in index.field_names:
@@ -1657,7 +1773,11 @@ func _validate_index_constraints(rows: Array[Dictionary], report: Dictionary) ->
 					"index_unknown_field",
 					null,
 					StringName(field_name),
-					"索引字段未声明：%s。" % field_name
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.unknown_index_field",
+						"索引字段未声明：%s。",
+						[field_name]
+					)
 				)
 		if not index.unique:
 			continue
@@ -1675,7 +1795,11 @@ func _validate_index_constraints(rows: Array[Dictionary], report: Dictionary) ->
 					"duplicate_index_key",
 					_get_row_entry_key(row_entry),
 					&"",
-					"唯一索引重复：%s。" % String(index.get_index_id())
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.duplicate_unique_index",
+						"唯一索引重复：%s。",
+						[String(index.get_index_id())]
+					)
 				)
 				continue
 			seen_keys[key] = _get_row_entry_key(row_entry)
@@ -1705,6 +1829,12 @@ func _validate_column_rules(
 	was_prepared: bool = false,
 	prepared_batch: _ElementValidationBatch = null
 ) -> void:
+	if (
+		column.validation_rules.is_empty()
+		and column.element_validation_rules.is_empty()
+		and prepared_batch == null
+	):
+		return
 	var context: Dictionary = _make_field_context(
 		row_key,
 		column.get_field_key(),
@@ -1730,7 +1860,7 @@ func _validate_column_rules(
 				"null_validation_rule",
 				row_key,
 				column.get_field_key(),
-				"字段校验规则为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_field_rule", "字段校验规则为空。"),
 				_make_field_context(
 					row_key,
 					column.get_field_key(),
@@ -1742,7 +1872,7 @@ func _validate_column_rules(
 			report,
 			rule.validate_value(
 				value,
-				GFVariantData.as_dictionary(GFVariantData.duplicate_variant(context))
+				GFVariantData.as_dictionary(GFVariantData.duplicate_graph(context))
 			)
 		)
 	_finalize_report(element_report)
@@ -1773,7 +1903,7 @@ func _validate_element_limits(report: Dictionary, options: Dictionary) -> bool:
 		"invalid_element_validation_limits",
 		null,
 		&"",
-		"元素数或元素规则调用预算超出允许范围。",
+		GFDiagnosticMessage.create("config_pipeline.validation.invalid_element_limits", "元素数或元素规则调用预算超出允许范围。"),
 		_make_record_context(null, options)
 	)
 	return false
@@ -1787,17 +1917,21 @@ func _validate_element_definitions(report: Dictionary, options: Dictionary) -> b
 	var valid: bool = true
 	for column: GFConfigTableColumn in columns:
 		if column != null:
+			var issue: Dictionary = GFConfigElementValidation.get_definition_issue(column.value_type, column.element_validation_rules)
+			if issue.is_empty():
+				continue
 			var context: Dictionary = _make_field_context(
 				null,
 				column.get_field_key(),
 				options
 			)
-			if not _validate_column_element_definition(
+			_add_column_element_definition_issue(
 				column,
 				report,
-				context
-			):
-				valid = false
+				context,
+				issue
+			)
+			valid = false
 	return valid
 
 
@@ -1813,8 +1947,26 @@ func _validate_column_element_definition(
 	var issue: Dictionary = GFConfigElementValidation.get_definition_issue(column.value_type, column.element_validation_rules)
 	if issue.is_empty():
 		return true
+	_add_column_element_definition_issue(
+		column,
+		report,
+		context,
+		issue
+	)
+	return false
+
+
+## 只有定义失败才创建诊断，保留表、字段及来源定位。
+## [br]
+## @api private
+func _add_column_element_definition_issue(
+	column: GFConfigTableColumn,
+	report: Dictionary,
+	context: Dictionary,
+	issue: Dictionary
+) -> void:
 	var issue_kind: String = issue["kind"]
-	var issue_message: String = issue["message"]
+	var issue_message: Variant = GFDiagnosticMessage.get_field(issue, "message")
 	_add_issue(
 		report,
 		"error",
@@ -1824,7 +1976,6 @@ func _validate_column_element_definition(
 		issue_message,
 		context
 	)
-	return false
 
 
 ## 复制选项并复用或创建共享元素规则预算会话。
@@ -1883,7 +2034,7 @@ func _prepare_element_batch(
 			"element_validation_budget_exhausted",
 			context.get("row_key"),
 			column.get_field_key(),
-			"数组字段超过本次剩余元素或规则调用预算，未执行该字段的元素规则。",
+			GFDiagnosticMessage.create("config_pipeline.validation.element_budget_exhausted", "数组字段超过本次剩余元素或规则调用预算，未执行该字段的元素规则。"),
 			issue_context
 		)
 		return null
@@ -1916,7 +2067,7 @@ func _validate_element_batch(
 				"invalid_element_validation_value",
 				context.get("row_key"),
 				GFVariantData.get_option_string_name(context, "field"),
-				"元素必须为单层值，不接受集合、对象或可执行引用。",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_element", "元素必须为单层值，不接受集合、对象或可执行引用。"),
 				element_context
 			)
 			continue
@@ -1925,7 +2076,7 @@ func _validate_element_batch(
 				report,
 				rule.validate_value(
 					value,
-					GFVariantData.as_dictionary(GFVariantData.duplicate_variant(element_context))
+					GFVariantData.as_dictionary(GFVariantData.duplicate_graph(element_context))
 				)
 			)
 
@@ -1956,7 +2107,7 @@ func _validate_record_rules(
 				"null_record_validation_rule",
 				row_key,
 				&"",
-				"记录校验规则为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_record_rule", "记录校验规则为空。"),
 				_make_record_context(row_key, options)
 			)
 			continue
@@ -1986,7 +2137,7 @@ func _validate_table_rules(
 				"null_table_validation_rule",
 				null,
 				&"",
-				"表校验规则为空。",
+				GFDiagnosticMessage.create("config_pipeline.validation.null_table_rule", "表校验规则为空。"),
 				_make_record_context(null, options)
 			)
 			continue
@@ -2021,7 +2172,7 @@ func _add_issue(
 	kind: String,
 	row_key: Variant,
 	field_name: StringName,
-	message: String,
+	message: Variant,
 	context: Dictionary = {}
 ) -> void:
 	_CONFIG_VALIDATION_REPORT.new().add_issue(
@@ -2122,7 +2273,10 @@ func _with_resource_path_validation_session(options: Dictionary) -> Dictionary:
 	var result: Dictionary = options.duplicate(false)
 	var session_value: Variant = GFVariantData.get_option_value(result, _RESOURCE_PATH_VALIDATION_SESSION_KEY)
 	if not _RESOURCE_PATH_VALIDATION_RULE._is_validation_session(session_value):
-		result[_RESOURCE_PATH_VALIDATION_SESSION_KEY] = _RESOURCE_PATH_VALIDATION_RULE._make_validation_session(max_resource_path_checks_per_validation)
+		result[_RESOURCE_PATH_VALIDATION_SESSION_KEY] = _RESOURCE_PATH_VALIDATION_RULE._make_validation_session(
+			max_resource_path_checks_per_validation,
+			GFVariantData.get_option_bool(options, "__gf_require_resource_source_file")
+		)
 	return result
 
 
@@ -2143,9 +2297,9 @@ func _make_value_context(
 		field_name,
 		options
 	)
-	context["value"] = GFVariantData.duplicate_variant(field_value)
-	context["expected_value"] = GFVariantData.duplicate_variant(expected_value)
-	context["actual_value"] = GFVariantData.duplicate_variant(field_value if actual_value == null else actual_value)
+	context["value"] = GFVariantData.duplicate_graph(field_value)
+	context["expected_value"] = GFVariantData.duplicate_graph(expected_value)
+	context["actual_value"] = GFVariantData.duplicate_graph(field_value if actual_value == null else actual_value)
 	return context
 
 
@@ -2155,6 +2309,7 @@ func _make_value_context(
 ## [br]
 func _copy_context_fields(target: Dictionary, source: Dictionary) -> void:
 	for field_name: String in [
+		"include_rule_source",
 		"source",
 		"field_path",
 		"field_segments",
@@ -2174,7 +2329,7 @@ func _copy_context_fields(target: Dictionary, source: Dictionary) -> void:
 		"supported_content_types",
 	]:
 		if source.has(field_name):
-			target[field_name] = GFVariantData.duplicate_variant(source[field_name])
+			target[field_name] = GFVariantData.duplicate_graph(source[field_name])
 
 
 ## 将解析结果中的行号与源位置补入诊断上下文。
@@ -2371,6 +2526,25 @@ static func _values_allow_null(values: Array) -> bool:
 
 
 # --- 内部类 ---
+
+## 单次整表调用内的定义复用资格；不跨调用缓存，也不通过外部 options 注入。
+## [br]
+## @api private
+class _ValidationSession extends RefCounted:
+
+
+	# --- 私有变量 ---
+
+	## 只有无回调的原生标量路径复用此列列表，任何失败行都会撤销资格。
+	## [br]
+	## @api private
+	var _columns: Array[GFConfigTableColumn] = []
+
+	## 定义已在本次入口检查且运行期间没有项目规则可改写它们。
+	## [br]
+	## @api private
+	var _reusable_definitions: bool = false
+
 
 ## 保存一个字段待校验元素与对应规则的内部批次对象。
 ## [br]

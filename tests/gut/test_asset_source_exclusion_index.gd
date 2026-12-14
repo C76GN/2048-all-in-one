@@ -81,8 +81,8 @@ func test_exclusion_index_rejects_invalid_identity() -> void:
 func test_exclusion_index_uses_gf_one_mib_file_budget() -> void:
 	assert_true(
 		AssetSourceExclusionIndex.MAX_INDEX_FILE_BYTES
-		== GFBoundedJsonObjectReader.ABSOLUTE_MAX_BYTES,
-		"源素材排除索引必须收敛到 GF 的 1 MiB JSON 信任边界。"
+		== 1024 * 1024,
+		"源素材排除索引必须收敛到 项目的 1 MiB JSON 信任边界。"
 	)
 
 

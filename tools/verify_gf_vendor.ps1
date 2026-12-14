@@ -139,8 +139,8 @@ function Test-DevelopmentActionsProvenance {
 	if (-not ([string]$Run.name).StartsWith("GF CI|mode=full|", [StringComparison]::Ordinal)) {
 		$Issues.Add("upstream CI run must declare GF mode=full")
 	}
-	if ([string]$Run.head_branch -ne "main") {
-		$Issues.Add("development CI run must target official main")
+	if ([string]$Run.head_branch -ne "develop") {
+		$Issues.Add("development CI run must target official develop")
 	}
 	Test-RequiredSuccessfulJobs `
 		-JobsResponse $JobsResponse `
@@ -479,8 +479,8 @@ if ($channel -eq "stable" -and $sourceRef -ne "refs/tags/$pluginVersion") {
 if ($channel -eq "stable" -and $pluginVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
 	$issues.Add("stable channel framework_version must be a formal SemVer release")
 }
-if ($channel -eq "development" -and $sourceRef -ne "refs/heads/main") {
-	$issues.Add("development channel source_ref must be refs/heads/main")
+if ($channel -eq "development" -and $sourceRef -ne "refs/heads/develop") {
+	$issues.Add("development channel source_ref must be refs/heads/develop")
 }
 if ($sourceCommit -notmatch '^[0-9a-fA-F]{40}$') {
 	$issues.Add("source_commit must be a 40-character Git commit")
@@ -610,9 +610,9 @@ if (-not [string]::IsNullOrWhiteSpace($UpstreamRepositoryPath)) {
 					$issues.Add("stable source_ref does not resolve to source_commit")
 				}
 			} elseif ($channel -eq "development") {
-				& git -C $resolvedUpstream merge-base --is-ancestor $sourceCommit refs/remotes/origin/main 2>$null
+				& git -C $resolvedUpstream merge-base --is-ancestor $sourceCommit refs/remotes/origin/develop 2>$null
 				if ($LASTEXITCODE -ne 0) {
-					$issues.Add("development source_commit is not an ancestor of official main")
+					$issues.Add("development source_commit is not an ancestor of official develop")
 				}
 			}
 

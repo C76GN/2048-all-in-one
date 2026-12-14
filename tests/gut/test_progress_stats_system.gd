@@ -12,6 +12,19 @@ const _RULESET_FINGERPRINT: String = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 # --- 测试用例 ---
 
+func test_result_requires_current_canonical_version() -> void:
+	var result: GameResultRecordedData = _make_result(100, 20, 64, 100)
+	assert_not_null(result)
+	if result == null:
+		return
+	var persisted: Dictionary = result.to_dict()
+	assert_not_null(GameResultRecordedData.from_dict(persisted))
+	persisted[&"canonical_version"] = 1
+	assert_null(GameResultRecordedData.from_dict(persisted))
+	var _removed: bool = persisted.erase(&"canonical_version")
+	assert_null(GameResultRecordedData.from_dict(persisted))
+
+
 func test_device_progress_account_catalog_snapshot_is_strict_and_copy_isolated() -> void:
 	var account_id: String = GFUuid.generate_v7(1_000_000)
 	var descriptors: Array[Dictionary] = [{
@@ -627,6 +640,7 @@ func _create_save_architecture(
 	storage.use_integrity_checksum = true
 
 	await architecture.register_utility(GFStorageUtility, storage)
+	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
 	await architecture.register_utility(
 		GFSaveProfileUtility,
 		GFSaveProfileUtility.new()

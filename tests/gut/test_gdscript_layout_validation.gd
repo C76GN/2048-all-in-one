@@ -26,6 +26,10 @@ const SOURCE_EXCLUDED_ROOTS: Array[String] = [
 	"res://features/asset_library/resources/source_packs",
 ]
 const DYNAMIC_METHOD_DISPATCH_ALLOWLIST: Dictionary = {
+	# 跳过 Tween 时同步触发同一强类型 Callable，不按字符串查找对象方法。
+	"res://features/themes/scripts/ui/tiles/tile.gd": [
+		"on_impact.call()",
+	],
 	"res://app/scripts/game_architecture_installer.gd": [
 		"install_callback.call(",
 	],

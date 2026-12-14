@@ -373,7 +373,6 @@ func request_device_progress_snapshot(
 
 	var batch: GFAsyncBatch = GFAsyncBatch.new()
 	batch.completion_policy = GFAsyncBatch.CompletionPolicy.EACH
-	batch.fail_fast = false
 	var context: Dictionary = {
 		&"request_id": request_id,
 		&"completion": completion,
@@ -398,6 +397,9 @@ func request_device_progress_snapshot(
 			account_id,
 			{&"account_id": account_id}
 		)
+	# 先关闭登记，保证最后一次读取即使同步完成也会发布 settled。
+	if not batch.seal():
+		return completion
 	var timeout_configured: bool = batch.set_timeout(
 		maxf(_device_snapshot_timeout_seconds, 0.001),
 		null,

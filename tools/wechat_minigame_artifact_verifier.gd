@@ -14,7 +14,7 @@ const GAME_DATA_SUBPACKAGE_SOFT_LIMIT_BYTES: int = 18_000_000
 const TOTAL_PACKAGE_SOFT_LIMIT_BYTES: int = 18_000_000
 const EXPORT_REPORT_SCHEMA_VERSION: int = 5
 const ARTIFACT_MANIFEST_SCHEMA_VERSION: int = 1
-const BUILD_IDENTITY_SCHEMA_VERSION: int = 4
+const BUILD_IDENTITY_SCHEMA_VERSION: int = 5
 const INPUT_SNAPSHOT_SCHEMA_VERSION: int = 1
 const REQUIRED_GODOT_VERSION_PREFIX: String = "4.7.2.stable"
 const PACK_RELATIVE_PATH: String = "game_data/2048-all-in-one.bin"
@@ -36,6 +36,9 @@ const _TOOL_IDENTITY_NAMES: PackedStringArray = [
 	"artifact_check",
 	"bounded_json_reader",
 	"path_tools",
+	"utf8",
+	"json_source_parser",
+	"file_operations",
 	"chunk_loader",
 	"startup_coordinator",
 	"wxmemfs_patch",
@@ -46,8 +49,11 @@ const _TOOL_IDENTITY_PATHS: Dictionary = {
 	"export_tool": "tools/export_wechat_minigame_smoke.ps1",
 	"artifact_verifier": "tools/wechat_minigame_artifact_verifier.gd",
 	"artifact_check": "tools/wechat_minigame_artifact_check.gd",
-	"bounded_json_reader": "addons/gf/kernel/core/gf_bounded_json_object_reader.gd",
+	"bounded_json_reader": "addons/gf/kernel/core/gf_json_document_reader.gd",
 	"path_tools": "addons/gf/kernel/core/gf_path_tools.gd",
+	"utf8": "addons/gf/kernel/core/gf_utf8.gd",
+	"json_source_parser": "addons/gf/kernel/core/gf_json_source_parser.gd",
+	"file_operations": "addons/gf/kernel/core/gf_file_operations.gd",
 	"chunk_loader": "tools/wechat_minigame/chunked_file_loader.js",
 	"startup_coordinator": "tools/wechat_minigame/subpackage_startup_coordinator.js",
 	"wxmemfs_patch": "tools/wechat_minigame/wxmemfs_rename_patch.ps1",
@@ -519,10 +525,10 @@ func _profile_from_report_path(report_path: String) -> Dictionary:
 	if report_path.is_empty():
 		return _profile_for_scope(PROFILE_SCOPE_SMOKE)
 	var normalized_report_path: String = _normalize_root(report_path)
-	var read_report: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var read_report: Dictionary = GFJsonDocumentReader.read_file(
 		normalized_report_path,
-		_REPORT_JSON_MAX_BYTES,
-		_REPORT_JSON_MAX_DEPTH
+		GFJsonDocumentReader.Root.OBJECT,
+		{"max_bytes": _REPORT_JSON_MAX_BYTES, "max_depth": _REPORT_JSON_MAX_DEPTH}
 	)
 	if not _boolean_value(read_report.get("ok")):
 		return _profile_for_scope(PROFILE_SCOPE_SMOKE)
@@ -999,10 +1005,10 @@ func _read_json_dictionary(
 	max_bytes: int = _CONFIG_JSON_MAX_BYTES,
 	max_depth: int = _CONFIG_JSON_MAX_DEPTH
 ) -> Dictionary:
-	var read_report: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var read_report: Dictionary = GFJsonDocumentReader.read_file(
 		path,
-		max_bytes,
-		max_depth
+		GFJsonDocumentReader.Root.OBJECT,
+		{"max_bytes": max_bytes, "max_depth": max_depth}
 	)
 	if _boolean_value(read_report.get("ok")):
 		return _dictionary_value(read_report.get("data"))
@@ -1043,10 +1049,10 @@ func _validate_report_binding(
 	if not FileAccess.file_exists(report_path):
 		_add_issue(issues, "export_report_missing:%s" % report_path)
 		return
-	var report_read: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var report_read: Dictionary = GFJsonDocumentReader.read_file(
 		report_path,
-		_REPORT_JSON_MAX_BYTES,
-		_REPORT_JSON_MAX_DEPTH
+		GFJsonDocumentReader.Root.OBJECT,
+		{"max_bytes": _REPORT_JSON_MAX_BYTES, "max_depth": _REPORT_JSON_MAX_DEPTH}
 	)
 	if not _boolean_value(report_read.get("ok")):
 		_add_issue(issues, "export_report_invalid_json:%s" % (
@@ -1974,10 +1980,10 @@ func _required_profile_codepoints(
 
 
 func _validate_packed_release_font_manifest(issues: PackedStringArray) -> void:
-	var read_report: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var read_report: Dictionary = GFJsonDocumentReader.read_file(
 		_RELEASE_COVERAGE_MANIFEST_PATH,
-		_FONT_MANIFEST_JSON_MAX_BYTES,
-		_FONT_MANIFEST_JSON_MAX_DEPTH
+		GFJsonDocumentReader.Root.OBJECT,
+		{"max_bytes": _FONT_MANIFEST_JSON_MAX_BYTES, "max_depth": _FONT_MANIFEST_JSON_MAX_DEPTH}
 	)
 	if not _boolean_value(read_report.get("ok")):
 		_add_issue(issues, "pack_release_font_manifest_invalid:%s" % (

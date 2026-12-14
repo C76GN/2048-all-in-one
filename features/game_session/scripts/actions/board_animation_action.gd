@@ -50,9 +50,14 @@ func configure_primary_feedback_trace(
 	_primary_feedback_attempt_id = attempt_id
 
 
-func execute() -> Variant:
+func execute() -> GFActionExecution:
+	var execution: GFActionExecution = _begin_execution()
+	if not execution.is_pending():
+		return execution
 	if not is_instance_valid(_game_board) or _instructions.is_empty():
-		return null
+		_confirm_success()
+		return execution
+	execution.cancel_on_tree_exit(_game_board)
 
 	_pending_consumed_tiles.clear()
 	_play_turn_feedback()
@@ -194,7 +199,8 @@ func execute() -> Variant:
 
 	if visible_feedback_state_committed:
 		_notify_primary_feedback_state_committed()
-	return _wait_for_tweens(tweens, _game_board)
+	_track_tweens(tweens, _game_board)
+	return execution
 
 
 func cancel() -> void:

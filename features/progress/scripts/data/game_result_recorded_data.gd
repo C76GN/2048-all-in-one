@@ -8,7 +8,7 @@ extends RefCounted
 
 # --- 常量 ---
 
-const SCHEMA_VERSION: int = 2
+const SCHEMA_VERSION: int = 3
 
 
 # --- 公共变量 ---
@@ -198,6 +198,7 @@ static func is_leaderboard_identity_valid(identity: Dictionary) -> bool:
 func to_dict() -> Dictionary:
 	return {
 		&"schema_version": SCHEMA_VERSION,
+		&"canonical_version": GFDeterministicVariantSerializer.CANONICAL_VERSION,
 		&"result_hash": result_hash,
 		&"mode_id": String(mode_id),
 		&"board_key": board_key,
@@ -249,7 +250,10 @@ func _calculate_result_hash() -> String:
 
 static func _has_strict_shape(data: Dictionary) -> bool:
 	return (
-		data.size() == 16
+		data.size() == 17
+		and GFVariantData.get_option_value(data, &"canonical_version") is int
+		and GFVariantData.get_option_int(data, &"canonical_version")
+		== GFDeterministicVariantSerializer.CANONICAL_VERSION
 		and GFVariantData.get_option_value(data, &"schema_version") is int
 		and GFVariantData.get_option_value(data, &"result_hash") is String
 		and GFVariantData.get_option_value(data, &"mode_id") is String

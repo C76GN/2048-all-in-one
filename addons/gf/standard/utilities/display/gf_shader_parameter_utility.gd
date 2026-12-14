@@ -191,7 +191,7 @@ func apply_parameters(
 			continue
 		material.set_shader_parameter(
 			parameter_name,
-			GFVariantData.duplicate_variant(value) if copy_values else value
+			GFVariantData.duplicate_graph(value) if copy_values else value
 		)
 		applied_count += 1
 	return applied_count
@@ -531,17 +531,17 @@ func get_global_parameter_declaration_names() -> Array[StringName]:
 	return names
 
 
-## 检查当前会话是否已通过本工具注册指定 live 全局 shader 参数。
+## 查询参数是否位于全局参数名称列表中。
 ## [br]
 ## @api public
 ## [br]
-## @since 8.0.0
+## @since unreleased
 ## [br]
-## @param parameter_name: 全局 shader uniform 参数名。
+## @param parameter_name: 全局着色器参数名。
 ## [br]
-## @return: live 参数存在时返回 true。
+## @return 已在项目声明或当前会话注册时返回 true。
 func has_global_parameter(parameter_name: StringName) -> bool:
-	return has_global_parameter_live(parameter_name)
+	return has_global_parameter_live(parameter_name) or has_global_parameter_declaration(parameter_name)
 
 
 ## 检查当前会话是否已通过本工具注册指定 live 全局 shader 参数。
@@ -723,7 +723,7 @@ func _ensure_global_parameter_internal(
 		"copy_values",
 		true
 	)
-	var parameter_value: Variant = GFVariantData.duplicate_variant(default_value) if copy_values else default_value
+	var parameter_value: Variant = GFVariantData.duplicate_graph(default_value) if copy_values else default_value
 	var register_live_parameter: bool = GFVariantData.get_option_bool(
 		options,
 		"register_live_parameter",
@@ -954,7 +954,7 @@ func _build_project_shader_global_definition(
 	if setting_type.is_empty():
 		return {}
 
-	return { "type": setting_type, "value": GFVariantData.duplicate_variant(default_value), }
+	return { "type": setting_type, "value": GFVariantData.duplicate_graph(default_value), }
 
 
 ## 根据参数名生成 shader_globals/ 下的固定设置路径。

@@ -5,8 +5,8 @@ extends Resource
 
 # --- 常量 ---
 
-## v3 的三个摘要均使用 GFDeterministicVariantSerializer typed-marker 编码。
-const SCHEMA_VERSION: int = 3
+## v4 为三个摘要记录 GF canonical v2 编码版本。
+const SCHEMA_VERSION: int = 4
 
 
 # --- 导出变量 ---
@@ -30,6 +30,7 @@ const SCHEMA_VERSION: int = 3
 func to_dict() -> Dictionary:
 	return {
 		&"schema_version": SCHEMA_VERSION,
+		&"canonical_version": GFDeterministicVariantSerializer.CANONICAL_VERSION,
 		&"step_index": step_index,
 		&"state_checksum": state_checksum,
 		&"board_checksum": board_checksum,
@@ -61,7 +62,7 @@ func is_valid_checkpoint() -> bool:
 
 
 ## 从当前严格 schema 的持久化字典恢复回放校验点。
-## @param data: schema v3 的完整 checkpoint 字典。
+## @param data: schema v4 的完整 checkpoint 字典。
 static func from_dict(data: Dictionary) -> ReplayCheckpoint:
 	if not _has_current_shape(data):
 		return null
@@ -94,7 +95,10 @@ static func from_dict(data: Dictionary) -> ReplayCheckpoint:
 
 static func _has_current_shape(data: Dictionary) -> bool:
 	return (
-		data.size() == 13
+		data.size() == 14
+		and GFVariantData.get_option_value(data, &"canonical_version") is int
+		and GFVariantData.get_option_int(data, &"canonical_version")
+		== GFDeterministicVariantSerializer.CANONICAL_VERSION
 		and GFVariantData.get_option_int(data, &"schema_version", 0) == SCHEMA_VERSION
 		and GFVariantData.get_option_value(data, &"step_index") is int
 		and GFVariantData.get_option_value(data, &"state_checksum") is String

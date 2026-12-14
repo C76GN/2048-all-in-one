@@ -46,7 +46,7 @@ func _init() -> void:
 func describe() -> Dictionary:
 	var result: Dictionary = super.describe()
 	result["use_type_default"] = use_type_default
-	result["default_value"] = GFVariantData.duplicate_variant(default_value)
+	result["default_value"] = GFVariantData.duplicate_graph(default_value)
 	return result
 
 
@@ -93,7 +93,7 @@ func _validate_value(
 				compared_default
 			),
 			"default_value_not_allowed",
-			"值不能等于默认值。"
+			GFDiagnosticMessage.create("config_pipeline.the_value_must_differ_from_the_default", "值不能等于默认值。")
 		)
 
 
@@ -143,7 +143,7 @@ func _make_issue_context(
 	compared_default: Variant
 ) -> Dictionary:
 	var issue_context: Dictionary = context.duplicate(true)
-	issue_context["value"] = GFVariantData.duplicate_variant(value)
-	issue_context["actual_value"] = GFVariantData.duplicate_variant(value)
+	issue_context["value"] = GFVariantData.duplicate_graph(value)
+	issue_context["actual_value"] = GFVariantData.duplicate_graph(value)
 	issue_context["expected_value"] = "not %s" % var_to_str(compared_default)
 	return issue_context

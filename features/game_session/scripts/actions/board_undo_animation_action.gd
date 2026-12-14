@@ -1,7 +1,7 @@
 ## BoardUndoAnimationAction: 封装棋盘撤回时的反向过渡动画。
 ##
 ## 根据前置滑动记录的反向映射表，将棋盘上的方块反向“退回”到原先的位置，
-## execute() 返回等待信号，覆盖异步节点借用与反向 Tween 的完整生命周期。
+## execute() 返回一次性执行句柄，覆盖异步节点借用与反向 Tween 的完整生命周期。
 class_name BoardUndoAnimationAction
 extends BoardTweenBatchAction
 
@@ -24,15 +24,18 @@ func _init(snapshot: Dictionary, reverse_target_map: Dictionary, game_board: Gam
 
 # --- 公共方法 ---
 
-func execute() -> Variant:
+func execute() -> GFActionExecution:
+	var execution: GFActionExecution = _begin_execution()
+	if not execution.is_pending():
+		return execution
 	if not is_instance_valid(_game_board):
-		return null
-	_reset_completion_state()
+		_confirm_cancelled()
+		return execution
 	_preparation_generation += 1
 	_wait_guard_node = _game_board
-	# execute 保持 GF 的同步 Signal 协议；真正借用在队列开始等待后启动。
+	execution.cancel_on_tree_exit(_game_board)
 	_prepare_restore_async.call_deferred(_preparation_generation)
-	return _action_completed
+	return execution
 
 
 func cancel() -> void:
@@ -54,7 +57,10 @@ func finish() -> void:
 # --- 私有/辅助方法 ---
 
 func _prepare_restore_async(generation: int) -> void:
-	if generation != _preparation_generation or not is_instance_valid(_game_board):
+	if generation != _preparation_generation:
+		return
+	if not is_instance_valid(_game_board):
+		_confirm_cancelled()
 		return
 	var tweens: Array[Tween] = await _game_board.restore_from_snapshot_with_reverse_animation(
 		_snapshot,
@@ -67,9 +73,7 @@ func _prepare_restore_async(generation: int) -> void:
 			if is_instance_valid(tween) and tween.is_valid():
 				tween.kill()
 		return
-	var wait_result: Variant = _wait_for_tweens(tweens, _game_board)
-	if not wait_result is Signal:
-		_emit_completed_once()
+	_track_tweens(tweens, _game_board)
 
 
 func _defer_visible_region_sync() -> void:

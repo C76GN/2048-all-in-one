@@ -314,4 +314,4 @@ func _normalize_ruleset_value(value: Variant, visited_resources: Dictionary) -> 
 			)
 		return normalized_dictionary
 
-	return GFVariantData.duplicate_variant(value, true, false)
+	return GFVariantData.duplicate_variant(value)

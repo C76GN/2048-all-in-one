@@ -444,13 +444,15 @@ func test_worker_checks_file_length_before_reading_oversized_wav() -> void:
 	file.close()
 
 	var worker: RefCounted = _LOAD_WORKER_SCRIPT.new()
-	var result: Dictionary = GFVariantData.as_dictionary(worker.call("run", {
+	var capture: Dictionary = GFDataSnapshot.capture({
 		"path": track_path,
 		"resource_key": _TRACK_A,
 		"generation": 7,
 		"max_bytes": 64,
 		"type_hint": GameBackgroundMusicUtility.LEGACY_RESOURCE_TYPE_HINT,
-	}))
+	})
+	assert_true(GFVariantData.get_option_bool(capture, "ok"))
+	var result: Dictionary = GFVariantData.as_dictionary(worker.call("run", capture["snapshot"]))
 	assert_false(
 		GFVariantData.get_option_bool(result, "loaded", true),
 		"worker 应在读取 payload 前拒绝超限文件。"
@@ -905,23 +907,26 @@ class _FakeAudioUtility extends GFAudioUtility:
 
 class _FakeBackgroundWorkUtility extends GFBackgroundWorkUtility:
 	var _pending_task: GFBackgroundWorkTask = null
+	var _pending_input: GFDataSnapshot
 
 
 	func init() -> void:
 		_pending_task = null
+		_pending_input = null
 
 
 	func dispose() -> void:
 		_pending_task = null
+		_pending_input = null
 
 
 	## @param worker: 后台读取 Callable。
-	## @param input_data: 传给 worker 的纯数据。
+	## @param input_snapshot: 传给 worker 的纯数据快照。
 	## @param apply_callback: 主线程应用 Callable。
 	## @param options: 任务 ID、优先级和 metadata。
 	func submit_io_work(
 		worker: Callable,
-		input_data: Variant = null,
+		input_snapshot: GFDataSnapshot,
 		apply_callback: Callable = Callable(),
 		options: Dictionary = {}
 	) -> GFBackgroundWorkTask:
@@ -933,7 +938,7 @@ class _FakeBackgroundWorkUtility extends GFBackgroundWorkUtility:
 			&"fake-background-music-load"
 		)
 		task.status = GFBackgroundWorkTask.Status.QUEUED
-		task.input_data = GFVariantData.duplicate_variant(input_data)
+		_pending_input = input_snapshot
 		task.set_internal_callbacks(worker, apply_callback)
 		_pending_task = task
 		return task
@@ -946,6 +951,7 @@ class _FakeBackgroundWorkUtility extends GFBackgroundWorkUtility:
 		_pending_task.status = GFBackgroundWorkTask.Status.CANCELLED
 		work_cancelled.emit(_pending_task)
 		_pending_task = null
+		_pending_input = null
 		return true
 
 
@@ -958,8 +964,10 @@ class _FakeBackgroundWorkUtility extends GFBackgroundWorkUtility:
 		if _pending_task == null:
 			return
 		var task: GFBackgroundWorkTask = _pending_task
+		var copy: Dictionary = _pending_input.copy_value()
 		_pending_task = null
-		var payload: Dictionary = GFVariantData.as_dictionary(task.input_data)
+		_pending_input = null
+		var payload: Dictionary = GFVariantData.get_option_dictionary(copy, "value")
 		task.status = GFBackgroundWorkTask.Status.APPLYING
 		task.result = {
 			"loaded": true,

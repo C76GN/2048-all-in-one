@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "1.10.0",
+  "catalog_version": "1.13.0",
   "recipes": [
     {
       "id": "project-feature",
@@ -45,6 +45,26 @@
       "avoid": ["Fire-and-forget work with hidden failure", "Awaiting a signal whose emitter can disappear"]
     },
     {
+      "id": "pure-data-cpu-job",
+      "title": "Run a CPU job and apply its result on the main thread",
+      "package_requirements": {"all_of": ["gf.standard.assets", "gf.standard.base"], "any_of": []},
+      "primary_classes": ["GFBackgroundWorkUtility", "GFBackgroundWorkTask", "GFBackgroundWorkContext"],
+      "required_api_members": [
+        {"class_name": "GFBackgroundWorkUtility", "members": ["submit_cpu_work", "cancel_work"]},
+        {"class_name": "GFDataSnapshot", "members": ["capture", "copy_value"]},
+        {"class_name": "GFBackgroundWorkContext", "members": ["is_cancel_requested"]},
+        {"class_name": "GFBackgroundWorkTask", "members": ["work_id", "result"]}
+      ],
+      "steps": [
+        "Choose the scene or system that owns the request. Give each replacement request a new generation and record it at submission. Capture stable pure data with captured = GFDataSnapshot.capture(input) and check captured.ok before using captured.snapshot.",
+        "Call submit_cpu_work(worker, captured.snapshot, apply_callback, options) on the project's GFBackgroundWorkUtility. Keep the returned GFBackgroundWorkTask with its owner and handle immediate submission failure.",
+        "Run a bounded calculation on the read-only snapshot and return plain data. A worker that needs mutable input calls copy_value() and checks the result before editing its private copy.",
+        "When the request is superseded or its owner exits, call cancel_work(task.work_id). For cooperative cancellation, set pass_cancellation_context to true and give the worker exactly two arguments (snapshot, context). Poll context.is_cancel_requested() between bounded steps and return promptly. GF joins a running worker before releasing its input and suppresses the cancelled task's pending apply callback.",
+        "In the main-thread apply_callback(task), write task.result only if the owner is still valid and the request generation is current. If several results affect ordered gameplay, stage them by project sequence and commit them in that order."
+      ],
+      "avoid": ["Capturing a live Node, Resource, or mutable project state in the worker", "Relying on cancellation to interrupt a blocking call"]
+    },
+    {
       "id": "bounded-runtime-work",
       "title": "Bound runtime work and object reuse",
       "package_requirements": {"all_of": ["gf.standard.base"], "any_of": []},
@@ -82,11 +102,26 @@
       "steps": [
         "Keep business schema in project-owned source and schema files.",
         "Use Reader, Layout, Validation, Target, and Commit stages as separate concerns.",
-        "Inspect the versioned IR before materialization when adding custom targets.",
+        "Inspect the versioned IR, explicit consumer field permissions, and declared reference closure before materialization; never infer dependencies from nonempty data.",
+        "Keep stable-ID registration project-owned and explicit; preserve tombstones, preview without allocation, and commit registry changes with the artifact transaction.",
         "Fail closed on duplicate identities, invalid references, and partial commits.",
-        "Verify freshness fingerprints and rollback."
+        "Compare against an explicit baseline, submit the preview input digest, and reject changed author inputs before commit; verify freshness fingerprints and rollback."
       ],
       "avoid": ["Project columns hardcoded into GF stages", "Writing outputs before all semantic validation passes"]
+    },
+    {
+      "id": "config-runtime-publication",
+      "title": "Publish a validated configuration snapshot",
+      "package_requirements": {"all_of": ["gf.standard.config"], "any_of": []},
+      "primary_classes": ["GFConfigSnapshot", "GFResourceConfigProvider", "GFConfigProviderAdapter"],
+      "steps": [
+        "Declare table identities, schema, indexes, reference closure, and content version outside GF.",
+        "For generated objects, supply an explicit catalog, loader, record enumeration, and projection; prepare the requested dependency closure before querying.",
+        "Prepare a complete or incremental candidate and publish it only against its captured generation; failed validation leaves the active snapshot intact.",
+        "Keep one snapshot throughout a business decision, query isolated rows, and record its digest and coverage in reproducible diagnostics.",
+        "Measure preparation cost and simultaneous snapshot memory separately from query latency; schedule preparation at an explicit loading boundary."
+      ],
+      "avoid": ["Loading tables implicitly from a query", "Mutating active tables", "Treating shared Resource identity as immutable asset content"]
     },
     {
       "id": "analytics-schema-outbox",
@@ -98,7 +133,7 @@
         "Register the exact GFAnalyticsEventSchema before producers call track_versioned, and treat missing or invalid versions as rejected events.",
         "Add a new explicit schema version for contract changes; do not silently migrate, reinterpret, or select the latest version.",
         "Create a dedicated GFRequestOutboxUtility with its own storage path, retention, replay filter, transport callback, and account or consent lifecycle.",
-        "Configure GFAnalyticsOutboxAdapter and attach enqueue_payload as the analytics transport callback; this adapter accepts a batch only after enqueue_with_report reports durable persistence.",
+        "Configure GFAnalyticsOutboxAdapter and attach enqueue_payload as the analytics transport callback; this adapter accepts a batch only after enqueue reports durable persistence.",
         "Treat delivery as at-least-once, forward the stable idempotency key, and require the server to validate schema, identity, authorization, size, and duplicates.",
         "Test invalid properties, unknown versions, persistence failure, restart recovery, duplicate delivery, account changes, consent withdrawal, and expired authentication."
       ],
@@ -122,10 +157,12 @@
       "id": "save-profile",
       "title": "Coordinate a transactional save profile",
       "package_requirements": {"all_of": ["gf.extension.save"], "any_of": []},
-      "primary_classes": ["GFSaveProfileUtility", "GFSaveSectionProvider", "GFSaveRecoveryPolicy"],
+      "primary_classes": ["GFSaveProfileUtility", "GFSaveSectionProvider", "GFSaveRecoveryPolicy", "GFSavePayloadPolicy", "GFSaveProfileTransactionCoordinator"],
       "steps": [
         "Define one stable section provider per independently owned data boundary and keep section payloads business-owned.",
         "Register the profile, providers, complete migration chain, recovery policy, and explicit storage backend before the first operation.",
+        "Keep the document envelope strict; declare exact preserved section IDs and payload field or stable-identity collection policies. Retained data is isolated from runtime state and explicit deletion travels with the transaction.",
+        "After transaction admission, read current state and configuration, validate the project intent, and persist its business deduplication ID with the mutation; only confirmed persistence authorizes success feedback.",
         "Observe the typed operation result for success, validation failure, cancellation, rollback failure, and recovery outcome.",
         "Use generation coalescing for repeated requests and a flush barrier before shutdown, account switch, or destructive navigation.",
         "Fault-inject interrupted writes, corrupt and future versions, provider failure, migration gaps, rollback failure, and late completion."
@@ -155,15 +192,30 @@
       "id": "platform-storage-adapter",
       "title": "Adapt cloud or platform storage",
       "package_requirements": {"all_of": ["gf.standard.storage"], "any_of": []},
-      "primary_classes": ["GFStorageBackend", "GFStorageSyncUtility", "GFAsyncCompletion"],
+      "primary_classes": ["GFStorageSyncUtility", "GFStorageSyncTransport", "GFStorageSyncJournal", "GFStorageSyncRequest", "GFStorageTransfer"],
       "steps": [
-        "Implement provider calls behind GFStorageBackend or a project-owned equivalent.",
-        "Normalize keys, revisions, availability, errors, and cancellation.",
-        "Declare conflict and offline policy in project code.",
+        "Use GFStorageTransfer for ordinary backend copies and backups; it has no cross-backend atomicity or concurrent-write protection.",
+        "For versioned synchronization, implement GFStorageSyncTransport read, conditional commit, and operation-ID probe plus a durable GFStorageSyncJournal.",
+        "Freeze namespace, key, operation ID, local generation, and candidate data. Compare opaque revisions only for equality and keep conflict resolution explicit.",
+        "Persist intent before dispatch and persist the confirmed outcome before success; cancellation after dispatch may leave the result unknown. Recover by probing the original operation ID instead of resending.",
         "Keep credentials and account data outside logs and feedback drafts.",
         "Test stale revisions, partial failures, quota, offline recovery, and retries."
       ],
       "avoid": ["Cloud policy embedded in generic storage", "Last-write-wins without an explicit project decision"]
+    },
+    {
+      "id": "save-profile-sync",
+      "title": "Synchronize a complete save profile",
+      "package_requirements": {"all_of": ["gf.extension.save"], "any_of": []},
+      "primary_classes": ["GFSaveSyncUtility", "GFSaveProfileUtility", "GFSaveProfileTransactionCoordinator"],
+      "steps": [
+        "Open an explicit account and profile session using the project transport and a bounded upload projection that excludes local checkpoint and private fields.",
+        "Start from a physically confirmed local document. Reuse the profile coordinator for durable intent and acknowledgement; network waiting does not own the business transaction lock.",
+        "Confirm only the uploaded generation, recheck generation before applying remote state, and reject late responses after account or profile ownership changes.",
+        "Reconcile unknown local writes through the profile transaction result, then probe unresolved remote intent using its original operation ID.",
+        "Test restart recovery, concurrent local mutation, stale revision, checkpoint failure, projection failure, and account switching; budget two local durable writes for a normal upload."
+      ],
+      "avoid": ["Synchronizing slot data and metadata as unrelated files", "Treating retention permission as upload authorization", "Marking newer local changes synchronized by an older response"]
     },
     {
       "id": "provider-backend",
@@ -309,7 +361,8 @@
         "Translate eligible package records into owner-scoped asset catalog providers without leaking physical roots into gameplay code.",
         "Mount providers into GFAssetCatalogRuntime with explicit owner, priority, collision policy, and teardown.",
         "Resolve stable resource keys from the runtime catalog before acquiring assets through the normal asset ownership lifecycle.",
-        "Test missing content, duplicate keys, priority ties, provider removal, stale mounts, dependency cycles, and owner disposal."
+        "Test missing content, duplicate keys, priority ties, provider removal, stale mounts, dependency cycles, and owner disposal.",
+        "For author rules, verify the source, grant named inputs to an owner-scoped interpreter, enforce supported instruction and allocation budgets in its adapter, validate all candidate outputs and publish together. On failure retain the last committed state. Drain the session and release the interpreter on close."
       ],
       "avoid": ["Download URLs embedded in runtime content records", "Gameplay rules keyed to physical file paths", "Global mounts without a lifecycle owner"]
     },
@@ -446,10 +499,12 @@
       "id": "ui-route-operation",
       "title": "Execute an asynchronous UI route transition",
       "package_requirements": {"all_of": ["gf.standard.ui.navigation"], "any_of": []},
-      "primary_classes": ["GFUIRouterUtility", "GFUIRouteOperation", "GFUIRouteResult", "GFUIRoutePreloadUtility"],
+      "primary_classes": ["GFUIRouterUtility", "GFUIRouteOperation", "GFUIRouteResult", "GFUIRoutePreloadUtility", "GFUINavigationTarget", "GFUINavigationResolver", "GFUILoadingUtility"],
       "steps": [
         "Resolve the route and build its bounded preload plan before mutating the visible stack.",
         "Choose an explicit preload policy and preserve the current screen until route commit is possible.",
+        "Ordinary opens complete at panel commit. Only explicit navigation target and resolver pairs wait for content readiness and semantic positioning under the same request identity and finite deadline.",
+        "Hold an owner-bound loading lease for the complete user operation; release it at business completion, while the loading utility independently handles display delay and minimum visibility.",
         "Await the route operation and branch on its typed terminal result instead of inferring success from signals or node presence.",
         "Let the project navigation owner reject stale or superseded results, own focus and back policy, and release preloaded assets at its lifecycle boundary.",
         "Test duplicate requests, stale completion, invalid routes, preload failure, transition failure, cancellation, and back-stack invariants."
@@ -491,6 +546,42 @@
         "Test empty history, capacity trimming, skipped recording, failed synchronous and asynchronous undo and redo transitions, lifecycle disposal, serialization, and restoration."
       ],
       "avoid": ["Recording a command before execution completes", "Using history serialization as authoritative save data without a project compatibility contract", "Undo logic that can leave partially restored domain state"]
+    },
+    {
+      "id": "typed-batch-publication",
+      "title": "Publish bounded typed numeric columns",
+      "package_requirements": {"all_of": ["gf.extension.data_batch"], "any_of": []},
+      "primary_classes": ["GFDataBatchSchema", "GFDataBatchPublication", "GFDataBatchSnapshot", "GFDataBatchRowMatch"],
+      "required_api_members": [
+        {
+          "class_name": "GFDataBatchSchema",
+          "members": ["create", "find_column", "get_column_type", "get_bytes_per_row"]
+        },
+        {
+          "class_name": "GFDataBatchPublication",
+          "members": ["create", "publish_copy", "publish_transfer", "publish_gather_copy", "get_current", "is_current", "close", "get_last_failure", "get_debug_snapshot"]
+        },
+        {
+          "class_name": "GFDataBatchSnapshot",
+          "members": ["get_count", "get_capacity", "get_producer_id", "get_producer_generation", "get_publication_sequence", "get_structural_revision", "get_value_revision", "copy_int32_column", "copy_int64_column", "borrow_int32_column", "borrow_int64_column"]
+        },
+        {
+          "class_name": "GFDataBatchRowMatch",
+          "members": ["match_ids", "error", "previous_rows"]
+        }
+      ],
+      "steps": [
+        "Enable the bundled gf.data_batch extension locally. Construct a project-owned GFDataBatchSchema with stable names, a positive version, and explicit INT32 or INT64 types; bind consumer column indices once and verify their types.",
+        "Create one GFDataBatchPublication for an explicit producer identity and positive generation, with finite row and PackedArray payload limits. Budget for both its current batch and the next candidate; account for external historical snapshots and consumer copies separately.",
+        "Pass exactly the declared column names as StringName or equal String keys, with matching PackedArray types and a common capacity. Treat count as the valid prefix. Keep both revisions nonnegative and nondecreasing, advance at least one on every later publication, and advance structural_revision whenever count, capacity, row identity, or ordering changes.",
+        "Use publish_copy when the producer retains writable inputs. Use publish_transfer only when the caller can retire every PackedArray alias after success; success clears the supplied writable Dictionary, while rejection must preserve both the input and the previous current snapshot.",
+        "For a selected view, use publish_gather_copy with PackedInt32Array row indices within the source valid prefix; it copies only selected rows and preserves order and duplicates. Both source capacity and selected count must respect max_rows. Keep entity selection, row meaning, and rendering policy in project code.",
+        "To align snapshots, pass each Int64 identity column and its valid count to GFDataBatchRowMatch.match_ids. Check error before reading previous_rows. A row of -1 identifies a new ID. Handle those rows before gathering matched pairs.",
+        "Read the current GFDataBatchSnapshot after an OK result, or inspect get_last_failure after rejection, including a detected allocation failure after budget admission. Copy columns before modifying them, or borrow columns only under a cooperative read-only contract, and iterate only get_count rows. Snapshot retention across publications is explicit caller ownership; get_debug_snapshot reports owner payload work, not total process memory.",
+        "Use is_current on the owning publication when accepting asynchronous work; producer identity, generation, and publication sequence describe identity without relying on a frame or tick. Close the publication when its producer ends; retained snapshots remain readable.",
+        "Test type and shape rejection, count versus capacity, exact and exceeded payload budgets, copy isolation, transfer success and non-consuming failure, gathered order, retained history, and closed-owner publication. Serialize access on the project-owned execution context; this API does not supply thread synchronization."
+      ],
+      "avoid": ["Per-row Dictionaries or repeated column-name lookup in hot loops", "Mutating borrowed PackedArrays or retaining writable aliases after successful transfer", "Treating transfer as a Godot native move or borrow as enforced immutability", "Using tick alone as snapshot identity", "Counting external retained snapshots inside the publication owner's payload guarantee", "Adding an ECS, global World, automatic history, or an implicit thread scheduler to the batch boundary"]
     },
     {
       "id": "diagnostic-contribution",
@@ -629,7 +720,7 @@
       "required_api_members": [
         {
           "class_name": "GFQuestUtility",
-          "members": ["define_quest", "emit_quest_event", "get_quest_report"]
+          "members": ["define_quest", "emit_quest_event", "get_quest_report", "export_snapshot", "restore_snapshot"]
         },
         {
           "class_name": "GFSaveSectionProvider",
@@ -641,14 +732,14 @@
         },
         {
           "class_name": "GFRequestOutboxUtility",
-          "members": ["enqueue_with_report"]
+          "members": ["enqueue"]
         }
       ],
       "steps": [
         "Define immutable StringName achievement IDs and explicit rename, deletion, unknown-ID, and schema migration policy; never use display text, array order, or file order as identity.",
-        "Register project-owned definitions in GFQuestUtility and keep hidden text, descriptions, icons, rewards, and notification presentation outside the generic runtime.",
+        "Register versioned GFQuestDefinition values with explicit history, since-acceptance, or current metric semantics and automatic, manual, or external completion; keep rewards and presentation outside GFQuestUtility.",
         "Own one versioned GFSaveSectionProvider for achievement progress, persist only bounded data, and treat Save Profile success as the sole evidence that local state is durable.",
-        "Hydrate a fresh quest utility during bootstrap before notification, reward, and platform-sync observers are connected; current GFQuestUtility has no snapshot import API, so do not replay saved progress through an already-observed runtime.",
+        "Persist export_snapshot and restore it atomically with restore_snapshot after definitions are registered; restore emits no progress or reward events and preserves accepted definition versions. Reconnect project-owned metric queries and conditions separately.",
         "For runtime profile switching, keep the persistent project model authoritative and rebuild the quest utility and its subscriptions instead of mutating private quest state.",
         "Translate platform IDs and results only in a project-owned GFPlatformAdapter, enqueue idempotent synchronization requests in a dedicated GFRequestOutboxUtility, and keep local persistence and remote acknowledgement as independent terminal states.",
         "Test normal and cumulative progress, duplicate completion, callback reentry, save failure, old-schema migration, unknown and renamed IDs, offline retry, duplicate platform delivery, bootstrap hydration, and profile replacement."
@@ -673,12 +764,13 @@
       "id": "spatial-policy",
       "title": "Apply spatial or physics mechanisms",
       "package_requirements": {"all_of": [], "any_of": [["gf.standard.spatial", "gf.standard.spatial.canvas", "gf.extension.physics", "gf.extension.camera"]]},
-      "primary_classes": ["GFSpatialQueryIndex2D", "GFGridPathMath2D", "GFGridVisibilityMath2D", "GFSpatialCanvas2D", "GFSpatialCanvasInputPolicy", "GFBuoyancyField3D", "GFCameraOrbitRig3D"],
+      "primary_classes": ["GFSpatialQueryIndex2D", "GFGridPathMath2D", "GFGridVisibilityMath2D", "GFSegmentVisibility2D", "GFSpatialCanvas2D", "GFSpatialCanvasInputPolicy", "GFBuoyancyField3D", "GFCameraOrbitRig3D"],
       "steps": [
         "Separate pure spatial math or sampling from world ownership and node mutation.",
         "Declare coordinate, units, layer, update cadence, and authority contracts.",
         "Use GFGridPathMath2D for bounded path or flow-field data, while project code owns cell legality, movement cost, authority, and preview rendering.",
         "Use GFGridVisibilityMath2D for bounded square-grid visibility with an explicit pure obstruction query; projects own fog memory, faction sharing, rendering, and update cadence. Visibility corner rules are independent of point-to-point line-of-sight queries.",
+        "Use GFSegmentVisibility2D for layered line of sight between integer points. Name barrier endpoints that allow single-point contact. Keep topology revisions and scheduling in project code and use get_pair_index to read packed results.",
         "Use GFSpatialCanvas2D only to coordinate bounded view transforms, selection, and project-validated placement operation records; apply one validated GFSpatialCanvasInputPolicy to choose pointer chords, modifiers, gestures, cancel action, and propagation.",
         "For a canvas nested in scrolling UI, leave unmatched wheel input to normal GUI propagation and consume only the gestures the policy assigns to the canvas; manual routers must honor the returned input disposition.",
         "Let the project choose candidates, validate placement, mutate TileMap or scene content, persist history or UGC, apply forces, and define collision policy.",

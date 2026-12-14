@@ -66,7 +66,7 @@ const _SNAPSHOT_MAX_NODES: int = 4096
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param container: 当前组的容器。
 ## [br]
@@ -142,7 +142,7 @@ static func synchronize(
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param options: Repeater 选项。
 ## [br]
@@ -192,7 +192,7 @@ static func validate_options(options: Dictionary) -> StringName:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param container: 目标容器。
 ## [br]
@@ -214,7 +214,7 @@ static func is_busy(container: Node, group_key: StringName) -> bool:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param container: 目标容器。
 ## [br]
@@ -246,7 +246,7 @@ static func interrupt(
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param container: 目标容器。
 ## [br]
@@ -880,12 +880,12 @@ static func _snapshot(item: Variant) -> _Snapshot:
 	return snapshot
 
 
-## 条目可比较时返回 duplicate_variant() 的结果，否则返回原输入值。
+## 条目可比较时返回 duplicate_graph() 的结果，否则返回原输入值。
 ## [br]
 ## @api private
 static func _copy_item(item: Variant) -> Variant:
 	var snapshot: _Snapshot = _snapshot(item)
-	return GFVariantData.duplicate_variant(item) if snapshot._comparable else item
+	return GFVariantData.duplicate_graph(item) if snapshot._comparable else item
 
 
 ## 递归记录可比较值及类型信息；遇到循环、受限规模、对象类值或不稳定键时标记不可比较。
@@ -974,7 +974,7 @@ static func _copy_comparable(
 			result = copied
 		var _removed_ancestor: Variant = ancestors.pop_back()
 		return result
-	return GFVariantData.duplicate_variant(value)
+	return GFVariantData.duplicate_graph(value)
 
 
 ## 返回有效 Object 的实例 id；非 Object 或已失效实例返回 0。

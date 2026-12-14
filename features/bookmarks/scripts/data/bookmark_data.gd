@@ -8,14 +8,13 @@ extends Resource
 
 # --- 常量 ---
 
-## v6 以 GFStorageCodec 二进制信封保存命令历史，避免 Profile gather
-## 在主线程递归复制每一步完整快照。读取时兼容 v5 的字典历史并在下次保存时
-## 原子升级；所在 bookmarks section 无需失效，也不会重置玩家 Profile。
-const SCHEMA_VERSION: int = 6
-## v6 书签的 undo/redo 合计只保留并只接受最近 64 条；运行中
+## v7 使用 GF canonical v2 规则指纹和 checkpoint v4。
+## 命令历史保留 GFStorageCodec 二进制信封，避免主线程递归复制。
+const SCHEMA_VERSION: int = 7
+## v7 书签的 undo/redo 合计只保留并只接受最近 64 条；运行中
 ## GFCommandHistory 的 1024 条上限不变。v5 迁移输入继续使用独立旧边界。
 const PERSISTED_HISTORY_TOTAL_LIMIT: int = 64
-## v5 迁移输入的绝对命令数边界；只用于复制前防御，不改变 v6 新书签的 64 条窗口。
+## v5 迁移输入的绝对命令数边界；只用于复制前防御，不改变 v7 新书签的 64 条窗口。
 const LEGACY_HISTORY_ABSOLUTE_COMMAND_LIMIT: int = 1024
 ## 玩家可达棋盘当前不超过 8x8；为未来 16x16 布局预留到 256 格，
 ## 同时阻止通用 BoardTopology 的工具级极限进入每步命令快照。
@@ -147,7 +146,7 @@ func to_persisted_candidate_envelope() -> Dictionary:
 
 ## 轻量校验持久化书签信封，不解码可能很大的二进制命令历史。
 ##
-## 此入口用于 section 内的稳定 ID 查询、过滤与排序。v6 历史只校验 codec、
+## 此入口用于 section 内的稳定 ID 查询、过滤与排序。v7 历史只校验 codec、
 ## 类型和大小边界；GameSaveGraph 的 BookmarkCatalogSaveData provider 在应用
 ## 候选 section 时仍会通过 from_dict() 完整解码并执行最终语义校验。
 ## @param data: to_dict()、to_persisted_candidate_envelope() 或 provider
@@ -851,7 +850,7 @@ static func _decode_history(
 		payload,
 		GFStorageCodec.Format.BINARY
 	)
-	# v6 在完整二进制解码后、逐命令语义遍历前执行 64 条硬门禁；
+	# v7 在完整二进制解码后、逐命令语义遍历前执行 64 条硬门禁；
 	# v5 字典迁移仍由其独立 1024 条复制前边界负责。
 	if not _is_current_history_command_count_within_limit(history):
 		return {}

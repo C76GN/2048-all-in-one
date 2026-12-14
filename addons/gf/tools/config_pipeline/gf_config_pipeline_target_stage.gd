@@ -26,7 +26,7 @@ const STAGE_ID: String = "gf.config.target.godot_resource"
 ## @api public
 ## [br]
 ## @since 9.0.0
-const IMPLEMENTATION_VERSION: int = 4
+const IMPLEMENTATION_VERSION: int = 5
 
 ## JSON 数据库导出的格式标识。
 ## [br]
@@ -103,6 +103,44 @@ const _ABSOLUTE_MAX_JSON_OUTPUT_BYTES: int = 256 * 1024 * 1024
 
 # --- 公共方法 ---
 
+## 项目输出格式的写入入口。内置资源和 JSON 在标准写入器处理。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param _database: 已校验、按目标裁剪的数据库。
+## [br]
+## @param _output_path: 通过输出路径策略的资源 URI。
+## [br]
+## @param output_format: 目标声明的格式名称。
+## [br]
+## @param _options: 本次文件写入选项。实现必须遵守 dry_run、覆盖策略和输出预算，只写声明路径。
+## [br]
+## @schema _options: Dictionary，可含 dry_run、allow_unowned_overwrite、overwrite_existing。
+## [br]
+## @return 产物写入报告。
+## [br]
+## @schema return: Dictionary，含 error_code、error、written、changed 和 dry_run；成功时 error_code 为 OK。
+func write_custom_format(
+	_database: GFConfigDatabaseResource,
+	_output_path: String,
+	output_format: StringName,
+	_options: Dictionary
+) -> Dictionary:
+	var failure: Dictionary = { "error_code": ERR_UNAVAILABLE }
+	GFDiagnosticMessage.set_field(
+		failure,
+		"error",
+		GFDiagnosticMessage.create(
+			"config_pipeline.unsupported_configuration_database_output_format",
+			"不支持的配置数据库输出格式：%s。",
+			[String(output_format)]
+		)
+	)
+	return failure
+
+
 ## 将单表 IR 物化为 Godot Resource。
 ## [br]
 ## @api public
@@ -120,12 +158,15 @@ const _ABSOLUTE_MAX_JSON_OUTPUT_BYTES: int = 256 * 1024 * 1024
 ## @schema return: Dictionary，包含 success、phase、table、ir、error_kind 和 error。
 func materialize_table(table_ir: GFConfigPipelineTableIR, options: Dictionary = {}) -> Dictionary:
 	if table_ir == null:
-		return _make_table_failure("invalid_table_ir", "待物化的 Table IR 为空。")
+		return _make_table_failure(
+			"invalid_table_ir",
+			GFDiagnosticMessage.create("config_pipeline.there_is_no_table_ir_to_materialize", "待物化的 Table IR 为空。")
+		)
 	var contract: Dictionary = table_ir.validate_contract()
 	if not GFVariantData.get_option_bool(contract, "success"):
 		return _make_table_failure(
 			"invalid_table_ir",
-			GFVariantData.get_option_string(contract, "error")
+			GFDiagnosticMessage.get_field(contract, "error")
 		)
 
 	var table: GFConfigTableResource = GFConfigTableResource.new()
@@ -155,27 +196,55 @@ func materialize_table(table_ir: GFConfigPipelineTableIR, options: Dictionary = 
 ## [br]
 ## @api public
 ## [br]
-## @since 9.0.0
+## @since 12.0.0
 ## [br]
 ## @param compilation_ir: 已完成单表校验的版本化数据库 IR。
 ## [br]
 ## @param options: 目标选项。
 ## [br]
-## @schema options: Dictionary，可包含 rebuild_indexes、validate_database 和 validate_schema。
+## @schema options: Dictionary，可包含 rebuild_indexes、validate_database 和 validate_schema。可另含consumer_target:GFConfigPipelineConsumerTarget；非空时先投影声明闭包，并强制验证目标引用。
 ## [br]
 ## @return: 数据库物化结果。
 ## [br]
-## @schema return: Dictionary，包含 success、phase、database、report、ir、error_kind 和 error。
+## @schema return: Dictionary，包含 success、phase、database、report、ir、error_kind 和 error。ir为最终投影IR；不暴露未完成的部分投影。
 func materialize_database(compilation_ir: GFConfigPipelineIR, options: Dictionary = {}) -> Dictionary:
 	if compilation_ir == null:
-		return _make_database_failure("invalid_pipeline_ir", "待物化的数据库 IR 为空。")
+		return _make_database_failure(
+			"invalid_pipeline_ir",
+			GFDiagnosticMessage.create("config_pipeline.there_is_no_database_ir_to_materialize", "待物化的数据库 IR 为空。")
+		)
 	var contract: Dictionary = compilation_ir.validate_contract()
 	if not GFVariantData.get_option_bool(contract, "success"):
 		return _make_database_failure(
 			"invalid_pipeline_ir",
-			GFVariantData.get_option_string(contract, "error"),
+			GFDiagnosticMessage.get_field(contract, "error"),
 			compilation_ir
 		)
+	var raw_target: Variant = options.get("consumer_target")
+	if raw_target != null:
+		if not raw_target is GFConfigPipelineConsumerTarget:
+			return _make_database_failure(
+				"invalid_consumer_target",
+				GFDiagnosticMessage.create("config_pipeline.consumer_target_must_be_a_consumer_target_declaration", "consumer_target 必须是消费目标声明。")
+			)
+		var consumer_target: GFConfigPipelineConsumerTarget = raw_target
+		var projection: Dictionary = project_database(
+			compilation_ir,
+			consumer_target,
+			options
+		)
+		if not GFVariantData.get_option_bool(projection, "success"):
+			return _make_database_failure(
+				"consumer_projection_failed",
+				GFDiagnosticMessage.get_field(projection, "error")
+			)
+		var projected: Variant = projection.get("ir")
+		if not projected is GFConfigPipelineIR:
+			return _make_database_failure(
+				"consumer_projection_failed",
+				GFDiagnosticMessage.create("config_pipeline.the_projection_did_not_return_a_complete_ir", "投影没有返回完整 IR。")
+			)
+		compilation_ir = projected
 
 	var database: GFConfigDatabaseResource = GFConfigDatabaseResource.new()
 	database.database_id = compilation_ir.get_database_id()
@@ -190,7 +259,7 @@ func materialize_database(compilation_ir: GFConfigPipelineIR, options: Dictionar
 					"error_kind",
 					"table_target_failed"
 				),
-				GFVariantData.get_option_string(table_result, "error"),
+				GFDiagnosticMessage.get_field(table_result, "error"),
 				compilation_ir,
 				database
 			)
@@ -198,7 +267,7 @@ func materialize_database(compilation_ir: GFConfigPipelineIR, options: Dictionar
 		if not (table_value is GFConfigTableResource):
 			return _make_database_failure(
 				"invalid_table_target",
-				"Target 没有返回 GFConfigTableResource。",
+				GFDiagnosticMessage.create("config_pipeline.the_target_did_not_return_a_gfconfigtableresource", "Target 没有返回 GFConfigTableResource。"),
 				compilation_ir,
 				database
 			)
@@ -206,26 +275,26 @@ func materialize_database(compilation_ir: GFConfigPipelineIR, options: Dictionar
 		if not database.register_table(table):
 			return _make_database_failure(
 				"table_registration_failed",
-				"无法注册配置表：%s。" % String(table.get_table_key()),
+				GFDiagnosticMessage.create(
+					"config_pipeline.could_not_register_configuration_table",
+					"无法注册配置表：%s。",
+					[String(table.get_table_key())]
+				),
 				compilation_ir,
 				database
 			)
 
 	var report: Dictionary = GFConfigValidationReport.new().make_report(database.database_id)
-	if GFVariantData.get_option_bool(
+	if raw_target != null or GFVariantData.get_option_bool(
 		options,
 		"validate_database",
 		true
 	):
-		report = database.validate_database(
-			{
-				"validate_schema": GFVariantData.get_option_bool(
-					options,
-					"validate_schema",
-					false
-				),
-			}
-		)
+		var validation_options: Dictionary = { "validate_schema": GFVariantData.get_option_bool(options, "validate_schema") }
+		if GFVariantData.get_option_bool(options, "include_rule_source"):
+			validation_options["include_rule_source"] = true
+		validation_options["__gf_require_resource_source_file"] = true
+		report = database.validate_database(validation_options)
 		_enrich_issue_source_locations(report, compilation_ir)
 	else:
 		GFConfigValidationReport.new().finalize_report(report)
@@ -242,6 +311,226 @@ func materialize_database(compilation_ir: GFConfigPipelineIR, options: Dictionar
 		"ir": compilation_ir,
 		"error_kind": "" if success else "database_validation_failed",
 		"error": "" if success else "配置数据库目标校验失败。",
+	}
+
+
+## 按声明闭包投影已验收 IR；不根据行数或当前引用值推测依赖。
+##
+## 顶层字段是完整值单元，结构化类型与其数据共同保留。所有引用来源字段不可见时删除该引用；
+## 部分可见、目标表未授权或目标键不可见时拒绝。源表必须具备声明型 schema，不能使用样本推导。
+## 全记录/全表规则已在源 IR 验收时执行，不复制到裁剪后的 schema；不导出未授权的表级元数据。
+## [br]
+## @api public
+## [br]
+## @since 12.0.0
+## [br]
+## @param compilation_ir: 封存的完整作者 IR。
+## [br]
+## @param target: 消费目标声明，调用时捕获隔离快照。
+## [br]
+## @param options: 构建预算选项。
+## [br]
+## @schema options: Dictionary，可含 work_budget 或 work_limits；复用本次构建的 GFConfigWorkBudget。
+## [br]
+## @return 完整投影或失败，无部分结果。
+## [br]
+## @schema return: 封闭 Dictionary，success:bool、ir:GFConfigPipelineIR/null、tables:PackedStringArray（排序后的闭包）、error:String。
+func project_database(
+	compilation_ir: GFConfigPipelineIR,
+	target: GFConfigPipelineConsumerTarget,
+	options: Dictionary = {}
+) -> Dictionary:
+	if (
+		compilation_ir == null
+		or target == null
+		or not GFVariantData.get_option_bool(
+			compilation_ir.validate_contract(),
+			"success"
+		)
+	):
+		return _projection_failure(GFDiagnosticMessage.create("config_pipeline.projection_requires_a_sealed_ir_and_a_valid", "投影需要封存 IR 和有效消费目标。"))
+	var captured: Dictionary = target.capture()
+	if not GFVariantData.get_option_bool(captured, "success"):
+		return _projection_failure(GFDiagnosticMessage.get_field(captured, "error"))
+	var declaration: Dictionary = GFVariantData.get_option_dictionary(captured, "target")
+	var fields_by_table: Dictionary = GFVariantData.get_option_dictionary(declaration, "visible_fields")
+	var budget: GFConfigWorkBudget = GFConfigWorkBudget.from_options(options)
+	var schemas: Dictionary = {}
+	for table_name: String in fields_by_table:
+		var table_ir: GFConfigPipelineTableIR = compilation_ir.get_table(StringName(table_name))
+		if table_ir == null:
+			return _projection_failure(
+				GFDiagnosticMessage.create(
+					"config_pipeline.table_named_in_field_grant_does_not_exist",
+					"授权表不存在：%s。",
+					[table_name]
+				)
+			)
+		var schema: GFConfigTableSchema = table_ir.get_schema()
+		if schema == null or GFVariantData.get_option_string(
+			table_ir.get_metadata(),
+			"schema_origin"
+		) == "inferred":
+			return _projection_failure(
+				GFDiagnosticMessage.create(
+					"config_pipeline.the_consumer_target_requires_a_declared_schema",
+					"消费目标要求声明型 schema：%s。",
+					[table_name]
+				)
+			)
+		var visible: PackedStringArray = fields_by_table[table_name]
+		for field: String in visible:
+			if not budget.consume_work(1, "target.visible_field") or schema.get_column(StringName(field)) == null:
+				return _projection_failure(
+					GFDiagnosticMessage.create(
+						"config_pipeline.the_field_does_not_exist_or_the_projection",
+						"字段不存在或投影预算耗尽：%s.%s。",
+						[table_name, field]
+					)
+				)
+		if schema.id_field != &"" and String(schema.id_field) not in visible:
+			return _projection_failure(
+				GFDiagnosticMessage.create(
+					"config_pipeline.access_to_the_record_id_field_was_not",
+					"记录 ID 字段未授权：%s。",
+					[table_name]
+				)
+			)
+		schemas[table_name] = schema
+	var pending: PackedStringArray = declaration["root_tables"]
+	var visited: Dictionary = {}
+	var cursor: int = 0
+	while cursor < pending.size():
+		var table_name: String = pending[cursor]
+		cursor += 1
+		if visited.has(table_name):
+			continue
+		if not schemas.has(table_name) or not budget.consume_work(1, "target.reference_closure"):
+			return _projection_failure(
+				GFDiagnosticMessage.create(
+					"config_pipeline.access_to_the_referenced_table_was_not_granted",
+					"引用表未授权或投影预算耗尽：%s。",
+					[table_name]
+				)
+			)
+		visited[table_name] = true
+		var schema: GFConfigTableSchema = schemas[table_name]
+		var visible: PackedStringArray = fields_by_table[table_name]
+		for reference_definition: GFConfigTableReference in schema.references:
+			if reference_definition == null or not reference_definition.is_valid_definition():
+				return _projection_failure(
+					GFDiagnosticMessage.create(
+						"config_pipeline.invalid_reference_declaration",
+						"无效引用声明：%s。",
+						[table_name]
+					)
+				)
+			var visible_count: int = _count_visible(reference_definition.source_fields, visible)
+			if visible_count == 0:
+				continue
+			if visible_count != reference_definition.source_fields.size():
+				return _projection_failure(
+					GFDiagnosticMessage.create(
+						"config_pipeline.only_part_of_a_composite_reference_field_was",
+						"复合引用字段仅部分授权：%s。",
+						[reference_definition.get_reference_id()]
+					)
+				)
+			var target_name: String = String(reference_definition.target_table_name)
+			if not schemas.has(target_name):
+				return _projection_failure(
+					GFDiagnosticMessage.create(
+						"config_pipeline.access_to_the_reference_target_table_was_not",
+						"引用目标表未授权：%s。",
+						[target_name]
+					)
+				)
+			var target_schema: GFConfigTableSchema = schemas[target_name]
+			var target_fields: PackedStringArray = reference_definition.get_target_fields(target_schema)
+			var target_visible: PackedStringArray = fields_by_table[target_name]
+			if target_fields.is_empty() or _count_visible(target_fields, target_visible) != target_fields.size():
+				return _projection_failure(
+					GFDiagnosticMessage.create(
+						"config_pipeline.the_reference_target_key_is_not_visible",
+						"引用目标键不可见：%s。",
+						[reference_definition.get_reference_id()]
+					)
+				)
+			if not visited.has(target_name) and target_name not in pending:
+				var _appended: bool = pending.append(target_name)
+	var tables: PackedStringArray = []
+	for name: String in visited:
+		var _appended: bool = tables.append(name)
+	tables.sort()
+	var result: GFConfigPipelineIR = GFConfigPipelineIR.create(
+		compilation_ir.get_database_id(),
+		compilation_ir.get_version(),
+		{ "consumer_target": declaration["target_id"] }
+	)
+	for table_name: String in tables:
+		var original: GFConfigPipelineTableIR = compilation_ir.get_table(StringName(table_name))
+		var visible: PackedStringArray = fields_by_table[table_name]
+		var schema: GFConfigTableSchema = schemas[table_name]
+		var columns: Array[GFConfigTableColumn] = []
+		for column: GFConfigTableColumn in schema.columns:
+			if column != null and String(column.field_name) in visible:
+				columns.append(column)
+		schema.columns = columns
+		schema.allow_extra_fields = false
+		schema.coerce_values = false
+		schema.metadata = {}
+		schema.record_validation_rules = []
+		schema.table_validation_rules = []
+		var indexes: Array[GFConfigTableIndexDefinition] = []
+		for index: GFConfigTableIndexDefinition in schema.indexes:
+			if index != null and _count_visible(index.field_names, visible) == index.field_names.size():
+				indexes.append(index)
+		schema.indexes = indexes
+		var references: Array[GFConfigTableReference] = []
+		for reference_definition: GFConfigTableReference in schema.references:
+			if _count_visible(reference_definition.source_fields, visible) == reference_definition.source_fields.size():
+				references.append(reference_definition)
+		schema.references = references
+		var rows: Array[Dictionary] = []
+		for row: Dictionary in original.get_records():
+			var projected_row: Dictionary = {}
+			for field: String in visible:
+				if not budget.consume_work(1, "target.project_cell"):
+					return _projection_failure(GFDiagnosticMessage.create("config_pipeline.field_projection_reached_its_work_limit", "字段投影预算耗尽。"))
+				if row.has(field):
+					projected_row[field] = row[field]
+			rows.append(projected_row)
+		var table: GFConfigPipelineTableIR = GFConfigPipelineTableIR.create(
+			original.get_table_name(),
+			original.get_source_path(),
+			original.get_source_format(),
+			rows,
+			schema,
+			original.get_source_map(),
+			{
+				"consumer_target": declaration["target_id"],
+				"visible_fields": visible,
+				"schema_origin": GFVariantData.get_option_string(
+					original.get_metadata(),
+					"schema_origin"
+				),
+			}
+		)
+		if not GFVariantData.get_option_bool(
+			result.add_table(table),
+			"success"
+		):
+			return _projection_failure(GFDiagnosticMessage.create("config_pipeline.could_not_build_the_consumer_target_ir", "无法建立消费目标 IR。"))
+	if not GFVariantData.get_option_bool(
+		result.seal(),
+		"success"
+	):
+		return _projection_failure(GFDiagnosticMessage.create("config_pipeline.could_not_seal_the_consumer_target_ir", "消费目标 IR 无法封存。"))
+	return {
+		"success": true,
+		"ir": result,
+		"tables": tables,
+		"error": "",
 	}
 
 
@@ -262,7 +551,7 @@ func materialize_database(compilation_ir: GFConfigPipelineIR, options: Dictionar
 ## @schema return: Dictionary，包含 success、data 和 error。
 func make_database_export(database: GFConfigDatabaseResource, options: Dictionary = {}) -> Dictionary:
 	if database == null:
-		return _make_export_failure("配置数据库资源为空。")
+		return _make_export_failure(GFDiagnosticMessage.create("config_pipeline.the_configuration_database_resource_is_empty", "配置数据库资源为空。"))
 
 	var state: Dictionary = _make_json_state(options)
 	var tables: Array[Dictionary] = []
@@ -284,7 +573,7 @@ func make_database_export(database: GFConfigDatabaseResource, options: Dictionar
 			"success",
 			true
 		):
-			return _make_export_failure(GFVariantData.get_option_string(state, "error"))
+			return _make_export_failure(GFDiagnosticMessage.get_field(state, "error"))
 		tables.append(table_data)
 
 	var export_data: Dictionary = {
@@ -305,7 +594,7 @@ func make_database_export(database: GFConfigDatabaseResource, options: Dictionar
 		"success",
 		true
 	):
-		return _make_export_failure(GFVariantData.get_option_string(state, "error"))
+		return _make_export_failure(GFDiagnosticMessage.get_field(state, "error"))
 	return {
 		"success": true,
 		"data": export_data,
@@ -331,12 +620,17 @@ func make_database_export(database: GFConfigDatabaseResource, options: Dictionar
 func make_database_json(database: GFConfigDatabaseResource, options: Dictionary = {}) -> Dictionary:
 	var export_result: Dictionary = make_database_export(database, options)
 	if not GFVariantData.get_option_bool(export_result, "success"):
-		return {
+		var message_report: Dictionary = {
 			"success": false,
 			"data": {},
 			"text": "",
-			"error": GFVariantData.get_option_string(export_result, "error"),
 		}
+		GFDiagnosticMessage.set_field(
+			message_report,
+			"error",
+			GFDiagnosticMessage.get_field(export_result, "error")
+		)
+		return message_report
 	var export_data: Dictionary = GFVariantData.get_option_dictionary(export_result, "data")
 	var json_text: String = JSON.stringify(
 		export_data,
@@ -359,15 +653,21 @@ func make_database_json(database: GFConfigDatabaseResource, options: Dictionary 
 	)
 	var output_bytes: int = json_text.to_utf8_buffer().size()
 	if output_bytes > max_output_bytes:
-		return {
+		var message_report: Dictionary = {
 			"success": false,
 			"data": {},
 			"text": "",
-			"error": (
-				"配置数据库 JSON 导出超过 max_output_bytes：%d > %d。"
-				% [output_bytes, max_output_bytes,]
-			),
 		}
+		GFDiagnosticMessage.set_field(
+			message_report,
+			"error",
+			GFDiagnosticMessage.create(
+				"config_pipeline.configuration_database_json_export_exceeds_max_output_bytes",
+				"配置数据库 JSON 导出超过 max_output_bytes：%d > %d。",
+				[output_bytes, max_output_bytes,]
+			)
+		)
+		return message_report
 	return {
 		"success": true,
 		"data": export_data,
@@ -416,6 +716,34 @@ func get_stage_descriptor() -> Dictionary:
 
 
 # --- 私有/辅助方法 ---
+
+## 精确字段交集，不从字段文本解释路径。
+## [br]
+## @api private
+static func _count_visible(fields: PackedStringArray, visible: PackedStringArray) -> int:
+	var count: int = 0
+	for field: String in fields:
+		if field in visible:
+			count += 1
+	return count
+
+
+## 投影失败不交付任何部分 IR。
+## [br]
+## @api private
+static func _projection_failure(message: Variant) -> Dictionary:
+	var message_report: Dictionary = {
+		"success": false,
+		"ir": null,
+		"tables": PackedStringArray(),
+	}
+	GFDiagnosticMessage.set_field(
+		message_report,
+		"error",
+		message
+	)
+	return message_report
+
 
 ## 按表名关联编译来源映射，在原问题字典上补齐缺失的位置字段；保留问题已有的 source、line、column 和 column_index。
 ## [br]
@@ -565,15 +893,20 @@ func _make_table_export(
 ## [br]
 ## @api private
 ## [br]
-func _make_table_failure(error_kind: String, message: String) -> Dictionary:
-	return {
+func _make_table_failure(error_kind: String, message: Variant) -> Dictionary:
+	var message_report: Dictionary = {
 		"success": false,
 		"phase": "target",
 		"table": null,
 		"ir": null,
 		"error_kind": error_kind,
-		"error": message,
 	}
+	GFDiagnosticMessage.set_field(
+		message_report,
+		"error",
+		message
+	)
+	return message_report
 
 
 ## 组装数据库物化失败结果及验证报告，并保留可选 IR 和已创建数据库。
@@ -582,11 +915,11 @@ func _make_table_failure(error_kind: String, message: String) -> Dictionary:
 ## [br]
 func _make_database_failure(
 	error_kind: String,
-	message: String,
+	message: Variant,
 	compilation_ir: GFConfigPipelineIR = null,
 	database: GFConfigDatabaseResource = null
 ) -> Dictionary:
-	return {
+	var message_report: Dictionary = {
 		"success": false,
 		"phase": "target",
 		"database": database,
@@ -597,20 +930,27 @@ func _make_database_failure(
 		),
 		"ir": compilation_ir,
 		"error_kind": error_kind,
-		"error": message,
 	}
+	GFDiagnosticMessage.set_field(
+		message_report,
+		"error",
+		message
+	)
+	return message_report
 
 
 ## 组装 JSON 数据导出失败结果，data 返回空字典。
 ## [br]
 ## @api private
 ## [br]
-func _make_export_failure(message: String) -> Dictionary:
-	return {
-		"success": false,
-		"data": {},
-		"error": message,
-	}
+func _make_export_failure(message: Variant) -> Dictionary:
+	var message_report: Dictionary = { "success": false, "data": {}, }
+	GFDiagnosticMessage.set_field(
+		message_report,
+		"error",
+		message
+	)
+	return message_report
 
 
 ## 初始化 JSON 转换状态及按绝对上限裁剪后的深度、节点和输出字节预算。
@@ -664,7 +1004,10 @@ func _to_json_compatible(
 		"max_depth",
 		256
 	):
-		return _fail_json_export(state, "配置数据库 JSON 导出结构超过 max_depth。")
+		return _fail_json_export(
+			state,
+			GFDiagnosticMessage.create("config_pipeline.the_configuration_database_json_structure_exceeds_max_depth", "配置数据库 JSON 导出结构超过 max_depth。")
+		)
 	if not _reserve_json_nodes(state, 1):
 		return null
 
@@ -680,7 +1023,10 @@ func _to_json_compatible(
 		TYPE_FLOAT:
 			var float_value: float = value
 			if is_nan(float_value) or is_inf(float_value):
-				return _fail_json_export(state, "配置数据库 JSON 导出不支持 NaN 或 Inf。")
+				return _fail_json_export(
+					state,
+					GFDiagnosticMessage.create("config_pipeline.configuration_database_json_export_does_not_support_nan", "配置数据库 JSON 导出不支持 NaN 或 Inf。")
+				)
 			return float_value
 		TYPE_STRING:
 			var string_value: String = value
@@ -711,7 +1057,10 @@ func _to_json_compatible(
 		TYPE_VECTOR2:
 			var vector_2: Vector2 = value
 			if not _are_finite_floats([vector_2.x, vector_2.y]):
-				return _fail_json_export(state, "配置数据库 JSON 导出不支持包含 NaN 或 Inf 的 Vector2。")
+				return _fail_json_export(
+					state,
+					GFDiagnosticMessage.create("config_pipeline.configuration_database_json_export_does_not_support_a", "配置数据库 JSON 导出不支持包含 NaN 或 Inf 的 Vector2。")
+				)
 			return _make_json_variant(
 				"Vector2",
 				[vector_2.x, vector_2.y]
@@ -731,7 +1080,10 @@ func _to_json_compatible(
 					vector_3.z,
 				]
 			):
-				return _fail_json_export(state, "配置数据库 JSON 导出不支持包含 NaN 或 Inf 的 Vector3。")
+				return _fail_json_export(
+					state,
+					GFDiagnosticMessage.create("config_pipeline.json.vector3_nonfinite", "配置数据库 JSON 导出不支持包含 NaN 或 Inf 的 Vector3。")
+				)
 			return _make_json_variant(
 				"Vector3",
 				[
@@ -760,7 +1112,10 @@ func _to_json_compatible(
 					color_value.a,
 				]
 			):
-				return _fail_json_export(state, "配置数据库 JSON 导出不支持包含 NaN 或 Inf 的 Color。")
+				return _fail_json_export(
+					state,
+					GFDiagnosticMessage.create("config_pipeline.json.color_nonfinite", "配置数据库 JSON 导出不支持包含 NaN 或 Inf 的 Color。")
+				)
 			return _make_json_variant(
 				"Color",
 				[
@@ -800,7 +1155,11 @@ func _to_json_compatible(
 
 	return _fail_json_export(
 		state,
-		"配置数据库 JSON 导出不支持 Variant 类型：%s。" % type_string(typeof(value))
+		GFDiagnosticMessage.create(
+			"config_pipeline.configuration_database_json_export_does_not_support_variant",
+			"配置数据库 JSON 导出不支持 Variant 类型：%s。",
+			[type_string(typeof(value))]
+		)
 	)
 
 
@@ -859,7 +1218,11 @@ func _dictionary_to_json_compatible(
 		if result.has(key_text):
 			var _failed_duplicate_key: Variant = _fail_json_export(
 				state,
-				"配置数据库 JSON 导出遇到重复 JSON key：%s。" % key_text
+				GFDiagnosticMessage.create(
+					"config_pipeline.duplicate_key_in_configuration_database_json_export",
+					"配置数据库 JSON 导出遇到重复 JSON key：%s。",
+					[key_text]
+				)
 			)
 			_leave_json_container(state)
 			return {}
@@ -907,7 +1270,11 @@ func _json_key_to_text(key: Variant, state: Dictionary) -> String:
 			return str(int_key)
 	var _failed_key_type: Variant = _fail_json_export(
 		state,
-		"配置数据库 JSON 导出不支持 Dictionary key 类型：%s。" % type_string(typeof(key))
+		GFDiagnosticMessage.create(
+			"config_pipeline.json.key_type_unsupported",
+			"配置数据库 JSON 导出不支持 Dictionary key 类型：%s。",
+			[type_string(typeof(key))]
+		)
 	)
 	return ""
 
@@ -978,7 +1345,10 @@ func _packed_float32_array_to_json(values: PackedFloat32Array, state: Dictionary
 		return result
 	for value: float in values:
 		if is_nan(value) or is_inf(value):
-			var _failed_non_finite: Variant = _fail_json_export(state, "配置数据库 JSON 导出不支持 NaN 或 Inf。")
+			var _failed_non_finite: Variant = _fail_json_export(
+				state,
+				GFDiagnosticMessage.create("config_pipeline.configuration_database_json_export_does_not_support_nan", "配置数据库 JSON 导出不支持 NaN 或 Inf。")
+			)
 			return []
 		result.append(value)
 	return result
@@ -997,7 +1367,10 @@ func _packed_float64_array_to_json(values: PackedFloat64Array, state: Dictionary
 		return result
 	for value: float in values:
 		if is_nan(value) or is_inf(value):
-			var _failed_non_finite: Variant = _fail_json_export(state, "配置数据库 JSON 导出不支持 NaN 或 Inf。")
+			var _failed_non_finite: Variant = _fail_json_export(
+				state,
+				GFDiagnosticMessage.create("config_pipeline.configuration_database_json_export_does_not_support_nan", "配置数据库 JSON 导出不支持 NaN 或 Inf。")
+			)
 			return []
 		result.append(value)
 	return result
@@ -1053,7 +1426,10 @@ func _resolve_json_limit(
 ## [br]
 func _reserve_json_nodes(state: Dictionary, count: int) -> bool:
 	if count < 0:
-		var _invalid_count_failure: Variant = _fail_json_export(state, "配置数据库 JSON 导出节点预算计数无效。")
+		var _invalid_count_failure: Variant = _fail_json_export(
+			state,
+			GFDiagnosticMessage.create("config_pipeline.invalid_node_count_in_the_configuration_database_json", "配置数据库 JSON 导出节点预算计数无效。")
+		)
 		return false
 	var node_count: int = GFVariantData.get_option_int(state, "node_count")
 	var max_nodes: int = GFVariantData.get_option_int(
@@ -1062,7 +1438,10 @@ func _reserve_json_nodes(state: Dictionary, count: int) -> bool:
 		_DEFAULT_MAX_JSON_NODES
 	)
 	if count > max_nodes - node_count:
-		var _node_budget_failure: Variant = _fail_json_export(state, "配置数据库 JSON 导出结构超过 max_nodes。")
+		var _node_budget_failure: Variant = _fail_json_export(
+			state,
+			GFDiagnosticMessage.create("config_pipeline.the_configuration_database_json_structure_exceeds_max_nodes", "配置数据库 JSON 导出结构超过 max_nodes。")
+		)
 		return false
 	state["node_count"] = node_count + count
 	return true
@@ -1080,7 +1459,10 @@ func _reserve_json_bytes(state: Dictionary, count: int) -> bool:
 		_DEFAULT_MAX_JSON_OUTPUT_BYTES
 	)
 	if count < 0 or count > max_output_bytes - estimated_bytes:
-		var _byte_budget_failure: Variant = _fail_json_export(state, "配置数据库 JSON 导出结构超过 max_output_bytes。")
+		var _byte_budget_failure: Variant = _fail_json_export(
+			state,
+			GFDiagnosticMessage.create("config_pipeline.json.output_budget", "配置数据库 JSON 导出结构超过 max_output_bytes。")
+		)
 		return false
 	state["estimated_bytes"] = estimated_bytes + count
 	return true
@@ -1092,12 +1474,18 @@ func _reserve_json_bytes(state: Dictionary, count: int) -> bool:
 func _enter_json_container(container: Variant, state: Dictionary) -> bool:
 	var active_value: Variant = state.get("active_containers", [])
 	if not active_value is Array:
-		var _state_failure: Variant = _fail_json_export(state, "配置数据库 JSON 导出循环检测状态无效。")
+		var _state_failure: Variant = _fail_json_export(
+			state,
+			GFDiagnosticMessage.create("config_pipeline.invalid_cycle_detection_state_during_configuration_database", "配置数据库 JSON 导出循环检测状态无效。")
+		)
 		return false
 	var active_containers: Array = active_value
 	for active_container: Variant in active_containers:
 		if is_same(active_container, container):
-			var _cycle_failure: Variant = _fail_json_export(state, "配置数据库 JSON 导出不支持循环 Array/Dictionary。")
+			var _cycle_failure: Variant = _fail_json_export(
+				state,
+				GFDiagnosticMessage.create("config_pipeline.configuration_database_json_export_does_not_support_cyclic", "配置数据库 JSON 导出不支持循环 Array/Dictionary。")
+			)
 			return false
 	active_containers.append(container)
 	return true
@@ -1119,12 +1507,16 @@ func _leave_json_container(state: Dictionary) -> void:
 ## [br]
 ## @api private
 ## [br]
-func _fail_json_export(state: Dictionary, message: String) -> Variant:
+func _fail_json_export(state: Dictionary, message: Variant) -> Variant:
 	if GFVariantData.get_option_bool(
 		state,
 		"success",
 		true
 	):
 		state["success"] = false
-		state["error"] = message
+		GFDiagnosticMessage.set_field(
+			state,
+			"error",
+			message
+		)
 	return null

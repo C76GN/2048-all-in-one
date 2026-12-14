@@ -977,6 +977,15 @@ func mutate_and_persist(profile_id: StringName, request: GFSaveProfileMutationRe
 	transaction.context = _get_dictionary_claim(claim, "context")
 	transaction.document_metadata = _get_dictionary_claim(claim, "document_metadata")
 	transaction.mutation_records = _get_dictionary_array_claim(claim, "mutations")
+	transaction._sync_checkpoint = _get_dictionary_claim(claim, "sync_checkpoint")
+	transaction._expected_sync_generation = GFVariantData.get_option_int(
+		claim,
+		"expected_sync_generation",
+		-1
+	)
+	var sync_document: Variant = claim.get("sync_document")
+	if sync_document is GFSaveDocument:
+		transaction._sync_document = sync_document
 	transaction.stage = _STAGE_MUTATION_FLUSH
 	_start_flush(
 		domain,
@@ -1120,6 +1129,25 @@ func reconcile_profile(lease: GFSaveProfileReconcileLease, request: GFSaveProfil
 	return transaction.operation
 
 
+# --- 框架内部方法 ---
+
+## 确认组合器使用的 Profile 服务与本协调器一致，防止跨服务同名档位混用。
+## [br]
+## @api framework_internal
+## [br]
+## @since 12.0.0
+## [br]
+## @param utility: 待比对的存档服务。
+## [br]
+## @return 协调器未释放、实例身份一致且服务非空时为 true。
+func uses_profile_utility_for_framework(utility: GFSaveProfileUtility) -> bool:
+	return (
+		not _disposed
+		and utility != null
+		and _profile_utility == utility
+	)
+
+
 # --- 私有/辅助方法 ---
 
 ## 使用目标档案的精确 permit 发起严格恢复加载并观察结果；目标或工具缺失时在当前阶段结束事务。
@@ -1145,7 +1173,8 @@ func _start_strict_load(
 		profile_id,
 		transaction.context,
 		{},
-		profile.permit
+		profile.permit,
+		transaction.stage == _STAGE_RECONCILE_LOAD
 	)
 	_observe_profile_operation(
 		domain,
@@ -1651,16 +1680,12 @@ func _start_switch_recovery_reset(domain: DomainState, transaction: TransactionS
 		)
 		return
 	transaction.stage = _STAGE_RECOVERY_RESET
-	var operation: GFStorageAsyncOperation = _profile_utility.reset_profile_family_for_manager_for_framework(
+	var operation: GFSavePersistenceOperation = _profile_utility.reset_profile_family_for_manager_for_framework(
 		transaction.target_profile_id,
 		transaction.reset_authorization,
 		target.permit
 	)
-	transaction.write_admitted = (
-		operation != null
-		and transaction.reset_authorization != null
-		and transaction.reset_authorization.is_claimed()
-	)
+	transaction.write_admitted = (operation != null and operation.was_admitted())
 	transaction.reset_authorization = null
 	_observe_storage_reset_operation(
 		domain,
@@ -1675,7 +1700,7 @@ func _start_switch_recovery_reset(domain: DomainState, transaction: TransactionS
 func _observe_storage_reset_operation(
 	domain: DomainState,
 	transaction: TransactionState,
-	operation: GFStorageAsyncOperation
+	operation: GFSavePersistenceOperation
 ) -> void:
 	if operation == null:
 		_finish_domain_transaction(
@@ -1683,7 +1708,7 @@ func _observe_storage_reset_operation(
 			transaction,
 			GFSaveProfileTransactionResult.STATUS_PERSIST_FAILED,
 			ERR_CANT_CREATE,
-			"GFStorageUtility did not admit the target family reset.",
+			"Profile store did not admit target recovery.",
 			_STAGE_RECOVERY_RESET,
 			transaction.stage_evidence
 		)
@@ -1691,7 +1716,7 @@ func _observe_storage_reset_operation(
 	transaction.storage_operation = operation
 	if operation.is_completed():
 		_on_storage_reset_operation_completed(
-			operation.get_result(),
+			operation,
 			domain.domain_id,
 			transaction.operation.get_transaction_id()
 		)
@@ -1715,22 +1740,20 @@ func _observe_storage_reset_operation(
 func _handle_switch_recovery_reset_result(
 	domain: DomainState,
 	transaction: TransactionState,
-	result: GFStorageAsyncResult
+	result: GFSavePersistenceOperation
 ) -> void:
-	var reset_result: GFStorageFamilyResetResult = result.get_reset_result() if result != null else null
-	var reset_evidence: Dictionary = reset_result.to_dict() if reset_result != null else {}
+	var reset_evidence: Dictionary = result.get_details() if result != null else {}
 	if result != null:
 		reset_evidence["request_id"] = result.get_request_id()
 	transaction.stage_evidence["reset"] = reset_evidence
 	if (
 		result != null
-		and result.get_operation() == GFStorageAsyncOperation.OPERATION_RESET
-		and reset_result != null
-		and reset_result.is_successful()
+		and result.get_operation() == GFSavePersistenceOperation.OPERATION_RESET
+		and result.is_successful()
 	):
 		_start_switch_recovery_target_save(domain, transaction)
 		return
-	var error_code: Error = (reset_result.get_error_code() if reset_result != null else ERR_INVALID_DATA)
+	var error_code: Error = (result.get_error_code() if result != null else ERR_INVALID_DATA)
 	_finish_domain_transaction(
 		domain,
 		transaction,
@@ -1872,9 +1895,26 @@ func _handle_mutation_flush_result(
 func _apply_mutation_candidates(domain: DomainState, transaction: TransactionState) -> void:
 	if (domain.current_transaction != transaction or transaction.stage != _STAGE_MUTATION_QUEUED):
 		return
+	if (
+		transaction._expected_sync_generation >= 0
+		and (
+			_profile_utility == null
+			or _profile_utility.get_sync_generation_for_framework(transaction.target_profile_id) != transaction._expected_sync_generation
+		)
+	):
+		_finish_domain_transaction(
+			domain,
+			transaction,
+			GFSaveProfileTransactionResult.STATUS_INVALID_REQUEST,
+			ERR_BUSY,
+			"Sync content generation changed before candidate admission.",
+			_STAGE_MUTATION_APPLY
+		)
+		return
 	transaction.stage = _STAGE_MUTATION_APPLY
 	_begin_processing()
 	var candidates: Array[GFSaveSection] = []
+	var retention_deletions: Dictionary = {}
 	for record: Dictionary in transaction.mutation_records:
 		var section_id: StringName = GFVariantData.get_option_string_name(record, "section_id")
 		var schema_version: int = GFVariantData.get_option_int(record, "schema_version")
@@ -1888,6 +1928,7 @@ func _apply_mutation_candidates(domain: DomainState, transaction: TransactionSta
 			)
 		)
 		candidates.append(candidate)
+		retention_deletions[section_id] = GFVariantData.get_option_dictionary(record, "retention_deletions")
 		record.clear()
 	transaction.mutation_records.clear()
 	var profile: ManagedProfile = _get_profile(transaction.target_profile_id)
@@ -1897,12 +1938,27 @@ func _apply_mutation_candidates(domain: DomainState, transaction: TransactionSta
 				transaction.target_profile_id,
 				candidates,
 				transaction.context,
-				(profile.permit if profile != null else null)
+				(profile.permit if profile != null else null),
+				retention_deletions
 			)
 		)
-		if _profile_utility != null
+		if _profile_utility != null and not candidates.is_empty()
 		else {}
 	)
+	if transaction._sync_document != null and _profile_utility != null:
+		apply_result = _profile_utility.apply_sync_document_for_manager_for_framework(
+			transaction.target_profile_id,
+			transaction._sync_document,
+			transaction.context,
+			profile.permit if profile != null else null
+		)
+	elif candidates.is_empty() and not transaction._sync_checkpoint.is_empty():
+		apply_result = {
+			"ok": true,
+			"provider_ids": PackedStringArray(),
+			"snapshots": {},
+			"candidates": [],
+		}
 	if not GFVariantData.get_option_bool(
 		apply_result,
 		"ok",
@@ -1974,12 +2030,21 @@ func _apply_mutation_candidates(domain: DomainState, transaction: TransactionSta
 		return
 	transaction.mutation_provider_ids = provider_ids
 	transaction.mutation_snapshots = snapshots
-	transaction.mutation_candidates = candidates
+	transaction.mutation_candidates.clear()
+	for candidate: Variant in GFVariantData.get_option_array(apply_result, "candidates"):
+		if candidate is GFSaveSection:
+			transaction.mutation_candidates.append(candidate)
 	var save_request: GFSaveProfileRequest = GFSaveProfileRequest.create(
 		transaction.document_metadata,
 		transaction.context,
 		{}
 	)
+	if not transaction._sync_checkpoint.is_empty():
+		save_request = GFSaveProfileRequest.create_sync_for_framework(
+			transaction._sync_checkpoint,
+			transaction.document_metadata,
+			transaction.context
+		)
 	transaction.stage = _STAGE_MUTATION_SAVE
 	if save_request == null:
 		_reject_internal_save_request(domain, transaction)
@@ -2502,9 +2567,9 @@ func _start_switch_recovery(
 	)
 	if request_claim.is_empty() or lease_claim.is_empty():
 		push_error("[GFSaveProfileTransactionCoordinator][save_profile_transaction_coordinator.switch_recovery_claim_failed] Admitted switch recovery could not claim ownership.")
-	var reset_authorization: GFStorageFamilyResetAuthorization = null
+	var reset_authorization: RefCounted = null
 	var reset_authorization_value: Variant = GFVariantData.get_option_value(record, "reset_authorization")
-	if reset_authorization_value is GFStorageFamilyResetAuthorization:
+	if reset_authorization_value is RefCounted:
 		reset_authorization = reset_authorization_value
 	var requires_family_reset: bool = GFVariantData.get_option_bool(record, "requires_family_reset")
 	var _record_erased: bool = _recovery_records.erase(lease.get_lease_id())
@@ -2895,16 +2960,15 @@ func _create_recovery_lease(
 	domain: DomainState,
 	transaction: TransactionState,
 	reason: StringName,
-	storage_result: GFStorageReadResult = null
+	storage_result: GFSaveStoreRead = null
 ) -> GFSaveProfileRecoveryLease:
 	var requires_family_reset: bool = (
 		reason == GFSaveProfileRecoveryLease.REASON_CORRUPT
 		and transaction.source_profile_id != &""
 		and storage_result != null
-		and not storage_result.ok
-		and storage_result.failure_kind == GFStorageReadResult.FailureKind.CORRUPT
+		and storage_result.requires_recovery()
 	)
-	var reset_authorization: GFStorageFamilyResetAuthorization = null
+	var reset_authorization: RefCounted = null
 	var target_profile: ManagedProfile = _get_profile(transaction.target_profile_id)
 	if (
 		requires_family_reset
@@ -2943,7 +3007,7 @@ func _create_recovery_lease(
 	return lease
 
 
-## 捕获相关 generation 和存储请求证据，登记对账租约并阻断 domain；内存状态不确定时可直接标记待对账，否则依据写入证据刷新准备状态。
+## 捕获事务请求证据，登记对账租约并阻断 domain。对账 Profile 的写入全部停止后才能开放严格读取。
 ## [br]
 ## @api private
 func _create_reconcile_fence(
@@ -2951,7 +3015,7 @@ func _create_reconcile_fence(
 	transaction: TransactionState,
 	profile_id: StringName,
 	profile_result: GFSaveProfileResult = null,
-	force_ready: bool = false
+	memory_state_uncertain: bool = false
 ) -> GFSaveProfileReconcileLease:
 	if (
 		domain == null
@@ -2966,6 +3030,9 @@ func _create_reconcile_fence(
 		generation = profile_result.get_requested_generation()
 	elif transaction.profile_operation != null:
 		generation = transaction.profile_operation.get_requested_generation()
+	if memory_state_uncertain and _profile_utility != null:
+		var descriptor: Dictionary = _profile_utility.get_profile_descriptor_for_manager_for_framework(profile_id)
+		generation = GFVariantData.get_option_int(descriptor, "generation")
 	if transaction.storage_operation != null:
 		var storage_request_id: int = transaction.storage_operation.get_request_id()
 		if storage_request_id > 0 and not request_ids.has(storage_request_id):
@@ -2998,28 +3065,20 @@ func _create_reconcile_fence(
 		"domain_id": domain.domain_id,
 		"profile_id": profile_id,
 		"generation": generation,
+		"memory_state_uncertain": memory_state_uncertain,
 	}
 	_update_domain_managed_access(domain)
-	if force_ready:
-		var _marked_memory_ready: bool = _mark_reconcile_ready(
-			lease,
-			{
-				"state": &"memory_state_uncertain",
-				"profile_id": profile_id,
-				"generation": generation,
-			}
-		)
-	else:
-		_refresh_reconcile_lease(domain, lease)
+	_refresh_reconcile_lease(domain, lease)
 	return lease
 
 
-## 仅刷新 domain 当前仍等待中的租约；generation 证据进入 persisted、failed 或 unresolved 后标记可对账，其他状态继续等待。
+## 对账 Profile 的全部写入停止后，依据持久化或内存状态证据开放租约。
 ## [br]
 ## @api private
 func _refresh_reconcile_lease(domain: DomainState, lease: GFSaveProfileReconcileLease) -> void:
 	if (
-		domain == null
+		_profile_utility == null
+		or domain == null
 		or lease == null
 		or not lease.is_waiting()
 		or domain.reconcile_lease != lease
@@ -3030,14 +3089,19 @@ func _refresh_reconcile_lease(domain: DomainState, lease: GFSaveProfileReconcile
 		return
 	var profile_id: StringName = GFVariantData.get_option_string_name(record, "profile_id")
 	var generation: int = GFVariantData.get_option_int(record, "generation")
-	if generation <= 0 or _profile_utility == null:
+	var memory_state_uncertain: bool = GFVariantData.get_option_bool(record, "memory_state_uncertain")
+	if generation <= 0 and not memory_state_uncertain:
 		return
 	var evidence: Dictionary = _profile_utility.get_generation_evidence_for_framework(profile_id, generation)
-	var evidence_state: StringName = GFVariantData.get_option_string_name(evidence, "state")
-	if evidence_state not in [
+	if evidence.is_empty() or GFVariantData.get_option_bool(evidence, "writes_pending"):
+		return
+	if memory_state_uncertain:
+		evidence["state"] = &"memory_state_uncertain"
+	elif GFVariantData.get_option_string_name(evidence, "state") not in [
 		&"persisted",
 		&"failed",
 		&"unresolved",
+		&"outcome_unknown",
 	]:
 		return
 	var _marked_ready: bool = _mark_reconcile_ready(lease, evidence)
@@ -3272,7 +3336,7 @@ func _validate_mutation_request(profile: ManagedProfile, request: GFSaveProfileM
 	):
 		return { "ok": false, "error": "Mutation request is not available." }
 	var descriptors: Array = GFVariantData.get_option_array(inspection, "mutations")
-	if descriptors.is_empty():
+	if descriptors.is_empty() and not GFVariantData.get_option_bool(inspection, "has_sync_checkpoint"):
 		return { "ok": false, "error": "Mutation request must contain a section." }
 	var provider_by_id: Dictionary = {}
 	for provider: GFSaveSectionProvider in profile.providers:
@@ -3350,7 +3414,7 @@ func _make_registration_failure(
 	report["provider_domain_id"] = 0
 	report["profile_id"] = profile.profile_id if profile != null else &""
 	report["schema_id"] = (profile.get_effective_schema_id() if profile != null else &"")
-	report["canonical_file_name"] = ""
+	report["canonical_storage_key"] = ""
 	return GFValidationReportDictionary.finalize_report(
 		report,
 		"Managed Save profile registration",
@@ -3960,7 +4024,7 @@ func _on_profile_operation_completed(
 ## [br]
 ## @api private
 func _on_storage_reset_operation_completed(
-	result: GFStorageAsyncResult,
+	result: GFSavePersistenceOperation,
 	domain_id: int,
 	transaction_id: int
 ) -> void:
@@ -3973,6 +4037,7 @@ func _on_storage_reset_operation_completed(
 		or transaction == null
 		or transaction.operation.get_transaction_id() != transaction_id
 		or transaction.stage != _STAGE_RECOVERY_RESET
+		or result != transaction.storage_operation
 		or result == null
 	):
 		return
@@ -3985,16 +4050,16 @@ func _on_storage_reset_operation_completed(
 	)
 
 
-## 从登记值快照中刷新档案与 generation 匹配的对账租约，再处理延期释放或静默完成。
+## 同一档案的任一写入结算后，重新检查租约所记录的代次和仍待结算的写入。
 ## [br]
 ## @api private
-func _on_profile_generation_evidence_changed(profile_id: StringName, generation: int) -> void:
+func _on_profile_generation_evidence_changed(profile_id: StringName, _generation: int) -> void:
 	if _disposed:
 		return
 	var records: Array = _reconcile_records.values()
 	for record_value: Variant in records:
 		var record: Dictionary = GFVariantData.as_dictionary(record_value)
-		if (GFVariantData.get_option_string_name(record, "profile_id") != profile_id or GFVariantData.get_option_int(record, "generation") != generation):
+		if GFVariantData.get_option_string_name(record, "profile_id") != profile_id:
 			continue
 		var lease_value: Variant = GFVariantData.get_option_value(record, "lease")
 		if not lease_value is GFSaveProfileReconcileLease:
@@ -4137,6 +4202,10 @@ class DomainState extends RefCounted:
 ## [br]
 ## @since 11.0.0
 class TransactionState extends RefCounted:
+
+
+	# --- 公共变量 ---
+
 	## 向调用方暴露的类型化事务操作句柄。
 	## [br]
 	## @api framework_internal
@@ -4196,7 +4265,7 @@ class TransactionState extends RefCounted:
 	## 当前由 Storage Utility 执行的 family reset 物理操作。
 	## [br]
 	## @api framework_internal
-	var storage_operation: GFStorageAsyncOperation = null
+	var storage_operation: GFSavePersistenceOperation = null
 
 	## 当前 Storage reset 操作的一次性完成回调。
 	## [br]
@@ -4206,7 +4275,7 @@ class TransactionState extends RefCounted:
 	## corrupt switch recovery 在严格读取终态签发的一次性 Storage reset 授权。
 	## [br]
 	## @api framework_internal
-	var reset_authorization: GFStorageFamilyResetAuthorization = null
+	var reset_authorization: RefCounted = null
 
 	## corrupt target 是否必须先完成已授权的 Storage family reset。
 	## [br]
@@ -4260,6 +4329,24 @@ class TransactionState extends RefCounted:
 	var write_admitted: bool = false
 
 
+	# --- 私有变量 ---
+
+	## 可选完整下载文档，复用同一候选应用和保存事务。
+	## [br]
+	## @api private
+	var _sync_document: GFSaveDocument = null
+
+	## 与候选同一次事务持久化的框架 checkpoint。
+	## [br]
+	## @api private
+	var _sync_checkpoint: Dictionary = {}
+
+	## flush 后、Provider apply 前必须匹配的内容代际。
+	## [br]
+	## @api private
+	var _expected_sync_generation: int = -1
+
+
 	# --- 框架内部方法 ---
 
 	## 在终态提交前清空不应跨操作生命期保留的请求与 mutation payload。
@@ -4275,5 +4362,8 @@ class TransactionState extends RefCounted:
 		mutation_candidates.clear()
 		mutation_provider_ids = PackedStringArray()
 		mutation_snapshots.clear()
+		_sync_document = null
+		_sync_checkpoint.clear()
+		_expected_sync_generation = -1
 		reset_authorization = null
 		requires_family_reset = false

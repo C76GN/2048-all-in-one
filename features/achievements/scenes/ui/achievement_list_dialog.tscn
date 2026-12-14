@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://features/achievements/scripts/ui/achievement_list_dialog.gd" id="1_dialog"]
 
-[node name="AchievementListDialog" type="Control"]
+[node name="AchievementListDialog" type="Control" node_paths=PackedStringArray("modal_backdrop", "modal_surface")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,6 +11,8 @@ grow_horizontal = 2
 grow_vertical = 2
 process_mode = 3
 script = ExtResource("1_dialog")
+modal_backdrop = NodePath("DimBackground")
+modal_surface = NodePath("OuterMargin/Surface")
 
 [node name="DimBackground" type="ColorRect" parent="."]
 layout_mode = 1

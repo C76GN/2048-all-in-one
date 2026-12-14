@@ -312,10 +312,10 @@ func get_value(
 		"found",
 		false
 	):
-		return GFVariantData.duplicate_variant(fallback) if copy_value else fallback
+		return GFVariantData.duplicate_graph(fallback) if copy_value else fallback
 
 	var value: Variant = GFVariantData.get_option_value(read_result, "value")
-	return GFVariantData.duplicate_variant(value) if copy_value else value
+	return GFVariantData.duplicate_graph(value) if copy_value else value
 
 
 ## 检查路径是否存在。
@@ -372,7 +372,7 @@ func set_value(path: Variant, value: Variant) -> bool:
 
 	if not _write_path(
 		segments,
-		GFVariantData.duplicate_variant(value)
+		GFVariantData.duplicate_graph(value)
 	):
 		return false
 
@@ -998,9 +998,9 @@ func _make_change(
 	return {
 		"kind": kind,
 		"path": _format_path_segments(segments),
-		"path_segments": GFVariantData.duplicate_variant(segments),
-		"old_value": GFVariantData.duplicate_variant(old_value),
-		"new_value": GFVariantData.duplicate_variant(new_value),
+		"path_segments": GFVariantData.duplicate_graph(segments),
+		"old_value": GFVariantData.duplicate_graph(old_value),
+		"new_value": GFVariantData.duplicate_graph(new_value),
 		"old_exists": old_exists,
 		"new_exists": new_exists,
 		"old_type": type_string(typeof(old_value)),
@@ -1065,7 +1065,7 @@ func _enqueue_change(change: Dictionary) -> void:
 	if _dirty_change_indices.has(path_identity):
 		var change_index: int = GFVariantData.to_int(_dirty_change_indices[path_identity])
 		var existing: Dictionary = _dirty_changes[change_index]
-		existing["new_value"] = GFVariantData.duplicate_variant(GFVariantData.get_option_value(change, "new_value"))
+		existing["new_value"] = GFVariantData.duplicate_graph(GFVariantData.get_option_value(change, "new_value"))
 		existing["new_exists"] = GFVariantData.get_option_bool(change, "new_exists")
 		existing["new_type"] = GFVariantData.get_option_string(change, "new_type")
 		existing["kind"] = _merge_change_kind(
@@ -1157,7 +1157,7 @@ func _copy_changes(changes: Array[Dictionary]) -> Array[Dictionary]:
 	return result
 
 
-## 遍历订阅快照并派发匹配变更；已移除订阅会跳过，无效回调会先取消订阅。
+## 遍历订阅快照；每次交付前复核回调与弱 owner，防止前一同步回调释放 owner 后继续通知。
 ## [br]
 ## @api private
 ## [br]
@@ -1178,6 +1178,15 @@ func _notify_subscribers(changes: Array[Dictionary]) -> void:
 			continue
 		for change: Dictionary in changes:
 			if _find_subscription_index(subscription_id) == -1:
+				break
+			if (
+				not callback.is_valid()
+				or (
+					GFVariantData.get_option_value(subscription, "owner_ref") is WeakRef
+					and _get_subscription_owner(subscription) == null
+				)
+			):
+				var _invalid_owner_unsubscribed: bool = unsubscribe(subscription_id)
 				break
 			if _subscription_matches_change(subscription, change):
 				callback.call(

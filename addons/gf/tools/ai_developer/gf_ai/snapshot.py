@@ -12,7 +12,7 @@ from typing import Any
 from . import api_policy, catalog, dependencies, documentation
 from .constants import DEFAULT_CONTRACT_PATH, DEFAULT_SNAPSHOT_PATH, SCHEMA_ROOT, SNAPSHOT_SCHEMA_VERSION, TOOL_VERSION
 from .contract import load_contract
-from .paths import atomic_write_json, read_json_object, resolve_project_path
+from .paths import DEFAULT_MAX_JSON_BYTES, atomic_write_json, read_bounded_bytes, read_json_object, resolve_project_path, strict_json_loads
 from .schema import validate_schema_file
 
 
@@ -37,12 +37,15 @@ class ProjectInspection:
 	_snapshot_json: str
 
 	def contract_result(self) -> dict[str, Any]:
+		"""从已保存的 JSON 返回独立的契约副本，供调用方自由修改。"""
 		return json.loads(self._contract_json)
 
 	def snapshot_result(self) -> dict[str, Any]:
+		"""从同一次采集结果解码快照，避免共享可变的嵌套对象。"""
 		return json.loads(self._snapshot_json)
 
 	def validation_result(self) -> dict[str, Any]:
+		"""从同一代的契约和观察结果汇总有效性与偏离情况。"""
 		contract = self.contract_result()
 		observed = self.snapshot_result()
 		return {
@@ -66,6 +69,7 @@ def build_snapshot(
 	project_root: Path,
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 ) -> dict[str, Any]:
+	"""Observe the current project against its intent contract and return the in-memory snapshot."""
 	return inspect_project(project_root, contract_relative_path).snapshot_result()
 
 
@@ -211,12 +215,14 @@ def write_snapshot(
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 	output_relative_path: str = DEFAULT_SNAPSHOT_PATH,
 ) -> dict[str, Any]:
+	"""Publish a project snapshot to a separate JSON artifact after rechecking the captured source."""
 	output_path = resolve_project_path(project_root, output_relative_path)
 	contract_path = resolve_project_path(project_root, contract_relative_path)
 	if output_path == contract_path or output_path.suffix != ".json":
 		raise ValueError("Snapshot output must be a JSON artifact separate from the project contract.")
-	if output_path.exists():
-		previous = read_json_object(output_path)
+	previous_bytes = read_bounded_bytes(output_path, DEFAULT_MAX_JSON_BYTES) if output_path.exists() else None
+	if previous_bytes is not None:
+		previous = strict_json_loads(previous_bytes.decode("utf-8"))
 		if validate_schema_file(previous, SCHEMA_ROOT / "project_snapshot.schema.json"):
 			raise ValueError("Snapshot output already belongs to a non-snapshot project file.")
 	snapshot = build_snapshot(project_root, contract_relative_path)
@@ -226,6 +232,11 @@ def write_snapshot(
 			"Generated project snapshot violates its schema: "
 			+ "; ".join(f"{item['path']}: {item['message']}" for item in schema_issues[:10])
 		)
+	# 扫描期间项目可能创建或替换目标文件。发布前再次核对捕获的源身份，原子替换本身只保证写入完整。
+	output_path = resolve_project_path(project_root, output_relative_path)
+	current_bytes = read_bounded_bytes(output_path, DEFAULT_MAX_JSON_BYTES) if output_path.exists() else None
+	if current_bytes != previous_bytes:
+		raise ValueError("Snapshot output changed while the project was scanned.")
 	atomic_write_json(output_path, snapshot)
 	return {"ok": bool(snapshot["drift"]["ok"]), "path": output_relative_path, "snapshot": snapshot}
 
@@ -234,6 +245,7 @@ def project_context(
 	project_root: Path,
 	contract_relative_path: str = DEFAULT_CONTRACT_PATH,
 ) -> dict[str, Any]:
+	"""Return declared intent and observed drift from a single inspection of the project."""
 	inspection = inspect_project(project_root, contract_relative_path)
 	contract_result = inspection.contract_result()
 	snapshot = inspection.snapshot_result()
@@ -373,7 +385,7 @@ def _api_package_policy_drift_issues(analysis: dict[str, Any]) -> list[dict[str,
 	issues: list[dict[str, str]] = []
 	status = str(analysis.get("status", "partial"))
 	if status == "contract_invalid":
-		# The contract root diagnostic already explains this blocked judgment.
+		# 契约根节点的诊断已说明本次判定受阻的原因。
 		return issues
 	if status != "complete":
 		issues.append(_issue(
@@ -716,7 +728,7 @@ def _module_dependency_drift_issues(
 			"error",
 			"observed_module_dependency_cycle",
 			"$.architecture.modules",
-			f"Observed project source contains a module dependency cycle: {' -> '.join(module_ids + module_ids[:1])}.",
+			f"Observed module dependency cycle members: {', '.join(module_ids)}.",
 		))
 
 	unowned_count = int(analysis.get("unowned_reference_count", 0))
@@ -763,13 +775,16 @@ def _dependency_edge_evidence(edge: dict[str, Any]) -> tuple[str, str]:
 	return source_path, f" Evidence: {source_path}:{line} {kind} {symbol!r}."
 
 
+def read_project_godot_version(project_root: Path) -> str:
+	"""Read the declared engine version without inspecting project sources or the catalog."""
+	features = _string_array_setting(_read_project_source(project_root), "config/features")
+	return next((item for item in features if re.fullmatch(r"\d+\.\d+(?:\.\d+)?", item)), "")
+
+
 def _read_project_source(project_root: Path) -> str:
 	try:
 		path = resolve_project_path(project_root, "project.godot", must_exist=True)
-		with path.open("rb") as stream:
-			raw = stream.read(16 * 1024 * 1024 + 1)
-		if len(raw) > 16 * 1024 * 1024:
-			raise ValueError("project.godot exceeds the 16 MiB snapshot input budget.")
+		raw = read_bounded_bytes(path, 16 * 1024 * 1024)
 		return raw.decode("utf-8", errors="strict")
 	except (OSError, UnicodeDecodeError, ValueError) as exc:
 		raise ValueError(f"project.godot is unreadable: {exc}") from exc

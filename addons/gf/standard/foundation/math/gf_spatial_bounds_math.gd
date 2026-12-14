@@ -67,6 +67,60 @@ static func is_finite_rect2(rect: Rect2) -> bool:
 	)
 
 
+## 计算点到闭合矩形的最短距离平方。标量运算保留大坐标下的距离精度。
+## [br]
+## @api framework_internal
+## [br]
+## @since unreleased
+## [br]
+## @param point: 有限坐标点。
+## [br]
+## @param rect: 已归一化的有限矩形。
+## [br]
+## @return 点位于矩形内部或边界时为零。
+static func distance_squared_to_rect2(point: Vector2, rect: Rect2) -> float:
+	return distance_squared_to_extents_2d(
+		point,
+		rect.position,
+		rect.position.x + rect.size.x,
+		rect.position.y + rect.size.y
+	)
+
+
+## 计算点到闭合区间的距离平方，供索引节点剪枝与原矩形精查共用。
+## [br]
+## @api framework_internal
+## [br]
+## @since unreleased
+## [br]
+## @param point: 有限查询点。
+## [br]
+## @param lower: 两轴下界。
+## [br]
+## @param upper_x: X 轴的标量上界。
+## [br]
+## @param upper_y: Y 轴的标量上界。
+## [br]
+## @return 点到区间最近点的距离平方。
+static func distance_squared_to_extents_2d(
+	point: Vector2,
+	lower: Vector2,
+	upper_x: float,
+	upper_y: float
+) -> float:
+	var dx: float = point.x - clampf(
+		point.x,
+		lower.x,
+		upper_x
+	)
+	var dy: float = point.y - clampf(
+		point.y,
+		lower.y,
+		upper_y
+	)
+	return dx * dx + dy * dy
+
+
 ## 判断 AABB 的起点、尺寸和终点是否都有限。
 ## [br]
 ## @api framework_internal

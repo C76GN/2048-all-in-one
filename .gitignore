@@ -13,6 +13,7 @@ export_credentials.cfg
 # Mono-specific ignores
 .mono/
 data_*/
+!addons/gf/extensions/data_batch/
 mono_crash.*.json
 
 # Repomix files

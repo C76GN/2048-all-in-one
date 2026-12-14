@@ -567,7 +567,6 @@ func _apply_safe_area_margins(extra_margins: Dictionary) -> void:
 		GameTaskPageLayoutUtility.apply_required_safe_area_margins(
 			_viewport_utility,
 			_safe_margin,
-			get_viewport(),
 			extra_margins
 		)
 	)

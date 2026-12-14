@@ -2761,6 +2761,7 @@ func _create_setup(
 	assert_not_null(platform_stub)
 
 	await architecture.register_utility(GFStorageUtility, storage)
+	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
 	await architecture.register_utility(GFTimeUtility, time_utility)
 	await architecture.register_utility(
 		GFSaveProfileUtility,

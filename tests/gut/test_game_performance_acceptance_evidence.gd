@@ -105,6 +105,13 @@ func test_complete_real_series_reaches_120_samples_and_uses_p95() -> void:
 	assert_true(results.size() == 1)
 	var result: Dictionary = GFVariantData.as_dictionary(results[0])
 	assert_true(GFVariantData.get_option_bool(result, &"passed"))
+	var intervals: Dictionary = GFVariantData.get_option_dictionary(result, &"frame_intervals")
+	assert_true(GFVariantData.get_option_bool(intervals, &"ok"))
+	assert_true(GFVariantData.get_option_int(intervals, &"budget_us") == 16667)
+	assert_true(GFVariantData.get_option_int(intervals, &"p95_us") == 10000)
+	assert_true(GFVariantData.get_option_int(intervals, &"p99_us") == 10000)
+	assert_true(GFVariantData.get_option_int(intervals, &"max_window_us") == 30000)
+	assert_true(GFVariantData.get_option_int(intervals, &"sample_count") == 120)
 	var series: Dictionary = GFVariantData.get_option_dictionary(result, &"series")
 	assert_true(
 		GFVariantData.get_option_int(
@@ -156,6 +163,31 @@ func test_complete_real_series_reaches_120_samples_and_uses_p95() -> void:
 		"独立的 256 样本指标窗口不得扩大原有 96 条 GFSessionTrace 预算。"
 	)
 
+	var architecture: GFArchitecture = fixture[&"architecture"]
+	architecture.dispose()
+
+
+func test_frame_window_never_spans_a_background_gap() -> void:
+	var fixture: Dictionary = await _create_fixture()
+	var diagnostics: GameDiagnosticsUtility = fixture[&"diagnostics"]
+	var trace: GamePerformanceTraceUtility = fixture[&"trace"]
+	var clock: GFManualClock = fixture[&"clock"]
+	var started: Dictionary = diagnostics.begin_gameplay_acceptance_case(
+		&"steam_keyboard_standard", _steam_standard_observation()
+	)
+	assert_true(GFVariantData.get_option_bool(started, &"accepted"))
+	_record_frame_samples(trace, clock, 2, 40.0)
+	assert_true(trace.summarize_frame_intervals(3, 16667).is_empty())
+	trace.break_frame_continuity()
+	assert_true(clock.advance_usec(5000000))
+	_record_frame_samples(trace, clock, 3, 10.0)
+	var snapshot: Dictionary = diagnostics.finish_gameplay_acceptance_case()
+	assert_true(GFVariantData.get_option_string_name(snapshot, &"measurement_status") == &"partial")
+	var summary: Dictionary = trace.summarize_frame_intervals(3, 16667)
+	assert_true(GFVariantData.get_option_int(summary, &"sample_count") == 5)
+	assert_true(GFVariantData.get_option_int(summary, &"over_budget_count") == 2)
+	assert_true(GFVariantData.get_option_int(summary, &"max_window_us") == 30000)
+	assert_true(GFVariantData.get_option_int(summary, &"p99_us") == 40000)
 	var architecture: GFArchitecture = fixture[&"architecture"]
 	architecture.dispose()
 

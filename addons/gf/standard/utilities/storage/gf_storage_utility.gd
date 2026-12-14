@@ -94,12 +94,29 @@ enum _AsyncTaskState {
 	ACCEPTED,
 	## 工作回调正在运行。
 	RUNNING,
+	## 读盘完成，协作执行器在后续 tick 继续独占校验。
+	VALIDATING,
 	## 工作已结束，正在处理终态。
 	SETTLING,
 }
 
 
 # --- 常量 ---
+
+## 负责单次读取与独占图校验，不引用场景、请求句柄或服务实例。
+## [br]
+## @api private
+const _ReadJob = preload("res://addons/gf/standard/utilities/storage/gf_storage_read_job.gd")
+
+## 同步写入、迁移预检和独占交付共享的纯值边界。
+## [br]
+## @api private
+const _PayloadValidator = preload("res://addons/gf/standard/utilities/storage/gf_storage_payload_validator.gd")
+
+## 记录当前操作遇到的底层文件或目录错误。
+## [br]
+## @api private
+const _IO_TRACE = preload("res://addons/gf/standard/utilities/storage/gf_storage_io_trace.gd")
 
 ## 预加载存储逻辑文件族帮助器脚本。
 ## [br]
@@ -130,24 +147,6 @@ const _TRANSACTION_MARKER_SCHEMA_VERSION: int = 2
 ## @api private
 ## [br]
 const _MAX_TRANSACTION_FILES: int = 64
-
-## 异步存档载荷验证允许遍历的最大嵌套深度。
-## [br]
-## @api private
-## [br]
-const _PAYLOAD_VALIDATION_MAX_DEPTH: int = 128
-
-## 异步存档载荷验证允许访问的最大值数量。
-## [br]
-## @api private
-## [br]
-const _PAYLOAD_VALIDATION_MAX_VALUES: int = 1_000_000
-
-## 异步存档载荷验证允许计量的最大字节数。
-## [br]
-## @api private
-## [br]
-const _PAYLOAD_VALIDATION_MAX_BYTES: int = 64 * 1024 * 1024
 
 ## 保留的异步迟到结算记录容量上限。
 ## [br]
@@ -329,7 +328,7 @@ var codec: GFStorageCodec = GFStorageCodec.new()
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 var max_read_bytes: int = 64 * 1024 * 1024:
 	set(value):
 		if value <= 0:
@@ -362,9 +361,11 @@ var use_integrity_checksum: bool = false
 ## @api public
 var strict_integrity: bool = true
 
-## 启用完整性校验时，是否要求载荷必须包含 `_meta.checksum`。
+## 启用完整性校验时，是否要求文档包含 `__gf_storage_document.integrity.digest`。
 ## [br]
 ## @api public
+## [br]
+## @since 1.24.0
 var require_integrity_checksum: bool = true
 
 ## 是否写入时间戳、编码格式和压缩方式等诊断元数据。
@@ -402,6 +403,23 @@ var allowed_resource_load_type_hints: PackedStringArray = PackedStringArray()
 ## [br]
 ## @since 6.0.0
 var require_resource_load_type_hint: bool = true
+
+## 协作模式每个 tick 用于校验独占解码结果的微秒配额。零表示一次完成。请求入队时冻结。
+## 只在校验检查点让出执行权。读盘、整体解码、迁移、默认值合并、最终复检和隔离复制不受此配额约束。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+var owned_read_validation_budget_usec: int = 2000:
+	set(value):
+		owned_read_validation_budget_usec = maxi(value, 0)
+
+## 为之后的独占读取记录阶段耗时，通过对应句柄的 get_delivery_metrics() 查询。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+var measure_owned_reads: bool = false
 
 ## 异步 Storage 请求的执行模式。首个合法异步请求入队后冻结。
 ## [br]
@@ -503,6 +521,11 @@ var _async_late_settlements: Array[Dictionary] = []
 ## [br]
 var _clock: GFClock = GFClock.new()
 
+## 分片配额独立于调用方期限。默认用真实时间，测试可独立控制检查点。
+## [br]
+## @api private
+var _validation_clock: GFClock
+
 ## 下一个异步请求编号。
 ## [br]
 ## @api private
@@ -598,6 +621,16 @@ var _is_disposing: bool = false
 ## @api private
 ## [br]
 var _io_admission_open: bool = true
+
+## 内部同步读取对下一次 load_data 的一次性投影请求；入口先消费，等待与回调中的普通重入不会继承。
+## [br]
+## @api private
+var _json_projection_requested: bool = false
+
+## 自定义 migrate_data 调用父实现时，将实际默认字段绑定到当前读取；嵌套读取单独持有自己的结果。
+## [br]
+## @api private
+var _migration_projection: GFStorageReadResult
 
 ## 当前待完成的静默等待结果；非 null 时表示已请求 quiesce。
 ## [br]
@@ -714,7 +747,7 @@ func dispose() -> void:
 	_try_complete_quiesce()
 
 
-## 驱动异步存档任务完成检查；cooperative 模式还会在主线程执行至多一个完整 I/O。
+## 驱动异步存档任务完成检查；cooperative 模式每轮执行至多一次 I/O 或继续校验当前独占读取。
 ## [br]
 ## @api public
 ## [br]
@@ -922,7 +955,7 @@ func load_resource(file_name: String, type_hint: String = "") -> Resource:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param file_name: canonical Resource logical path。
 ## [br]
@@ -999,7 +1032,7 @@ func load_resource_with_revision(file_name: String, type_hint: String = "") -> G
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 创建与布局校验结果。
 func create_revision_storage() -> Error:
@@ -1029,7 +1062,7 @@ func create_revision_storage() -> Error:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param file_name: canonical portable logical file path。
 ## [br]
@@ -1102,7 +1135,7 @@ func list_files(
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param directory_name: 空或 portable logical directory；空表示从 root 查询。
 ## [br]
@@ -1386,11 +1419,34 @@ func reset_file_family_request_async(
 
 # --- 公共方法（纯数据存取） ---
 
-## 保存纯字典数据。
+## 保存字典并返回本次操作实际失败的物理成员和路径长度。
 ## [br]
 ## @api public
 ## [br]
 ## @since unreleased
+## [br]
+## @param file_name: 逻辑文件名。
+## [br]
+## @param data: 业务字典。
+## [br]
+## @schema data: 与 save_data 相同。
+## [br]
+## @return: 保存结果。
+## [br]
+## @schema return: error_code 和 io_diagnostic。诊断含底层错误、操作、成员类别及物理根和实际路径的 UTF-16 长度。
+func save_data_result(file_name: String, data: Dictionary) -> Dictionary:
+	_IO_TRACE.begin(GFStorageFamilyStore.make_storage_root_path_for_framework(save_dir_name))
+	var code: Error = save_data(file_name, data)
+	var result: Dictionary = { "error_code": code, "io_diagnostic": _IO_TRACE.current(code) }
+	_IO_TRACE.end()
+	return result
+
+
+## 保存纯字典数据。
+## [br]
+## @api public
+## [br]
+## @since 12.0.0
 ## [br]
 ## @param file_name: 目标文件名。
 ## [br]
@@ -1620,56 +1676,10 @@ func save_data_group(files: Dictionary) -> Error:
 ## [br]
 ## @return 强类型读取结果；调用方必须先检查 ok，再读取 payload。
 func load_data(file_name: String) -> GFStorageReadResult:
-	if not _io_admission_open:
-		last_load_result = _make_load_failure(
-			"Storage I/O admission is closed.",
-			ERR_UNAVAILABLE,
-			GFStorageReadResult.FailureKind.UNAVAILABLE
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-	if not _validate_public_file_name(file_name, "load_data"):
-		last_load_result = _make_load_failure(
-			"Storage file name is invalid.",
-			ERR_INVALID_PARAMETER,
-			GFStorageReadResult.FailureKind.INVALID_REQUEST
-		)
-		return last_load_result.duplicate_result()
-
-	ignore_pause = true
-	var readiness_error: Error = _ensure_storage_ready()
-	if readiness_error != OK:
-		last_load_result = _make_readiness_load_failure_for_target(file_name, readiness_error)
-		return last_load_result.duplicate_result()
-	if not _wait_for_async_tasks_for_file(file_name):
-		last_load_result = _make_load_failure(
-			"Storage file is still settling an async result.",
-			ERR_BUSY,
-			GFStorageReadResult.FailureKind.UNAVAILABLE
-		)
-		return last_load_result.duplicate_result()
-	if not _is_sync_io_admission_current():
-		last_load_result = _make_load_failure(
-			"Storage I/O admission closed while waiting for async work.",
-			ERR_UNAVAILABLE,
-			GFStorageReadResult.FailureKind.UNAVAILABLE
-		)
-		return last_load_result.duplicate_result()
-	readiness_error = _ensure_storage_ready()
-	if readiness_error != OK:
-		last_load_result = _make_readiness_load_failure_for_target(file_name, readiness_error)
-		return last_load_result.duplicate_result()
-	var prepare_error: Error = _prepare_family_for_read_after_readiness(file_name)
-	if prepare_error != OK:
-		var failure_kind: GFStorageReadResult.FailureKind = _classify_load_failure(prepare_error)
-		last_load_result = _make_load_failure(
-			"File not found" if prepare_error == ERR_FILE_NOT_FOUND else "Storage family unavailable",
-			prepare_error,
-			failure_kind
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-	return _read_json(file_name)
+	_IO_TRACE.begin(GFStorageFamilyStore.make_storage_root_path_for_framework(save_dir_name))
+	var result: GFStorageReadResult = _load_data(file_name)
+	_IO_TRACE.end()
+	return result
 
 
 ## 校验一个已经 canonical 的 portable logical 数据文件名。
@@ -1831,7 +1841,7 @@ func load_data_request_async(file_name: String, options: GFStorageAsyncRequestOp
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param file_name: 目标 portable logical 文件名。
 ## [br]
@@ -1967,6 +1977,7 @@ func migrate_data(
 	_from_version: int,
 	_to_version: int
 ) -> Dictionary:
+	var projection: GFStorageReadResult = _migration_projection
 	var execution: Dictionary = _execute_registered_migrations(
 		data,
 		_from_version,
@@ -1990,7 +2001,12 @@ func migrate_data(
 		return data.duplicate(true)
 	var migrated: Dictionary = GFVariantData.get_option_dictionary(execution, "payload")
 	if not default_values_for_new_keys.is_empty():
-		migrated = _merge_default_values(migrated, default_values_for_new_keys)
+		migrated = _merge_default_values(
+			migrated,
+			default_values_for_new_keys,
+			{},
+			projection
+		)
 	return migrated
 
 
@@ -2105,6 +2121,23 @@ func get_registered_migrations() -> Array[Dictionary]:
 
 # --- 框架内部方法 ---
 
+## 同一次同步读取额外保留只读 JSON 输入投影；不扩展文件格式、公开 Dictionary 结果或异步 worker 协议。
+## [br]
+## @api framework_internal
+## [br]
+## @since 12.0.0
+## [br]
+## @param file_name: 目标逻辑文件名。
+## [br]
+## @return: 沿用 load_data 的结果及实际重写；投影只在 JSON 成功读取且未迁移时可用。
+func load_data_with_json_projection_for_framework(file_name: String) -> GFStorageReadResult:
+	var previous_request: bool = _json_projection_requested
+	_json_projection_requested = true
+	var result: GFStorageReadResult = load_data(file_name)
+	_json_projection_requested = previous_request
+	return result
+
+
 ## 离线 revision 迁移器的准备入口；调用方必须独占整个存储 root。
 ## [br]
 ## @api framework_internal
@@ -2175,10 +2208,12 @@ func validate_family_reset_authorization_for_framework(file_name: String, author
 ## [br]
 ## @since 11.0.0
 ## [br]
-## @param clock: 非空单调时钟。
+## @param clock: 非空的调用方生命周期时钟。
+## [br]
+## @param validation_clock: 可选的协作校验时钟，不影响请求期限和实际耗时诊断。
 ## [br]
 ## @return 尚未分配请求且没有排队或活动任务时返回 true。
-func set_async_clock_for_framework(clock: GFClock) -> bool:
+func set_async_clock_for_framework(clock: GFClock, validation_clock: GFClock = null) -> bool:
 	if (
 		clock == null
 		or _next_async_request_id != 1
@@ -2187,6 +2222,7 @@ func set_async_clock_for_framework(clock: GFClock) -> bool:
 	):
 		return false
 	_clock = clock
+	_validation_clock = validation_clock
 	return true
 
 
@@ -2403,7 +2439,7 @@ func move_reset_family_member_for_framework(
 		return ERR_INVALID_PARAMETER
 	if not _absolute_storage_leaf_exists(source_path):
 		return ERR_FILE_NOT_FOUND
-	return DirAccess.rename_absolute(source_path, target_path)
+	return _IO_TRACE.rename(source_path, target_path)
 
 
 ## 删除一个 exact reset intent 或 retirement identity root。
@@ -2462,6 +2498,132 @@ func claim_reset_family_for_framework(family_store: GFStorageFamilyStore, descri
 
 
 # --- 私有/辅助方法 ---
+
+## 在当前调用的诊断作用域中读取逻辑存档与事务成员。
+## [br]
+## @api private
+func _load_data(file_name: String) -> GFStorageReadResult:
+	var preserve_json_projection: bool = _json_projection_requested
+	_json_projection_requested = false
+	if not _io_admission_open:
+		var failure: GFStorageReadResult = _make_load_failure(
+			"Storage I/O admission is closed.",
+			ERR_UNAVAILABLE,
+			GFStorageReadResult.FailureKind.UNAVAILABLE
+		)
+		_bind_read_result_origin(failure, file_name)
+		return _finish_sync_read(failure)
+	if not _validate_public_file_name(file_name, "load_data"):
+		var failure: GFStorageReadResult = _make_load_failure(
+			"Storage file name is invalid.",
+			ERR_INVALID_PARAMETER,
+			GFStorageReadResult.FailureKind.INVALID_REQUEST
+		)
+		return _finish_sync_read(failure)
+
+	ignore_pause = true
+	var readiness_error: Error = _ensure_storage_ready()
+	if readiness_error != OK:
+		var failure: GFStorageReadResult = _make_readiness_load_failure_for_target(file_name, readiness_error)
+		return _finish_sync_read(failure)
+	if not _wait_for_async_tasks_for_file(file_name):
+		var failure: GFStorageReadResult = _make_load_failure(
+			"Storage file is still settling an async result.",
+			ERR_BUSY,
+			GFStorageReadResult.FailureKind.UNAVAILABLE
+		)
+		return _finish_sync_read(failure)
+	if not _is_sync_io_admission_current():
+		var failure: GFStorageReadResult = _make_load_failure(
+			"Storage I/O admission closed while waiting for async work.",
+			ERR_UNAVAILABLE,
+			GFStorageReadResult.FailureKind.UNAVAILABLE
+		)
+		return _finish_sync_read(failure)
+	readiness_error = _ensure_storage_ready()
+	if readiness_error != OK:
+		var failure: GFStorageReadResult = _make_readiness_load_failure_for_target(file_name, readiness_error)
+		return _finish_sync_read(failure)
+	var prepare_error: Error = _prepare_family_for_read_after_readiness(file_name)
+	if prepare_error != OK:
+		var failure_kind: GFStorageReadResult.FailureKind = _classify_load_failure(prepare_error)
+		var failure: GFStorageReadResult = _make_load_failure(
+			"File not found" if prepare_error == ERR_FILE_NOT_FOUND else "Storage family unavailable",
+			prepare_error,
+			failure_kind
+		)
+		_bind_read_result_origin(failure, file_name)
+		return _finish_sync_read(failure)
+	return _read_json(file_name, preserve_json_projection)
+
+
+## 附上本次 I/O 诊断并发布隔离快照。仅已解码的结果沿用原有的完整性通知与日志。
+## [br]
+## @api private
+func _finish_sync_read(
+	result: GFStorageReadResult,
+	file_name: String = "",
+	decoded_path: String = ""
+) -> GFStorageReadResult:
+	result.io_diagnostic = _IO_TRACE.current(result.error_code)
+	if not decoded_path.is_empty():
+		var report_error: bool = not result.ok and result.failure_kind != GFStorageReadResult.FailureKind.LIMIT_EXCEEDED
+		var notify: bool = _should_emit_load_integrity_failed(result) if not result.ok else result.integrity_status == GFStorageReadResult.IntegrityStatus.INVALID
+		# 信号和日志回调可修改当前快照或重入读取；最终快照仍从本次结果生成。
+		if (
+			report_error
+			or (
+				notify
+				and data_integrity_failed.has_connections()
+			)
+		):
+			last_load_result = result.duplicate_result()
+		if notify:
+			data_integrity_failed.emit(
+				file_name,
+				result.error if not result.ok else "Integrity checksum mismatch"
+			)
+		if report_error:
+			if not result.is_integrity_accepted():
+				push_warning(
+					"[GFStorageUtility][storage_utility.data_integrity_failed] Cannot read data: %s, reason: %s."
+					% [decoded_path, result.error]
+				)
+			else:
+				push_error(
+					"[GFStorageUtility][storage_utility.data_read_failed] Cannot read data: %s, reason: %s."
+					% [decoded_path, result.error]
+				)
+	last_load_result = result.duplicate_result()
+	return result
+
+
+## 在执行线程为一次操作建立独立诊断范围，返回前把失败详情附到该操作的结果。
+## [br]
+## @api private
+func _run_io_worker(callback: Callable, root: String) -> Variant:
+	_IO_TRACE.begin(root)
+	var value: Variant = callback.call()
+	if value is Dictionary:
+		var report: Dictionary = value
+		var error: Error = GFVariantData.get_option_int(
+			report,
+			"error",
+			GFVariantData.get_option_int(
+				report,
+				"error_code",
+				OK
+			)
+		) as Error
+		var detail: Dictionary = _IO_TRACE.current(error)
+		if not detail.is_empty():
+			report["io_diagnostic"] = detail
+	elif value is GFStorageReadResult:
+		var read: GFStorageReadResult = value
+		read.io_diagnostic = _IO_TRACE.current(read.error_code)
+	_IO_TRACE.end()
+	return value
+
 
 ## 验证目录查询参数、完成恢复后读取逻辑目录清单。
 ## [br]
@@ -2850,6 +3012,26 @@ func _enqueue_async_save(
 	operation: GFStorageAsyncOperation,
 	operation_name: String
 ) -> Error:
+	_IO_TRACE.begin(GFStorageFamilyStore.make_storage_root_path_for_framework(save_dir_name))
+	var code: Error = _enqueue_async_save_in_scope(
+		file_name,
+		data,
+		operation,
+		operation_name
+	)
+	_IO_TRACE.end()
+	return code
+
+
+## 接纳异步保存，并将文件系统失败归入当前操作。
+## [br]
+## @api private
+func _enqueue_async_save_in_scope(
+	file_name: String,
+	data: Dictionary,
+	operation: GFStorageAsyncOperation,
+	operation_name: String
+) -> Error:
 	if _is_disposing or not _io_admission_open:
 		_complete_async_operation(
 			operation,
@@ -2920,6 +3102,26 @@ func _enqueue_async_save(
 ## @api private
 ## [br]
 func _enqueue_async_payload_save(
+	file_name: String,
+	transfer: GFStoragePayloadTransfer,
+	operation: GFStorageAsyncOperation,
+	operation_name: String
+) -> Error:
+	_IO_TRACE.begin(GFStorageFamilyStore.make_storage_root_path_for_framework(save_dir_name))
+	var code: Error = _enqueue_async_payload_save_in_scope(
+		file_name,
+		transfer,
+		operation,
+		operation_name
+	)
+	_IO_TRACE.end()
+	return code
+
+
+## 收集预编码载荷保存期间的文件系统诊断。
+## [br]
+## @api private
+func _enqueue_async_payload_save_in_scope(
 	file_name: String,
 	transfer: GFStoragePayloadTransfer,
 	operation: GFStorageAsyncOperation,
@@ -3049,6 +3251,26 @@ func _enqueue_async_load(
 	operation_name: String,
 	owned_state: GFStorageAsyncRequestState = null
 ) -> Error:
+	_IO_TRACE.begin(GFStorageFamilyStore.make_storage_root_path_for_framework(save_dir_name))
+	var code: Error = _enqueue_async_load_in_scope(
+		file_name,
+		operation,
+		operation_name,
+		owned_state
+	)
+	_IO_TRACE.end()
+	return code
+
+
+## 接纳异步读取并保留准入期间的失败原因。
+## [br]
+## @api private
+func _enqueue_async_load_in_scope(
+	file_name: String,
+	operation: GFStorageAsyncOperation,
+	operation_name: String,
+	owned_state: GFStorageAsyncRequestState = null
+) -> Error:
 	if _is_disposing or not _io_admission_open:
 		var unavailable_result: GFStorageReadResult = _make_load_failure(
 			"Storage utility is not accepting new I/O.",
@@ -3091,6 +3313,7 @@ func _enqueue_async_load(
 	var readiness_error: Error = _ensure_storage_ready()
 	if readiness_error != OK:
 		var readiness_result: GFStorageReadResult = _make_readiness_load_failure_for_target(canonical_file_name, readiness_error)
+		readiness_result.io_diagnostic = _IO_TRACE.current(readiness_result.error_code)
 		_deliver_async_load_result(
 			file_name,
 			operation,
@@ -3120,6 +3343,8 @@ func _enqueue_async_load(
 			"codec_options": _get_codec_options(),
 			"operation": operation,
 			"request_state": owned_state,
+			"validation_budget_usec": owned_read_validation_budget_usec,
+			"measure_read": owned_state != null and measure_owned_reads,
 		}
 	)
 	_request_async_start_only()
@@ -3404,6 +3629,10 @@ func _complete_async_operation(
 	var operation_kind: StringName = operation.get_operation()
 	match operation_kind:
 		GFStorageAsyncOperation.OPERATION_SAVE:
+			var detail: Dictionary = _IO_TRACE.current(error_code)
+			if not detail.is_empty():
+				write_validation_report = write_validation_report.duplicate()
+				write_validation_report["io_diagnostic"] = detail
 			read_result = null
 			delete_result = null
 			reset_result = null
@@ -3707,7 +3936,9 @@ func _make_owned_read_receipt(
 func _complete_owned_read(
 	request_state: GFStorageAsyncRequestState,
 	result: GFStorageReadResult,
-	delivery_supported: bool = true
+	delivery_supported: bool = true,
+	validated_job: _ReadJob = null,
+	metrics: Dictionary = {}
 ) -> void:
 	if request_state == null or not request_state.is_pending():
 		return
@@ -3734,16 +3965,30 @@ func _complete_owned_read(
 		and ticket != null
 		and ticket.get_state() == GFStorageOwnedRead.State.WAITING
 	):
-		var validation: Dictionary = _validate_thread_payload(
-			{ "payload": result.payload, "metadata": result.metadata },
-			_PAYLOAD_VALIDATION_MAX_VALUES,
-			_PAYLOAD_VALIDATION_MAX_BYTES,
-			_PAYLOAD_VALIDATION_MAX_DEPTH,
-			false
-		)
-		if GFVariantData.get_option_bool(validation, "ok"):
-			# Migration callbacks may retain aliases. This is the sole delivery isolation copy.
-			owned_result = result.duplicate_result()
+		if validated_job != null:
+			delivery_supported = validated_job.is_supported()
+		else:
+			# Defaults and migration callbacks can retain aliases. Never yield before isolation.
+			var validation_start: int = Time.get_ticks_usec() if not metrics.is_empty() else 0
+			var validation: Dictionary = _validate_thread_payload(
+				{ "payload": result.payload, "metadata": result.metadata },
+				_PayloadValidator.MAX_VALUES,
+				_PayloadValidator.MAX_BYTES,
+				_PayloadValidator.MAX_DEPTH,
+				false
+			)
+			delivery_supported = GFVariantData.get_option_bool(validation, "ok")
+			if not metrics.is_empty():
+				_ReadJob.record_validation(
+					metrics,
+					validation_start,
+					true
+				)
+		if delivery_supported:
+			var isolation_start: int = Time.get_ticks_usec() if not metrics.is_empty() else 0
+			owned_result = _transfer_validated_read(result) if validated_job != null else result.duplicate_result()
+			if not metrics.is_empty():
+				metrics["isolation_usec"] = Time.get_ticks_usec() - isolation_start
 		else:
 			failure_kind = GFStorageOwnedReadReceipt.FailureKind.UNSUPPORTED_PAYLOAD
 			error_code = ERR_UNAVAILABLE
@@ -3787,7 +4032,8 @@ func _complete_owned_read(
 		var completed: bool = ticket.complete_for_framework(
 			receipt,
 			owned_result,
-			false
+			false,
+			metrics
 		)
 		if not completed:
 			push_error("[GFStorageUtility][storage_utility.exclusive_read_install_failed] The exclusive read cannot install its validated terminal result.")
@@ -3798,6 +4044,20 @@ func _complete_owned_read(
 	if receipt != null:
 		ticket.notify_completion_for_framework()
 	request_state.finish_caller_notification_for_framework()
+
+
+## 只复制小型结果头。通知前清空旧容器引用，让监听器能在回调中立即领取并释放。
+## [br]
+## @api private
+func _transfer_validated_read(result: GFStorageReadResult) -> GFStorageReadResult:
+	var payload: Dictionary = result.payload
+	var metadata: Dictionary = result.metadata
+	result.payload = {}
+	result.metadata = {}
+	var owned: GFStorageReadResult = result.duplicate_result()
+	owned.payload = payload
+	owned.metadata = metadata
+	return owned
 
 
 ## 创建专属读取结果配置失败时使用的读取失败结果。
@@ -4110,7 +4370,7 @@ func _discover_pending_reset_logical_names(families_root: String) -> Dictionary:
 ## @api private
 ## [br]
 func _list_reset_recovery_shards(path: String, entry_budget: Array[int] = []) -> Dictionary:
-	var directory: DirAccess = DirAccess.open(path)
+	var directory: DirAccess = _IO_TRACE.open_directory(path)
 	if directory == null:
 		return { "error": int(ERR_FILE_CANT_OPEN), "entries": [] }
 	var begin_error: Error = directory.list_dir_begin()
@@ -4152,7 +4412,7 @@ func _discover_reset_intents_in_family_parent(
 ) -> Error:
 	if pending_intent_count.is_empty():
 		return ERR_INVALID_PARAMETER
-	var directory: DirAccess = DirAccess.open(family_parent)
+	var directory: DirAccess = _IO_TRACE.open_directory(family_parent)
 	if directory == null:
 		return ERR_FILE_CANT_OPEN
 	var begin_error: Error = directory.list_dir_begin()
@@ -4277,7 +4537,7 @@ func _ensure_directory_absolute(path: String) -> Error:
 		return ERR_INVALID_PARAMETER
 	if DirAccess.dir_exists_absolute(path):
 		return OK
-	return DirAccess.make_dir_recursive_absolute(path)
+	return _IO_TRACE.mkdir(path)
 
 
 ## 将底层错误码映射为读取失败类别。
@@ -4285,19 +4545,7 @@ func _ensure_directory_absolute(path: String) -> Error:
 ## @api private
 ## [br]
 func _classify_load_failure(error: Error) -> GFStorageReadResult.FailureKind:
-	match error:
-		OK:
-			return GFStorageReadResult.FailureKind.NONE
-		ERR_INVALID_PARAMETER:
-			return GFStorageReadResult.FailureKind.INVALID_REQUEST
-		ERR_FILE_NOT_FOUND:
-			return GFStorageReadResult.FailureKind.NOT_FOUND
-		ERR_FILE_CORRUPT:
-			return GFStorageReadResult.FailureKind.CORRUPT
-		ERR_UNAVAILABLE:
-			return GFStorageReadResult.FailureKind.UNAVAILABLE
-		_:
-			return GFStorageReadResult.FailureKind.IO_FAILED
+	return _ReadJob.classify_failure(error)
 
 
 ## 将存储准备阶段错误码映射为读取失败类别。
@@ -4404,18 +4652,22 @@ func _append_packed_string(target: PackedStringArray, value: String) -> void:
 func _merge_default_values(
 	target: Dictionary,
 	defaults: Dictionary,
-	delivery_validation: Dictionary = {}
+	delivery_validation: Dictionary = {},
+	projection: GFStorageReadResult = null
 ) -> Dictionary:
+	if projection != null:
+		projection.applied_defaults_for_framework = defaults
 	if delivery_validation.is_empty():
 		return GFVariantData.deep_merge_defaults(target, defaults)
 	# Borrow untouched values until the final bounded validation and delivery copy.
 	# Validating all defaults would reject branches that never enter the result.
-	var merge_state: Dictionary = { "visited_entries": 0, "supported": true }
+	var merge_state: Dictionary = {
+		"visited_entries": 0,
+		"supported": true,
+		"added": 0,
+	}
 	# Native typed conversions share one preflight budget across the whole merge.
-	var validation_state: _ThreadPayloadValidationState = _ThreadPayloadValidationState.new()
-	validation_state._max_values = _PAYLOAD_VALIDATION_MAX_VALUES
-	validation_state._max_bytes = _PAYLOAD_VALIDATION_MAX_BYTES
-	validation_state._max_depth = _PAYLOAD_VALIDATION_MAX_DEPTH
+	var validation_state: _PayloadValidator = _PayloadValidator.new()
 	var merged: Dictionary = _merge_owned_default_candidate(
 		target,
 		defaults,
@@ -4426,6 +4678,7 @@ func _merge_default_values(
 	if not GFVariantData.get_option_bool(merge_state, "supported"):
 		delivery_validation["supported"] = false
 		return target
+	delivery_validation["defaults_added"] = GFVariantData.get_option_int(merge_state, "added") > 0
 	return merged
 
 
@@ -4437,29 +4690,25 @@ func _merge_owned_default_candidate(
 	target: Dictionary,
 	defaults: Dictionary,
 	merge_state: Dictionary,
-	validation_state: _ThreadPayloadValidationState,
+	validation_state: _PayloadValidator,
 	depth: int
 ) -> Dictionary:
 	var visited_entries: int = (GFVariantData.get_option_int(merge_state, "visited_entries") + target.size() + defaults.size())
-	if depth > _PAYLOAD_VALIDATION_MAX_DEPTH or visited_entries > _PAYLOAD_VALIDATION_MAX_VALUES:
+	if depth > _PayloadValidator.MAX_DEPTH or visited_entries > _PayloadValidator.MAX_VALUES:
 		merge_state["supported"] = false
 		return {}
 	merge_state["visited_entries"] = visited_entries
-	if not _is_thread_payload_container_type_safe(target, TYPE_DICTIONARY):
+	if not _PayloadValidator.supports_container(target, TYPE_DICTIONARY):
 		merge_state["supported"] = false
 		return {}
-	var merged: Dictionary = target.duplicate()
+	# 全部默认值被已有字段遮蔽时，保留原图和它的校验结论。
+	var merged: Dictionary = target
 	for default_key: Variant in defaults:
 		if merged.get_typed_key_builtin() != TYPE_NIL:
-			_validate_thread_payload_value(
+			if not validation_state.include_value(
 				default_key,
-				"",
-				[],
-				depth + 1,
-				validation_state,
-				false
-			)
-			if not validation_state._failure_kind.is_empty():
+				depth + 1
+			):
 				merge_state["supported"] = false
 				return {}
 		if not _is_owned_default_type_compatible(
@@ -4472,15 +4721,10 @@ func _merge_owned_default_candidate(
 		var default_value: Variant = defaults[default_key]
 		if not merged.has(target_key):
 			if merged.is_typed():
-				_validate_thread_payload_value(
+				if not validation_state.include_value(
 					default_value,
-					"",
-					[],
-					depth + 1,
-					validation_state,
-					false
-				)
-				if not validation_state._failure_kind.is_empty():
+					depth + 1
+				):
 					merge_state["supported"] = false
 					return {}
 			if not _is_owned_default_type_compatible(
@@ -4489,13 +4733,17 @@ func _merge_owned_default_candidate(
 			):
 				merge_state["supported"] = false
 				return {}
+			if is_same(merged, target):
+				merged = target.duplicate()
 			merged[target_key] = default_value
+			merge_state["added"] += 1
 			continue
 		var target_value: Variant = merged[target_key]
 		if target_value is Dictionary and default_value is Dictionary:
 			var target_dictionary: Dictionary = target_value
 			var default_dictionary: Dictionary = default_value
-			merged[target_key] = _merge_owned_default_candidate(
+			var before: int = merge_state["added"]
+			var child: Dictionary = _merge_owned_default_candidate(
 				target_dictionary,
 				default_dictionary,
 				merge_state,
@@ -4504,6 +4752,10 @@ func _merge_owned_default_candidate(
 			)
 			if not GFVariantData.get_option_bool(merge_state, "supported"):
 				return {}
+			if merge_state["added"] != before:
+				if is_same(merged, target):
+					merged = target.duplicate()
+				merged[target_key] = child
 	return merged
 
 
@@ -4513,7 +4765,7 @@ func _merge_owned_default_candidate(
 ## [br]
 func _is_owned_default_type_compatible(value: Variant, target_type: int) -> bool:
 	var value_type: int = typeof(value)
-	if not _is_thread_payload_value_type_supported(value_type as Variant.Type):
+	if not _PayloadValidator.supports_type(value_type as Variant.Type):
 		return false
 	if target_type == TYPE_NIL or target_type == value_type:
 		return true
@@ -4870,19 +5122,30 @@ func _request_async_scheduler_run() -> void:
 	if _async_scheduler_running:
 		return
 	_async_scheduler_running = true
-	var cooperative_eligible_record_ids: Array[int] = []
-	for task: Dictionary in _async_tasks:
-		if (_get_task_execution_mode(task) == AsyncExecutionMode.COOPERATIVE and _get_task_state(task) == _AsyncTaskState.ACCEPTED):
-			cooperative_eligible_record_ids.append(_get_task_record_id(task))
-	var cooperative_execution_budget: int = 1
+	# 只给进入本轮时的队首一次机会。回调重入可以请求重新调度，不能追加执行次数。
+	var turn: Dictionary = {}
+	if not _async_tasks.is_empty() and _get_task_execution_mode(_async_tasks[0]) == AsyncExecutionMode.COOPERATIVE:
+		turn = _async_tasks[0]
 	while _async_scheduler_requested:
 		_async_scheduler_requested = false
 		_harvest_finished_async_tasks()
 		_poll_async_operation_lifecycles()
-		if (cooperative_execution_budget > 0 and _run_next_cooperative_async_task(cooperative_eligible_record_ids)):
-			cooperative_execution_budget -= 1
+		if not turn.is_empty():
+			_run_cooperative_turn(turn)
 		if not _is_disposing:
 			_start_queued_async_tasks()
+		# 先接纳再轮转，刚接纳的另一文件可在下个 tick 开始。已结算的任务不会重新入队。
+		if (
+			not turn.is_empty()
+			and _async_tasks.size() > 1
+			and is_same(
+				_async_tasks[0],
+				turn
+			)
+		):
+			_async_tasks.remove_at(0)
+			_async_tasks.append(turn)
+		turn = {}
 	_async_scheduler_running = false
 
 
@@ -4916,22 +5179,24 @@ func _harvest_finished_async_tasks() -> void:
 		_join_async_task(task)
 
 
-## 在 cooperative 模式中运行指定候选集合中的下一个可执行任务。
+## 生命周期回调可能同步排空或释放实例。只执行仍持有原位置的任务。
 ## [br]
 ## @api private
-## [br]
-func _run_next_cooperative_async_task(eligible_record_ids: Array[int]) -> bool:
-	var active_tasks: Array[Dictionary] = _async_tasks.duplicate()
-	for task: Dictionary in active_tasks:
-		if (
-			_get_task_execution_mode(task) != AsyncExecutionMode.COOPERATIVE
-			or _get_task_state(task) != _AsyncTaskState.ACCEPTED
-			or _get_task_record_id(task) not in eligible_record_ids
-		):
-			continue
-		_start_async_task(task)
-		return true
-	return false
+func _run_cooperative_turn(task: Dictionary) -> void:
+	if _async_tasks.is_empty() or not is_same(
+		_async_tasks[0],
+		task
+	):
+		return
+	match _get_task_state(task):
+		_AsyncTaskState.ACCEPTED:
+			_start_async_task(task)
+		_AsyncTaskState.VALIDATING:
+			_advance_cooperative_result(
+				task,
+				task.get("read_report"),
+				false
+			)
 
 
 ## 轮询异步请求的调用方生命周期并处理终止请求。
@@ -4982,6 +5247,22 @@ func _wait_for_async_tasks() -> void:
 		_join_async_task(task)
 
 
+## 协作执行器仅在首个独占读取暂停校验时再接纳一个不同文件的任务。
+## 两个读取都暂停时停止接纳，限制同时持有的解码结果数量。
+## [br]
+## @api private
+func _can_accept_async_task(execution_mode: AsyncExecutionMode) -> bool:
+	if execution_mode == AsyncExecutionMode.THREADED:
+		return _async_tasks.size() < maxi(max_async_thread_count, 1)
+	return (
+		_async_tasks.is_empty()
+		or (
+			_async_tasks.size() == 1
+			and _get_task_state(_async_tasks[0]) == _AsyncTaskState.VALIDATING
+		)
+	)
+
+
 ## 按执行模式和并发限制启动队列中的可运行任务。
 ## [br]
 ## @api private
@@ -4996,7 +5277,6 @@ func _start_queued_async_tasks(allow_during_dispose: bool = false) -> void:
 	):
 		return
 	var execution_mode: AsyncExecutionMode = _get_effective_async_execution_mode()
-	var active_task_limit: int = (1 if execution_mode == AsyncExecutionMode.COOPERATIVE else maxi(max_async_thread_count, 1))
 	while (
 		(
 			allow_during_dispose
@@ -5005,7 +5285,7 @@ func _start_queued_async_tasks(allow_during_dispose: bool = false) -> void:
 				and not _async_deferred_dispose_requested
 			)
 		)
-		and _async_tasks.size() < active_task_limit
+		and _can_accept_async_task(execution_mode)
 	):
 		var task_index: int = _find_startable_async_task_index()
 		if task_index < 0:
@@ -5063,6 +5343,15 @@ func _find_startable_async_task_index() -> int:
 ## @api private
 ## [br]
 func _start_async_task(task: Dictionary) -> void:
+	_IO_TRACE.begin(_get_task_storage_root_path(task))
+	_start_async_task_in_scope(task)
+	_IO_TRACE.end()
+
+
+## 在当前操作内准备任务、分派执行并报告准入失败。
+## [br]
+## @api private
+func _start_async_task_in_scope(task: Dictionary) -> void:
 	var storage_file_name: String = _get_task_storage_file_name(task)
 	var task_type: StringName = _get_task_type(task)
 	var target_error: Error = _validate_frozen_async_target(task)
@@ -5124,12 +5413,17 @@ func _start_async_task(task: Dictionary) -> void:
 			)
 		)
 	elif task_type == &"load":
-		callback = (
-			Callable(self, "_load_data_thread").bind(
-				storage_file_name,
-				_get_task_final_path(task),
-				_make_worker_codec_options(task)
-			)
+		var owned: bool = _get_task_operation(task) == null and _get_task_request_state(task) != null
+		var direct_version: int = save_version if owned else 0
+		var job: _ReadJob = _ReadJob.new(
+			direct_version,
+			_get_task_execution_mode(task) == AsyncExecutionMode.THREADED,
+			GFVariantData.get_option_bool(task, "measure_read")
+		)
+		task["read_job"] = job
+		callback = job.run.bind(
+			_get_task_final_path(task),
+			_make_worker_codec_options(task)
 		)
 	elif task_type == &"delete":
 		callback = (
@@ -5153,6 +5447,11 @@ func _start_async_task(task: Dictionary) -> void:
 			_has_exact_active_task_ownership(task)
 		)
 		return
+	if task_type in [&"save", &"load"]:
+		callback = _run_io_worker.bind(
+			callback,
+			_get_task_storage_root_path(task)
+		)
 	if _get_task_execution_mode(task) == AsyncExecutionMode.COOPERATIVE:
 		_run_cooperative_async_task(task, callback)
 		return
@@ -5210,6 +5509,42 @@ func _run_cooperative_async_task(task: Dictionary, callback: Callable) -> void:
 		_complete_finished_async_task(task, result_variant)
 		_end_async_task_settlement(task)
 		return
+	_advance_cooperative_result(
+		task,
+		result_variant,
+		_is_disposing
+	)
+
+
+## 校验期间保留活动记录和文件锁，退出同步回调栈后才允许暂停。
+## [br]
+## @api private
+func _advance_cooperative_result(
+	task: Dictionary,
+	result_variant: Variant,
+	drain: bool
+) -> void:
+	var job: _ReadJob = task.get("read_job")
+	if job != null and result_variant is Dictionary:
+		var report: Dictionary = result_variant
+		var budget: int = 0 if drain else GFVariantData.get_option_int(task, "validation_budget_usec")
+		if job.has_validation() and is_same(
+			report.get("job"),
+			job
+		):
+			var state: GFStorageAsyncRequestState = _get_task_request_state(task)
+			var ticket: GFStorageOwnedRead = _get_owned_ticket(_get_async_state_observer(state))
+			if (
+				not state.is_caller_pending()
+				or ticket == null
+				or ticket.get_state() != GFStorageOwnedRead.State.WAITING
+			):
+				job.discard_validation()
+			elif not job.advance(budget, _validation_clock):
+				task["state"] = _AsyncTaskState.VALIDATING
+				task["read_report"] = report
+				_run_deferred_async_dispose_if_ready()
+				return
 	if not _begin_async_task_settlement(task):
 		push_error("[GFStorageUtility][storage_utility.cooperative_settling_ownership_failed] The cooperative worker cannot acquire settling ownership.")
 		return
@@ -5247,6 +5582,12 @@ func _join_async_task(task: Dictionary) -> void:
 	if _get_task_execution_mode(task) == AsyncExecutionMode.COOPERATIVE:
 		if _get_task_state(task) == _AsyncTaskState.ACCEPTED:
 			_start_async_task(task)
+		if _get_task_state(task) == _AsyncTaskState.VALIDATING:
+			_advance_cooperative_result(
+				task,
+				task.get("read_report"),
+				true
+			)
 		return
 	var thread: Thread = _get_task_thread(task)
 	if thread == null:
@@ -5760,6 +6101,7 @@ func _emit_async_start_failed(
 			error,
 			failure_kind
 		)
+		failed_result.io_diagnostic = _IO_TRACE.current(failed_result.error_code)
 		if load_has_target_provenance:
 			_bind_read_result_origin(
 				failed_result,
@@ -5861,6 +6203,8 @@ func _complete_finished_async_task(task: Dictionary, result_variant: Variant) ->
 				)
 			)
 			validation_report = GFVariantData.get_option_dictionary(save_result, "validation_report")
+			if save_result.has("io_diagnostic"):
+				validation_report["io_diagnostic"] = save_result.io_diagnostic
 		_finish_payload_attempt(operation)
 		_complete_async_operation(
 			operation,
@@ -6292,33 +6636,53 @@ func _complete_async_load(
 ) -> void:
 	var file_name: String = _get_task_file_name(task)
 	var result_data: Dictionary = GFVariantData.as_dictionary(result_variant)
-	var result: GFStorageReadResult
-	if result_data.is_empty():
+	var job: _ReadJob = task.get("read_job")
+	var result: GFStorageReadResult = null
+	var metrics: Dictionary = {}
+	if job != null and is_same(
+		result_data.get("job"),
+		job
+	):
+		result = job.take_result()
+		metrics = job.get_timings()
+	if result == null:
 		result = _make_load_failure(
 			"Async load failed",
 			ERR_CANT_ACQUIRE_RESOURCE,
 			GFStorageReadResult.FailureKind.IO_FAILED
 		)
-	else:
-		result = GFStorageReadResult.from_dict(result_data)
-	var captured_revision: GFStorageRevisionResult = null
-	var revision_value: Variant = result_data.get("_gf_committed_revision")
-	if revision_value is GFStorageRevisionResult:
-		captured_revision = revision_value
-	var from_version: int = result.data_version if result != null else 0
+	result.io_diagnostic = GFVariantData.get_option_dictionary(result_data, "io_diagnostic")
+	var captured_revision: GFStorageRevisionResult = result.get_captured_revision_for_framework()
+	var prepared: bool = (
+		result.ok
+		and job != null
+		and job.has_validation()
+		and result.data_version == save_version
+	)
+	var from_version: int = result.data_version
 	var owned_state: GFStorageAsyncRequestState = _get_task_request_state(task) if operation == null else null
 	var delivery_validation: Dictionary = { "supported": true } if owned_state != null else {}
-	result = _apply_schema_migrations(
-		file_name,
-		result,
-		false,
-		delivery_validation
-	)
-	result.capture_revision_for_framework(captured_revision)
-	_bind_read_result_origin(
-		result,
-		_get_task_storage_file_name(task)
-	)
+	if not prepared or not default_values_for_new_keys.is_empty():
+		var migration_start: int = Time.get_ticks_usec() if not metrics.is_empty() else 0
+		result = _apply_schema_migrations(
+			file_name,
+			result,
+			false,
+			delivery_validation
+		)
+		# 版本迁移、实际加入默认字段或合并失败都不能沿用原始图的独占交付资格。
+		prepared = (
+			prepared
+			and GFVariantData.get_option_bool(delivery_validation, "supported")
+			and not GFVariantData.get_option_bool(delivery_validation, "defaults_added")
+		)
+		result.capture_revision_for_framework(captured_revision)
+		_bind_read_result_origin(
+			result,
+			_get_task_storage_file_name(task)
+		)
+		if not metrics.is_empty():
+			metrics["migration_usec"] = Time.get_ticks_usec() - migration_start
 	var migration_to_version: int = result.data_version if result != null else from_version
 	var should_emit_migrated: bool = (
 		result != null
@@ -6335,7 +6699,9 @@ func _complete_async_load(
 		_complete_owned_read(
 			owned_state,
 			result,
-			GFVariantData.get_option_bool(delivery_validation, "supported")
+			GFVariantData.get_option_bool(delivery_validation, "supported"),
+			job if prepared else null,
+			metrics
 		)
 		_release_async_file_lock_for_task(task)
 		if should_emit_migrated:
@@ -7523,12 +7889,13 @@ func _publish_reset_intent(path: String, intent: Dictionary) -> Error:
 	if parent_error != OK:
 		return parent_error
 	var pending_path: String = path + ".pending-" + GFUuid.generate_v4()
-	var file: FileAccess = FileAccess.open(pending_path, FileAccess.WRITE)
+	var file: FileAccess = _IO_TRACE.open(pending_path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	var _stored: bool = file.store_string(JSON.stringify(intent, "\t")) != null
-	file.flush()
-	var write_error: Error = file.get_error()
+	var write_error: Error = _IO_TRACE.write_string(
+		file,
+		JSON.stringify(intent, "\t")
+	)
 	file.close()
 	if write_error != OK:
 		var _pending_cleanup_error: Error = _remove_absolute_file(pending_path)
@@ -7539,7 +7906,7 @@ func _publish_reset_intent(path: String, intent: Dictionary) -> Error:
 	):
 		var _invalid_cleanup_error: Error = _remove_absolute_file(pending_path)
 		return ERR_FILE_CORRUPT
-	var publish_error: Error = DirAccess.rename_absolute(pending_path, path)
+	var publish_error: Error = _IO_TRACE.rename(pending_path, path)
 	if publish_error == OK:
 		return OK
 	if (
@@ -7563,7 +7930,7 @@ func _find_reset_intent(descriptor: Dictionary) -> Dictionary:
 	var family_parent: String = family_path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(family_parent):
 		return { "error": int(OK), "exists": false }
-	var directory: DirAccess = DirAccess.open(family_parent)
+	var directory: DirAccess = _IO_TRACE.open_directory(family_parent)
 	if directory == null:
 		return { "error": int(ERR_FILE_CANT_OPEN), "exists": false }
 	var begin_error: Error = directory.list_dir_begin()
@@ -7668,7 +8035,7 @@ func _find_reset_intent(descriptor: Dictionary) -> Dictionary:
 	var intent_path: String = (exact_candidates[0] if not exact_candidates.is_empty() else GFVariantData.get_option_string(canonical_record, "exact_path"))
 	if exact_candidates.is_empty():
 		var source_pending_path: String = GFVariantData.get_option_string(canonical_record, "path")
-		var publish_error: Error = DirAccess.rename_absolute(source_pending_path, intent_path)
+		var publish_error: Error = _IO_TRACE.rename(source_pending_path, intent_path)
 		if publish_error != OK:
 			if (
 				not FileAccess.file_exists(intent_path)
@@ -7705,7 +8072,7 @@ func _find_reset_intent(descriptor: Dictionary) -> Dictionary:
 func _read_reset_intent(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
-	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	var file: FileAccess = _IO_TRACE.open(path, FileAccess.READ)
 	if file == null:
 		return {}
 	var length: int = file.get_length()
@@ -7877,7 +8244,7 @@ func _count_reset_intent_artifacts(descriptor: Dictionary) -> int:
 	var family_parent: String = family_path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(family_parent):
 		return 0
-	var directory: DirAccess = DirAccess.open(family_parent)
+	var directory: DirAccess = _IO_TRACE.open_directory(family_parent)
 	if directory == null or directory.list_dir_begin() != OK:
 		return 0
 	var prefix: String = family_path.get_file() + _RESET_STAGING_SEPARATOR
@@ -8007,7 +8374,7 @@ func _inspect_reverse_multi_member_reset_evidence(
 			):
 				return { "error": int(ERR_FILE_CORRUPT), "is_valid_multi": false }
 			var family_parent: String = second_root.path_join(second_name)
-			var family_directory: DirAccess = DirAccess.open(family_parent)
+			var family_directory: DirAccess = _IO_TRACE.open_directory(family_parent)
 			if family_directory == null:
 				return { "error": int(ERR_FILE_CANT_OPEN), "is_valid_multi": false }
 			var begin_error: Error = family_directory.list_dir_begin()
@@ -8087,7 +8454,7 @@ func _inspect_surviving_family_for_reset_target(
 		"transaction.commit.pending.json": true,
 		"transaction.commit.json": true,
 	}
-	var directory: DirAccess = DirAccess.open(family_path)
+	var directory: DirAccess = _IO_TRACE.open_directory(family_path)
 	if directory == null:
 		return { "error": int(ERR_FILE_CANT_OPEN), "is_valid_multi": false }
 	var begin_error: Error = directory.list_dir_begin()
@@ -8265,7 +8632,11 @@ func _remove_reset_tree(
 		return DirAccess.remove_absolute(path)
 	if not DirAccess.dir_exists_absolute(path):
 		return OK
-	var directory: DirAccess = DirAccess.open(path)
+	# Windows 允许删除某些无法再附加枚举通配符的长路径空目录。
+	# 仅尝试删除当前叶节点。目录非空时继续执行原有的有界遍历与链接检查。
+	if DirAccess.remove_absolute(path) == OK:
+		return OK
+	var directory: DirAccess = _IO_TRACE.open_directory(path)
 	if directory == null:
 		return ERR_FILE_CANT_OPEN
 	var begin_error: Error = directory.list_dir_begin()
@@ -8314,7 +8685,7 @@ static func _absolute_storage_path_is_link(path: String) -> bool:
 	var leaf_name: String = path.get_file()
 	if parent_path.is_empty() or leaf_name.is_empty():
 		return false
-	var parent: DirAccess = DirAccess.open(parent_path)
+	var parent: DirAccess = _IO_TRACE.open_directory(parent_path)
 	return parent != null and parent.is_link(leaf_name)
 
 
@@ -8498,7 +8869,7 @@ func _save_data_thread(
 		)
 
 	if had_final:
-		var backup_error: Error = DirAccess.rename_absolute(final_path, backup_path)
+		var backup_error: Error = _IO_TRACE.rename(final_path, backup_path)
 		if backup_error != OK:
 			var rollback_error: Error = _rollback_single_absolute_transaction(
 				final_path,
@@ -8516,7 +8887,7 @@ func _save_data_thread(
 				validation_report
 			)
 
-	var commit_error: Error = DirAccess.rename_absolute(temp_path, final_path)
+	var commit_error: Error = _IO_TRACE.rename(temp_path, final_path)
 	if commit_error != OK:
 		var rollback_error: Error = _rollback_single_absolute_transaction(
 			final_path,
@@ -8620,794 +8991,22 @@ func _make_thread_save_result(
 ## [br]
 func _validate_thread_payload(
 	payload: Dictionary,
-	max_values: int = _PAYLOAD_VALIDATION_MAX_VALUES,
-	max_bytes: int = _PAYLOAD_VALIDATION_MAX_BYTES,
-	max_depth: int = _PAYLOAD_VALIDATION_MAX_DEPTH,
+	max_values: int = _PayloadValidator.MAX_VALUES,
+	max_bytes: int = _PayloadValidator.MAX_BYTES,
+	max_depth: int = _PayloadValidator.MAX_DEPTH,
 	collect_failure_path: bool = true
 ) -> Dictionary:
-	var state: _ThreadPayloadValidationState = _ThreadPayloadValidationState.new()
-	state._max_values = maxi(max_values, 1)
-	state._max_bytes = maxi(max_bytes, 1)
-	state._max_depth = maxi(max_depth, 1)
-	_validate_thread_payload_value(
+	var validator: _PayloadValidator = _PayloadValidator.new(
+		max_values,
+		max_bytes,
+		max_depth
+	)
+	var _supported: bool = validator.include_value(
 		payload,
-		"$" if collect_failure_path else "",
-		[],
 		0,
-		state,
 		collect_failure_path
 	)
-	var failure_kind: String = state._failure_kind
-	return {
-		"ok": failure_kind.is_empty(),
-		"failure_kind": failure_kind,
-		"failure_path": state._failure_path,
-		"path_segments": state._failure_path_segments.duplicate(true),
-		"variant_type": state._variant_type,
-		"variant_type_name": state._variant_type_name,
-		"visited_values": state._visited_values,
-		"visited_bytes": state._visited_bytes,
-	}
-
-
-## 递归检查单个载荷值并更新预算、失败位置和类型信息。
-## [br]
-## @api private
-## [br]
-func _validate_thread_payload_value(
-	value: Variant,
-	path: String,
-	path_segments: Array[Dictionary],
-	depth: int,
-	state: _ThreadPayloadValidationState,
-	collect_failure_path: bool
-) -> void:
-	if not state._failure_kind.is_empty():
-		return
-	var visited_values: int = state._visited_values + 1
-	state._visited_values = visited_values
-	if visited_values > state._max_values:
-		_set_payload_validation_failure(
-			state,
-			&"value_budget_exceeded",
-			path,
-			path_segments,
-			typeof(value)
-		)
-		return
-	if depth > state._max_depth:
-		_set_payload_validation_failure(
-			state,
-			&"depth_limit_exceeded",
-			path,
-			path_segments,
-			typeof(value)
-		)
-		return
-
-	var value_type: Variant.Type = typeof(value) as Variant.Type
-	if not _is_thread_payload_value_type_supported(value_type):
-		_set_payload_validation_failure(
-			state,
-			&"unsupported_variant_type",
-			path,
-			path_segments,
-			value_type
-		)
-		return
-	if not _is_thread_payload_container_type_safe(value, value_type):
-		_set_payload_validation_failure(
-			state,
-			&"unsupported_typed_container",
-			path,
-			path_segments,
-			value_type
-		)
-		return
-	if not _charge_thread_payload_bytes(
-		value,
-		value_type,
-		path,
-		path_segments,
-		state
-	):
-		return
-	var packed_element_count: int = _get_packed_array_element_count(value, value_type)
-	if packed_element_count > 0:
-		visited_values += packed_element_count
-		state._visited_values = visited_values
-		if visited_values > state._max_values:
-			_set_payload_validation_failure(
-				state,
-				&"value_budget_exceeded",
-				path,
-				path_segments,
-				value_type
-			)
-			return
-	if not _is_thread_payload_value_finite(value, value_type):
-		_set_payload_validation_failure(
-			state,
-			&"non_finite_number",
-			path,
-			path_segments,
-			value_type
-		)
-		return
-	if value_type != TYPE_ARRAY and value_type != TYPE_DICTIONARY:
-		return
-
-	var active_collections: Array = state._active_collections
-	for collection: Variant in active_collections:
-		if is_same(collection, value):
-			_set_payload_validation_failure(
-				state,
-				&"circular_reference",
-				path,
-				path_segments,
-				value_type
-			)
-			return
-	active_collections.append(value)
-	state._active_collections = active_collections
-	if value_type == TYPE_ARRAY:
-		var array: Array = value
-		for index: int in range(array.size()):
-			var item_path: String = ""
-			var item_segments: Array[Dictionary] = path_segments
-			if collect_failure_path:
-				item_path = (
-					"%s[%d]"
-					% [path, index]
-				)
-				item_segments = path_segments.duplicate()
-				item_segments.append({ "kind": "array_index", "index": index, })
-			_validate_thread_payload_value(
-				array[index],
-				item_path,
-				item_segments,
-				depth + 1,
-				state,
-				collect_failure_path
-			)
-			if not state._failure_kind.is_empty():
-				break
-	else:
-		var dictionary: Dictionary = value
-		var entry_index: int = 0
-		for key: Variant in dictionary:
-			var key_path: String = ""
-			var key_segments: Array[Dictionary] = path_segments
-			if collect_failure_path:
-				key_path = (
-					"%s{key:%d}"
-					% [path, entry_index]
-				)
-				key_segments = path_segments.duplicate()
-				key_segments.append({ "kind": "dictionary_key", "entry_index": entry_index, })
-			_validate_thread_payload_value(
-				key,
-				key_path,
-				key_segments,
-				depth + 1,
-				state,
-				collect_failure_path
-			)
-			if not state._failure_kind.is_empty():
-				break
-			var value_path: String = ""
-			var value_segments: Array[Dictionary] = path_segments
-			if collect_failure_path:
-				value_path = (
-					"%s{value:%d}"
-					% [path, entry_index]
-				)
-				value_segments = path_segments.duplicate()
-				value_segments.append({ "kind": "dictionary_value", "entry_index": entry_index, })
-			_validate_thread_payload_value(
-				dictionary[key],
-				value_path,
-				value_segments,
-				depth + 1,
-				state,
-				collect_failure_path
-			)
-			if not state._failure_kind.is_empty():
-				break
-			entry_index += 1
-	var _removed_collection: Variant = active_collections.pop_back()
-	state._active_collections = active_collections
-
-
-## 判断 Variant 类型是否属于线程载荷允许处理的内置类型。
-## [br]
-## @api private
-## [br]
-func _is_thread_payload_value_type_supported(value_type: Variant.Type) -> bool:
-	return (
-		value_type
-		in [
-			TYPE_NIL,
-			TYPE_BOOL,
-			TYPE_INT,
-			TYPE_FLOAT,
-			TYPE_STRING,
-			TYPE_VECTOR2,
-			TYPE_VECTOR2I,
-			TYPE_RECT2,
-			TYPE_RECT2I,
-			TYPE_VECTOR3,
-			TYPE_VECTOR3I,
-			TYPE_TRANSFORM2D,
-			TYPE_VECTOR4,
-			TYPE_VECTOR4I,
-			TYPE_PLANE,
-			TYPE_QUATERNION,
-			TYPE_AABB,
-			TYPE_BASIS,
-			TYPE_TRANSFORM3D,
-			TYPE_PROJECTION,
-			TYPE_COLOR,
-			TYPE_STRING_NAME,
-			TYPE_NODE_PATH,
-			TYPE_DICTIONARY,
-			TYPE_ARRAY,
-			TYPE_PACKED_BYTE_ARRAY,
-			TYPE_PACKED_INT32_ARRAY,
-			TYPE_PACKED_INT64_ARRAY,
-			TYPE_PACKED_FLOAT32_ARRAY,
-			TYPE_PACKED_FLOAT64_ARRAY,
-			TYPE_PACKED_STRING_ARRAY,
-			TYPE_PACKED_VECTOR2_ARRAY,
-			TYPE_PACKED_VECTOR3_ARRAY,
-			TYPE_PACKED_COLOR_ARRAY,
-			TYPE_PACKED_VECTOR4_ARRAY,
-		]
-	)
-
-
-## 检查数组或字典的类型化元素及脚本类型是否受支持。
-## [br]
-## @api private
-## [br]
-func _is_thread_payload_container_type_safe(value: Variant, value_type: Variant.Type) -> bool:
-	if value_type == TYPE_ARRAY:
-		var array: Array = value
-		if not array.is_typed():
-			return true
-		if array.get_typed_script() != null or not array.get_typed_class_name().is_empty():
-			return false
-		return _is_thread_payload_value_type_supported(array.get_typed_builtin() as Variant.Type)
-	if value_type == TYPE_DICTIONARY:
-		var dictionary: Dictionary = value
-		if not dictionary.is_typed():
-			return true
-		if (
-			dictionary.get_typed_key_script() != null
-			or dictionary.get_typed_value_script() != null
-			or not dictionary.get_typed_key_class_name().is_empty()
-			or not dictionary.get_typed_value_class_name().is_empty()
-		):
-			return false
-		return (_is_thread_payload_value_type_supported(dictionary.get_typed_key_builtin() as Variant.Type) and _is_thread_payload_value_type_supported(dictionary.get_typed_value_builtin() as Variant.Type))
-	return true
-
-
-## 按剩余字节预算计量一个载荷值并记录超限错误。
-## [br]
-## @api private
-## [br]
-func _charge_thread_payload_bytes(
-	value: Variant,
-	value_type: Variant.Type,
-	path: String,
-	path_segments: Array[Dictionary],
-	state: _ThreadPayloadValidationState
-) -> bool:
-	var max_bytes: int = state._max_bytes
-	var visited_bytes: int = state._visited_bytes
-	var remaining_bytes: int = maxi(
-		max_bytes - visited_bytes,
-		0
-	)
-	var byte_count: int = _measure_thread_payload_bytes(
-		value,
-		value_type,
-		remaining_bytes
-	)
-	if byte_count > remaining_bytes:
-		state._visited_bytes = max_bytes + 1
-		_set_payload_validation_failure(
-			state,
-			&"byte_budget_exceeded",
-			path,
-			path_segments,
-			value_type
-		)
-		return false
-	state._visited_bytes = visited_bytes + byte_count
-	return true
-
-
-## 按 Variant 类型估算载荷值的存储字节数并受限提前返回。
-## [br]
-## @api private
-## [br]
-func _measure_thread_payload_bytes(
-	value: Variant,
-	value_type: Variant.Type,
-	limit: int
-) -> int:
-	match value_type:
-		TYPE_NIL:
-			return 0
-		TYPE_BOOL:
-			return 1
-		TYPE_INT, TYPE_FLOAT:
-			return 8
-		TYPE_STRING:
-			var text: String = value
-			return _measure_utf8_bytes_bounded(text, limit)
-		TYPE_STRING_NAME:
-			var string_name_value: StringName = value
-			return _measure_utf8_bytes_bounded(
-				String(string_name_value),
-				limit
-			)
-		TYPE_NODE_PATH:
-			var node_path_value: NodePath = value
-			return _measure_utf8_bytes_bounded(
-				String(node_path_value),
-				limit
-			)
-		TYPE_VECTOR2, TYPE_VECTOR2I:
-			return 16
-		TYPE_RECT2, TYPE_RECT2I, TYPE_VECTOR4, TYPE_VECTOR4I, TYPE_QUATERNION, TYPE_COLOR:
-			return 32
-		TYPE_VECTOR3, TYPE_VECTOR3I:
-			return 24
-		TYPE_TRANSFORM2D:
-			return 48
-		TYPE_PLANE:
-			return 32
-		TYPE_AABB:
-			return 48
-		TYPE_BASIS:
-			return 72
-		TYPE_TRANSFORM3D:
-			return 96
-		TYPE_PROJECTION:
-			return 128
-		TYPE_ARRAY, TYPE_DICTIONARY:
-			return 16
-		TYPE_PACKED_BYTE_ARRAY:
-			var packed_bytes: PackedByteArray = value
-			return _bounded_byte_product(
-				packed_bytes.size(),
-				1,
-				limit
-			)
-		TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_FLOAT32_ARRAY:
-			return _bounded_byte_product(
-				_get_packed_array_element_count(value, value_type),
-				4,
-				limit
-			)
-		TYPE_PACKED_INT64_ARRAY, TYPE_PACKED_FLOAT64_ARRAY:
-			return _bounded_byte_product(
-				_get_packed_array_element_count(value, value_type),
-				8,
-				limit
-			)
-		TYPE_PACKED_VECTOR2_ARRAY:
-			return _bounded_byte_product(
-				_get_packed_array_element_count(value, value_type),
-				8,
-				limit
-			)
-		TYPE_PACKED_VECTOR3_ARRAY:
-			return _bounded_byte_product(
-				_get_packed_array_element_count(value, value_type),
-				12,
-				limit
-			)
-		TYPE_PACKED_COLOR_ARRAY, TYPE_PACKED_VECTOR4_ARRAY:
-			return _bounded_byte_product(
-				_get_packed_array_element_count(value, value_type),
-				16,
-				limit
-			)
-		TYPE_PACKED_STRING_ARRAY:
-			var packed_strings: PackedStringArray = value
-			var total_bytes: int = 0
-			for text: String in packed_strings:
-				var text_bytes: int = _measure_utf8_bytes_bounded(
-					text,
-					maxi(
-						limit - total_bytes,
-						0
-					)
-				)
-				total_bytes += text_bytes
-				if total_bytes > limit:
-					return limit + 1
-			return total_bytes
-	return limit + 1
-
-
-## 在给定上限内计算元素数量与元素宽度的乘积。
-## [br]
-## @api private
-## [br]
-func _bounded_byte_product(
-	element_count: int,
-	element_width: int,
-	limit: int
-) -> int:
-	if element_count < 0 or element_width <= 0:
-		return limit + 1
-	var maximum_element_count: int = int(float(limit) / float(element_width))
-	if element_count > maximum_element_count:
-		return limit + 1
-	return element_count * element_width
-
-
-## 逐码点计算 UTF-8 字节数并在超出上限时停止。
-## [br]
-## @api private
-## [br]
-func _measure_utf8_bytes_bounded(text: String, limit: int) -> int:
-	var byte_count: int = 0
-	for index: int in range(text.length()):
-		var codepoint: int = text.unicode_at(index)
-		if codepoint <= 0x7f:
-			byte_count += 1
-		elif codepoint <= 0x7ff:
-			byte_count += 2
-		elif codepoint <= 0xffff:
-			byte_count += 3
-		else:
-			byte_count += 4
-		if byte_count > limit:
-			return limit + 1
-	return byte_count
-
-
-## 返回支持的 PackedArray 中元素数量。
-## [br]
-## @api private
-## [br]
-func _get_packed_array_element_count(value: Variant, value_type: Variant.Type) -> int:
-	match value_type:
-		TYPE_PACKED_BYTE_ARRAY:
-			var packed_bytes: PackedByteArray = value
-			return packed_bytes.size()
-		TYPE_PACKED_INT32_ARRAY:
-			var packed_int_32: PackedInt32Array = value
-			return packed_int_32.size()
-		TYPE_PACKED_INT64_ARRAY:
-			var packed_int_64: PackedInt64Array = value
-			return packed_int_64.size()
-		TYPE_PACKED_FLOAT32_ARRAY:
-			var packed_float_32: PackedFloat32Array = value
-			return packed_float_32.size()
-		TYPE_PACKED_FLOAT64_ARRAY:
-			var packed_float_64: PackedFloat64Array = value
-			return packed_float_64.size()
-		TYPE_PACKED_STRING_ARRAY:
-			var packed_strings: PackedStringArray = value
-			return packed_strings.size()
-		TYPE_PACKED_VECTOR2_ARRAY:
-			var packed_vector_2: PackedVector2Array = value
-			return packed_vector_2.size()
-		TYPE_PACKED_VECTOR3_ARRAY:
-			var packed_vector_3: PackedVector3Array = value
-			return packed_vector_3.size()
-		TYPE_PACKED_COLOR_ARRAY:
-			var packed_colors: PackedColorArray = value
-			return packed_colors.size()
-		TYPE_PACKED_VECTOR4_ARRAY:
-			var packed_vector_4: PackedVector4Array = value
-			return packed_vector_4.size()
-	return 0
-
-
-## 检查浮点、几何类型和对应 PackedArray 中的数值是否有限。
-## [br]
-## @api private
-## [br]
-func _is_thread_payload_value_finite(value: Variant, value_type: Variant.Type) -> bool:
-	match value_type:
-		TYPE_FLOAT:
-			var float_value: float = value
-			return _is_finite_float(float_value)
-		TYPE_VECTOR2:
-			var vector_2: Vector2 = value
-			return _are_finite_floats([vector_2.x, vector_2.y])
-		TYPE_RECT2:
-			var rect_2: Rect2 = value
-			return _are_finite_floats(
-				[
-					rect_2.position.x,
-					rect_2.position.y,
-					rect_2.size.x,
-					rect_2.size.y,
-				]
-			)
-		TYPE_VECTOR3:
-			var vector_3: Vector3 = value
-			return _are_finite_floats(
-				[
-					vector_3.x,
-					vector_3.y,
-					vector_3.z,
-				]
-			)
-		TYPE_TRANSFORM2D:
-			var transform_2d: Transform2D = value
-			return _are_finite_floats(
-				[
-					transform_2d.x.x,
-					transform_2d.x.y,
-					transform_2d.y.x,
-					transform_2d.y.y,
-					transform_2d.origin.x,
-					transform_2d.origin.y,
-				]
-			)
-		TYPE_VECTOR4:
-			var vector_4: Vector4 = value
-			return _are_finite_floats(
-				[
-					vector_4.x,
-					vector_4.y,
-					vector_4.z,
-					vector_4.w,
-				]
-			)
-		TYPE_PLANE:
-			var plane: Plane = value
-			return _are_finite_floats(
-				[
-					plane.normal.x,
-					plane.normal.y,
-					plane.normal.z,
-					plane.d,
-				]
-			)
-		TYPE_QUATERNION:
-			var quaternion: Quaternion = value
-			return _are_finite_floats(
-				[
-					quaternion.x,
-					quaternion.y,
-					quaternion.z,
-					quaternion.w,
-				]
-			)
-		TYPE_AABB:
-			var bounds: AABB = value
-			return _are_finite_floats(
-				[
-					bounds.position.x,
-					bounds.position.y,
-					bounds.position.z,
-					bounds.size.x,
-					bounds.size.y,
-					bounds.size.z,
-				]
-			)
-		TYPE_BASIS:
-			var basis: Basis = value
-			return _are_finite_floats(
-				[
-					basis.x.x,
-					basis.x.y,
-					basis.x.z,
-					basis.y.x,
-					basis.y.y,
-					basis.y.z,
-					basis.z.x,
-					basis.z.y,
-					basis.z.z,
-				]
-			)
-		TYPE_TRANSFORM3D:
-			var transform_3d: Transform3D = value
-			return (_is_thread_payload_value_finite(transform_3d.basis, TYPE_BASIS) and _is_thread_payload_value_finite(transform_3d.origin, TYPE_VECTOR3))
-		TYPE_PROJECTION:
-			var projection: Projection = value
-			return (
-				_is_thread_payload_value_finite(projection.x, TYPE_VECTOR4)
-				and _is_thread_payload_value_finite(projection.y, TYPE_VECTOR4)
-				and _is_thread_payload_value_finite(projection.z, TYPE_VECTOR4)
-				and _is_thread_payload_value_finite(projection.w, TYPE_VECTOR4)
-			)
-		TYPE_COLOR:
-			var color: Color = value
-			return _are_finite_floats(
-				[
-					color.r,
-					color.g,
-					color.b,
-					color.a,
-				]
-			)
-		TYPE_PACKED_FLOAT32_ARRAY:
-			var packed_float_32: PackedFloat32Array = value
-			for item: float in packed_float_32:
-				if not _is_finite_float(item):
-					return false
-		TYPE_PACKED_FLOAT64_ARRAY:
-			var packed_float_64: PackedFloat64Array = value
-			for item: float in packed_float_64:
-				if not _is_finite_float(item):
-					return false
-		TYPE_PACKED_VECTOR2_ARRAY:
-			var packed_vector_2: PackedVector2Array = value
-			for item: Vector2 in packed_vector_2:
-				if not _is_thread_payload_value_finite(item, TYPE_VECTOR2):
-					return false
-		TYPE_PACKED_VECTOR3_ARRAY:
-			var packed_vector_3: PackedVector3Array = value
-			for item: Vector3 in packed_vector_3:
-				if not _is_thread_payload_value_finite(item, TYPE_VECTOR3):
-					return false
-		TYPE_PACKED_COLOR_ARRAY:
-			var packed_color: PackedColorArray = value
-			for item: Color in packed_color:
-				if not _is_thread_payload_value_finite(item, TYPE_COLOR):
-					return false
-		TYPE_PACKED_VECTOR4_ARRAY:
-			var packed_vector_4: PackedVector4Array = value
-			for item: Vector4 in packed_vector_4:
-				if not _is_thread_payload_value_finite(item, TYPE_VECTOR4):
-					return false
-	return true
-
-
-## 检查数组内所有浮点数是否有限。
-## [br]
-## @api private
-## [br]
-func _are_finite_floats(values: Array[float]) -> bool:
-	for value: float in values:
-		if not _is_finite_float(value):
-			return false
-	return true
-
-
-## 判断浮点值既非 NaN 也非无穷大。
-## [br]
-## @api private
-## [br]
-func _is_finite_float(value: float) -> bool:
-	return not is_nan(value) and not is_inf(value)
-
-
-## 写入首个载荷校验错误类型、路径和 Variant 类型信息。
-## [br]
-## @api private
-## [br]
-func _set_payload_validation_failure(
-	state: _ThreadPayloadValidationState,
-	failure_kind: StringName,
-	path: String,
-	path_segments: Array[Dictionary],
-	value_type: Variant.Type
-) -> void:
-	state._failure_kind = String(failure_kind)
-	state._failure_path = path
-	state._failure_path_segments = path_segments.duplicate(true)
-	state._variant_type = int(value_type)
-	state._variant_type_name = type_string(value_type)
-
-
-## 从绝对路径读取载荷、解码并返回结构化读取结果。
-## [br]
-## @api private
-## [br]
-func _load_data_thread(
-	_file_name: String,
-	path: String,
-	codec_options: Dictionary
-) -> Dictionary:
-	if path.is_empty():
-		return _make_thread_load_failure(
-			"Storage path is invalid",
-			ERR_INVALID_PARAMETER,
-			GFStorageReadResult.FailureKind.INVALID_REQUEST
-		)
-	if not FileAccess.file_exists(path):
-		return _make_thread_load_failure(
-			"File not found",
-			ERR_FILE_NOT_FOUND,
-			GFStorageReadResult.FailureKind.NOT_FOUND
-		)
-
-	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return _make_thread_load_failure(
-			"File open failed: %s" % error_string(FileAccess.get_open_error()),
-			ERR_FILE_CANT_OPEN,
-			GFStorageReadResult.FailureKind.IO_FAILED
-		)
-
-	var expected_length: int = file.get_length()
-	var read_limit: int = GFVariantData.get_option_int(
-		codec_options,
-		"max_read_bytes",
-		64 * 1024 * 1024
-	)
-	if read_limit <= 0:
-		file.close()
-		return _make_thread_load_failure(
-			"Read byte limit must be positive",
-			ERR_INVALID_PARAMETER,
-			GFStorageReadResult.FailureKind.INVALID_REQUEST
-		)
-	if expected_length > read_limit:
-		file.close()
-		return _make_thread_load_failure(
-			"File exceeds max_read_bytes",
-			ERR_OUT_OF_MEMORY,
-			GFStorageReadResult.FailureKind.LIMIT_EXCEEDED
-		)
-	if expected_length <= 0:
-		file.close()
-		return _make_thread_load_failure(
-			"File is empty",
-			ERR_FILE_CORRUPT,
-			GFStorageReadResult.FailureKind.CORRUPT
-		)
-	var bytes: PackedByteArray = file.get_buffer(expected_length)
-	var read_error: Error = file.get_error()
-	file.close()
-	if (
-		bytes.size() != expected_length
-		or (
-			read_error != OK
-			and read_error != ERR_FILE_EOF
-		)
-	):
-		return _make_thread_load_failure(
-			"File read failed: %s" % error_string(read_error),
-			read_error if read_error not in [OK, ERR_FILE_EOF] else ERR_FILE_CANT_READ,
-			GFStorageReadResult.FailureKind.IO_FAILED
-		)
-
-	var thread_codec: GFStorageCodec = GFStorageCodec.new()
-	var revision: GFStorageRevisionResult = GFStorageRevisionStore.read_for_framework(GFVariantData.get_option_dictionary(codec_options, "_gf_revision_context"))
-	if (revision.get_status() not in [GFStorageRevisionResult.Status.AVAILABLE, GFStorageRevisionResult.Status.UNSUPPORTED]):
-		return _make_thread_load_failure(
-			"Committed revision could not be read",
-			revision.get_error_code(),
-			_classify_load_failure(revision.get_error_code())
-		)
-	var result: Dictionary = thread_codec.decode(bytes, codec_options).to_dict()
-	result["_gf_committed_revision"] = revision
-	return result
-
-
-## 构造异步读取 worker 使用的失败结果字典。
-## [br]
-## @api private
-## [br]
-func _make_thread_load_failure(
-	error_message: String,
-	error_code: Error,
-	failure_kind: GFStorageReadResult.FailureKind
-) -> Dictionary:
-	return (
-		GFStorageReadResult.new().configure_failure(
-			error_message,
-			error_code,
-			{},
-			GFStorageReadResult.IntegrityStatus.NOT_CHECKED,
-			0,
-			failure_kind
-		).to_dict()
-	)
+	return validator.report()
 
 
 ## 委托文件操作帮助器确保绝对路径的父目录存在。
@@ -9435,7 +9034,7 @@ func _write_buffer_absolute(path: String, bytes: PackedByteArray) -> Error:
 func _copy_file_bytes(source_path: String, target_path: String) -> Error:
 	if source_path.is_empty() or target_path.is_empty():
 		return ERR_INVALID_PARAMETER
-	var source_file: FileAccess = FileAccess.open(source_path, FileAccess.READ)
+	var source_file: FileAccess = _IO_TRACE.open(source_path, FileAccess.READ)
 	if source_file == null:
 		return FileAccess.get_open_error()
 
@@ -9514,7 +9113,7 @@ func _publish_single_transaction_record_absolute(
 		)
 		if written_match_error != OK:
 			return written_match_error
-	var publish_error: Error = DirAccess.rename_absolute(pending_path, path)
+	var publish_error: Error = _IO_TRACE.rename(pending_path, path)
 	if publish_error == OK:
 		return OK
 	if not FileAccess.file_exists(path):
@@ -9567,7 +9166,7 @@ static func _read_transaction_record_result_absolute(path: String) -> Dictionary
 		return { "error": int(ERR_INVALID_PARAMETER), "record": {} }
 	if not FileAccess.file_exists(path):
 		return { "error": int(ERR_FILE_NOT_FOUND), "record": {} }
-	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	var file: FileAccess = _IO_TRACE.open(path, FileAccess.READ)
 	if file == null:
 		return { "error": int(FileAccess.get_open_error()), "record": {} }
 	var expected_length: int = file.get_length()
@@ -9677,7 +9276,7 @@ func _rollback_single_absolute_transaction(
 			var remove_new_final: Error = _remove_absolute_file(final_path)
 			if remove_new_final != OK:
 				return remove_new_final
-			var restore_error: Error = DirAccess.rename_absolute(backup_path, final_path)
+			var restore_error: Error = _IO_TRACE.rename(backup_path, final_path)
 			if restore_error != OK:
 				return restore_error
 		elif not FileAccess.file_exists(final_path):
@@ -9997,7 +9596,7 @@ func _append_listed_files(
 		_warn_list_file_limit(max_file_count, scan_state)
 		return
 
-	var dir: DirAccess = DirAccess.open(directory_path)
+	var dir: DirAccess = _IO_TRACE.open_directory(directory_path)
 	if dir == null:
 		return
 
@@ -10504,111 +10103,49 @@ func _ensure_parent_directory(path: String) -> Error:
 ## [br]
 ## @api private
 ## [br]
-func _read_json(file_name: String) -> GFStorageReadResult:
+func _read_json(file_name: String, preserve_json_projection: bool = false) -> GFStorageReadResult:
 	var path: String = _get_full_path(file_name)
-	if not FileAccess.file_exists(path):
-		last_load_result = _make_load_failure(
-			"File not found",
-			ERR_FILE_NOT_FOUND,
-			GFStorageReadResult.FailureKind.NOT_FOUND
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-
-	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		var open_error: Error = FileAccess.get_open_error()
-		push_error(
-			"[GFStorageUtility][storage_utility.file_open_read_failed] Cannot read file: %s, error code: %s."
-			% [path, open_error]
-		)
-		last_load_result = _make_load_failure(
-			"File open failed: %s" % error_string(open_error),
-			open_error,
-			GFStorageReadResult.FailureKind.IO_FAILED
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-
-	var expected_length: int = file.get_length()
-	if expected_length > max_read_bytes:
-		file.close()
-		last_load_result = _make_load_failure(
-			"File exceeds max_read_bytes",
-			ERR_OUT_OF_MEMORY,
-			GFStorageReadResult.FailureKind.LIMIT_EXCEEDED
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-	if expected_length <= 0:
-		file.close()
-		last_load_result = _make_load_failure(
-			"File is empty",
-			ERR_FILE_CORRUPT,
-			GFStorageReadResult.FailureKind.CORRUPT
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-	var bytes: PackedByteArray = file.get_buffer(expected_length)
-	var read_error: Error = file.get_error()
-	file.close()
-	if (
-		bytes.size() != expected_length
-		or (
-			read_error != OK
-			and read_error != ERR_FILE_EOF
-		)
-	):
-		var reported_read_error: Error = (read_error if read_error not in [OK, ERR_FILE_EOF] else ERR_FILE_CANT_READ)
-		push_error(
-			"[GFStorageUtility][storage_utility.file_read_incomplete] Cannot read the complete file: %s, error code: %s."
-			% [path, reported_read_error]
-		)
-		last_load_result = _make_load_failure(
-			"File read failed: %s" % error_string(reported_read_error),
-			reported_read_error,
-			GFStorageReadResult.FailureKind.IO_FAILED
-		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
+	var reader: _ReadJob = _ReadJob.new()
+	var bytes: PackedByteArray = reader.read_bytes(
+		path,
+		max_read_bytes,
+		true
+	)
+	if bytes.is_empty():
+		var failure: GFStorageReadResult = reader.take_result()
+		failure.payload_corrupt_for_framework = failure.failure_kind == GFStorageReadResult.FailureKind.CORRUPT
+		_bind_read_result_origin(failure, file_name)
+		return _finish_sync_read(failure)
 
 	var revision: GFStorageRevisionResult = GFStorageRevisionStore.read_for_framework(_make_revision_context(file_name))
 	if (revision.get_status() not in [GFStorageRevisionResult.Status.AVAILABLE, GFStorageRevisionResult.Status.UNSUPPORTED]):
-		last_load_result = _make_load_failure(
+		var failure: GFStorageReadResult = _make_load_failure(
 			"Committed revision could not be read",
 			revision.get_error_code(),
 			_classify_load_failure(revision.get_error_code())
 		)
-		_bind_read_result_origin(last_load_result, file_name)
-		return last_load_result.duplicate_result()
-	var result: GFStorageReadResult = _get_codec().decode(
-		bytes,
-		_get_codec_options()
+		_bind_read_result_origin(failure, file_name)
+		return _finish_sync_read(failure)
+	var active_codec: GFStorageCodec = _get_codec()
+	var codec_options: Dictionary = _get_codec_options()
+	var result: GFStorageReadResult = (active_codec.decode_with_json_projection_for_framework(bytes, codec_options) if preserve_json_projection else active_codec.decode(bytes, codec_options))
+	result.payload_corrupt_for_framework = not result.ok and result.failure_kind == GFStorageReadResult.FailureKind.CORRUPT
+	if preserve_json_projection and result.data_version < save_version:
+		result.capture_json_input_before_migration_for_framework()
+	result = _apply_schema_migrations(
+		file_name,
+		result,
+		true,
+		{},
+		preserve_json_projection
 	)
-	result = _apply_schema_migrations(file_name, result)
 	result.capture_revision_for_framework(revision)
 	_bind_read_result_origin(result, file_name)
-	last_load_result = result.duplicate_result()
-	if not result.ok:
-		if result.failure_kind == GFStorageReadResult.FailureKind.LIMIT_EXCEEDED:
-			return result
-		if _should_emit_load_integrity_failed(result):
-			data_integrity_failed.emit(file_name, result.error)
-		if not result.is_integrity_accepted():
-			push_warning(
-				"[GFStorageUtility][storage_utility.data_integrity_failed] Cannot read data: %s, reason: %s."
-				% [path, result.error]
-			)
-		else:
-			push_error(
-				"[GFStorageUtility][storage_utility.data_read_failed] Cannot read data: %s, reason: %s."
-				% [path, result.error]
-			)
-		return result
-
-	if result.integrity_status == GFStorageReadResult.IntegrityStatus.INVALID:
-		data_integrity_failed.emit(file_name, "Integrity checksum mismatch")
-	return result
+	return _finish_sync_read(
+		result,
+		file_name,
+		path
+	)
 
 
 ## 返回当前 codec；codec 字段为空时创建默认实例。
@@ -10650,12 +10187,14 @@ func _apply_schema_migrations(
 	file_name: String,
 	result: GFStorageReadResult,
 	emit_migrated_signal: bool = true,
-	delivery_validation: Dictionary = {}
+	delivery_validation: Dictionary = {},
+	capture_projection_defaults: bool = false
 ) -> GFStorageReadResult:
 	if result == null or not result.ok:
 		return result
 	var from_version: int = result.data_version
 	var to_version: int = save_version
+	var projection: GFStorageReadResult = result if capture_projection_defaults else null
 	if from_version > to_version:
 		return _fail_future_storage_version(
 			result,
@@ -10667,7 +10206,8 @@ func _apply_schema_migrations(
 			result.payload = _merge_default_values(
 				result.payload,
 				default_values_for_new_keys,
-				delivery_validation
+				delivery_validation,
+				projection
 			)
 		return result
 
@@ -10687,11 +10227,14 @@ func _apply_schema_migrations(
 
 	var migrated_payload: Dictionary = {}
 	if _has_migrate_data_override():
+		var previous_projection: GFStorageReadResult = _migration_projection
+		_migration_projection = projection
 		migrated_payload = migrate_data(
 			result.payload,
 			from_version,
 			to_version
 		)
+		_migration_projection = previous_projection
 	else:
 		var execution: Dictionary = _execute_registered_migrations(
 			result.payload,
@@ -10720,7 +10263,8 @@ func _apply_schema_migrations(
 			migrated_payload = _merge_default_values(
 				migrated_payload,
 				default_values_for_new_keys,
-				delivery_validation
+				delivery_validation,
+				projection
 			)
 	var migrated_metadata: Dictionary = result.metadata.duplicate(true)
 	migrated_metadata[GFStorageCodec.VERSION_KEY] = to_version
@@ -10829,9 +10373,9 @@ func _execute_registered_migrations(
 func _validate_owned_migration_output(payload: Dictionary, delivery_validation: Dictionary) -> bool:
 	var validation: Dictionary = _validate_thread_payload(
 		payload,
-		_PAYLOAD_VALIDATION_MAX_VALUES,
-		_PAYLOAD_VALIDATION_MAX_BYTES,
-		_PAYLOAD_VALIDATION_MAX_DEPTH,
+		_PayloadValidator.MAX_VALUES,
+		_PayloadValidator.MAX_BYTES,
+		_PayloadValidator.MAX_DEPTH,
 		false
 	)
 	var supported: bool = GFVariantData.get_option_bool(validation, "ok")
@@ -11039,71 +10583,6 @@ func _on_async_operation_completed_for_observer(request_id: int) -> void:
 
 
 # --- 内部类 ---
-
-## 承载异步载荷递归校验过程中的计量与失败信息。
-## [br]
-## @api private
-## [br]
-class _ThreadPayloadValidationState:
-
-
-	# --- 私有变量 ---
-
-	## 已访问值的累计数，包含额外计入的键或打包项；失败报告保留超限时计数。
-	## [br]
-	## @api private
-	var _visited_values: int = 0
-
-	## 估算工作字节累计量；越界时可写为上限加一，不是实际编码长度。
-	## [br]
-	## @api private
-	var _visited_bytes: int = 0
-
-	## 入口规范化后的值数量预算，限制递归扫描规模。
-	## [br]
-	## @api private
-	var _max_values: int = 0
-
-	## 入口规范化后的估算字节预算，阻止超大文本或集合继续展开。
-	## [br]
-	## @api private
-	var _max_bytes: int = 0
-
-	## 最大递归深度，各子值访问时核对。
-	## [br]
-	## @api private
-	var _max_depth: int = 0
-
-	## 当前递归路径上的容器引用，用于发现环；离开时移除，允许跨分支共享。
-	## [br]
-	## @api private
-	var _active_collections: Array = []
-
-	## 首个失败类型；非空后后续递归立即停止。
-	## [br]
-	## @api private
-	var _failure_kind: String = ""
-
-	## 首个失败位置的可读路径，供报告展示。
-	## [br]
-	## @api private
-	var _failure_path: String = ""
-
-	## 失败位置的结构化路径副本，保留键或下标供机器定位。
-	## [br]
-	## @api private
-	var _failure_path_segments: Array[Dictionary] = []
-
-	## 失败值的 Variant 类型枚举；无失败时保持 TYPE_NIL。
-	## [br]
-	## @api private
-	var _variant_type: int = TYPE_NIL
-
-	## 失败值的可读类型名，与类型枚举同时记录。
-	## [br]
-	## @api private
-	var _variant_type_name: String = ""
-
 
 ## 为 Storage 根目录和逻辑相对路径提供规范化与校验。
 ## [br]
@@ -11439,24 +10918,6 @@ class _StorageFileOps:
 		return {}
 
 
-	## 调用 store_buffer 并消费其可变返回值；写入错误由调用方读取 get_error。
-	## [br]
-	## @api private
-	func _store_buffer_checked(file: FileAccess, bytes: PackedByteArray) -> void:
-		var store_result: Variant = file.store_buffer(bytes)
-		if store_result != null:
-			return
-
-
-	## 调用 store_string 并消费其可变返回值，不以返回值判断写入成功。
-	## [br]
-	## @api private
-	func _store_string_checked(file: FileAccess, value: String) -> void:
-		var store_result: Variant = file.store_string(value)
-		if store_result != null:
-			return
-
-
 	## 尽力删除文件，失败仅警告；需传播错误的事务步骤使用返回 Error 的版本。
 	## [br]
 	## @api private
@@ -11486,7 +10947,7 @@ class _StorageFileOps:
 			return OK
 		if DirAccess.dir_exists_absolute(base_dir):
 			return OK
-		return DirAccess.make_dir_recursive_absolute(base_dir)
+		return _IO_TRACE.mkdir(base_dir)
 
 
 	## 确保写入父目录存在；创建失败记录路径与错误码并向上传递。
@@ -11501,7 +10962,7 @@ class _StorageFileOps:
 		if DirAccess.dir_exists_absolute(base_dir):
 			return OK
 
-		var error: Error = DirAccess.make_dir_recursive_absolute(base_dir)
+		var error: Error = _IO_TRACE.mkdir(base_dir)
 		if error != OK:
 			push_error(
 				"[GFStorageUtility][storage_utility.directory_create_failed] Cannot create directory: %s, error code: %s."
@@ -11516,11 +10977,10 @@ class _StorageFileOps:
 	func _write_buffer_absolute(path: String, bytes: PackedByteArray) -> Error:
 		if path.is_empty():
 			return ERR_INVALID_PARAMETER
-		var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+		var file: FileAccess = _IO_TRACE.open(path, FileAccess.WRITE)
 		if file == null:
 			return FileAccess.get_open_error()
-		_store_buffer_checked(file, bytes)
-		var error: Error = file.get_error()
+		var error: Error = _IO_TRACE.write_buffer(file, bytes)
 		file.close()
 		return error
 
@@ -11531,14 +10991,13 @@ class _StorageFileOps:
 	func _write_plain_json_absolute(path: String, data: Dictionary) -> Error:
 		if path.is_empty():
 			return ERR_INVALID_PARAMETER
-		var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+		var file: FileAccess = _IO_TRACE.open(path, FileAccess.WRITE)
 		if file == null:
 			return FileAccess.get_open_error()
-		_store_string_checked(
+		var error: Error = _IO_TRACE.write_string(
 			file,
 			JSON.stringify(data, "\t")
 		)
-		var error: Error = file.get_error()
 		file.close()
 		return error
 
@@ -11565,7 +11024,7 @@ class _StorageFileOps:
 			return ERR_INVALID_PARAMETER
 		if not FileAccess.file_exists(from_path):
 			return ERR_FILE_NOT_FOUND
-		return DirAccess.rename_absolute(from_path, to_path)
+		return _IO_TRACE.rename(from_path, to_path)
 
 
 	## 经当前编码器和两项预算预备字节后委托写入；预算或编码失败不打开目标。
@@ -11605,7 +11064,7 @@ class _StorageFileOps:
 		var dir_error: Error = _ensure_parent_directory(path)
 		if dir_error != OK:
 			return dir_error
-		var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+		var file: FileAccess = _IO_TRACE.open(path, FileAccess.WRITE)
 		if file == null:
 			push_error(
 				"[GFStorageUtility][storage_utility.file_open_write_failed] Cannot open file for writing: %s, error code: %s."
@@ -11613,8 +11072,7 @@ class _StorageFileOps:
 			)
 			return FileAccess.get_open_error()
 
-		_store_buffer_checked(file, bytes)
-		var write_error: Error = file.get_error()
+		var write_error: Error = _IO_TRACE.write_buffer(file, bytes)
 		file.close()
 		if write_error != OK:
 			push_error(
@@ -11634,7 +11092,7 @@ class _StorageFileOps:
 		var dir_error: Error = _ensure_parent_directory(path)
 		if dir_error != OK:
 			return dir_error
-		var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+		var file: FileAccess = _IO_TRACE.open(path, FileAccess.WRITE)
 		if file == null:
 			push_error(
 				"[GFStorageUtility][storage_utility.file_open_write_failed] Cannot open file for writing: %s, error code: %s."
@@ -11642,11 +11100,10 @@ class _StorageFileOps:
 			)
 			return FileAccess.get_open_error()
 
-		_store_string_checked(
+		var write_error: Error = _IO_TRACE.write_string(
 			file,
 			JSON.stringify(data, "\t")
 		)
-		var write_error: Error = file.get_error()
 		file.close()
 		if write_error != OK:
 			push_error(
@@ -12119,7 +11576,7 @@ class _StorageTransactionManager:
 				continue
 			if (committed and not (FileAccess.file_exists(_path_policy._get_full_path(_get_transaction_filename(file_name))))):
 				return ERR_FILE_CORRUPT
-			var promote_error: Error = DirAccess.rename_absolute(pending_path, final_path)
+			var promote_error: Error = _IO_TRACE.rename(pending_path, final_path)
 			if promote_error != OK:
 				if not FileAccess.file_exists(final_path):
 					return promote_error
@@ -12631,7 +12088,7 @@ class _StorageTransactionManager:
 			var written_match_error: Error = _match_transaction_record_at_path(record, pending_path)
 			if written_match_error != OK:
 				return written_match_error
-		var publish_error: Error = DirAccess.rename_absolute(pending_path, path)
+		var publish_error: Error = _IO_TRACE.rename(pending_path, path)
 		if publish_error == OK:
 			return OK
 		if not FileAccess.file_exists(path):

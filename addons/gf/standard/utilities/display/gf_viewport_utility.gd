@@ -484,31 +484,21 @@ func calculate_control_window_rect(
 
 	var scale_x: float = float(content_rect.size.x) / viewport_size.x
 	var scale_y: float = float(content_rect.size.y) / viewport_size.y
-	var physical_position: Vector2i = Vector2i(
-		content_rect.position.x + roundi(control_rect.position.x * scale_x),
-		content_rect.position.y + roundi(control_rect.position.y * scale_y)
+	var physical: Rect2 = Rect2(
+		content_rect.position.x + control_rect.position.x * scale_x,
+		content_rect.position.y + control_rect.position.y * scale_y,
+		control_rect.size.x * scale_x,
+		control_rect.size.y * scale_y
 	)
-	var physical_size: Vector2i = Vector2i(
-		maxi(
-			roundi(control_rect.size.x * scale_x),
-			0
-		),
-		maxi(
-			roundi(control_rect.size.y * scale_y),
-			0
-		)
+	return _finish_control_projection(
+		report,
+		physical,
+		scale_x,
+		scale_y
 	)
 
-	report["ok"] = true
-	report["rect"] = Rect2i(physical_position, physical_size)
-	report["position"] = physical_position
-	report["size"] = physical_size
-	report["scale_x"] = scale_x
-	report["scale_y"] = scale_y
-	return report
 
-
-## 读取 Control 当前全局矩形并换算为物理窗口像素矩形。
+## 读取 Control 所属原生窗口的像素矩形。嵌入窗口或 SubViewport 需显式提供映射并用 calculate_control_window_rect。
 ## [br]
 ## @api public
 ## [br]
@@ -522,155 +512,195 @@ func calculate_control_window_rect(
 ## [br]
 ## @schema return: Dictionary，包含 ok、rect、position、size、scale_x、scale_y、mapping_mode、content_rect、viewport_offset、control_rect、viewport_size 和 window_size。
 func get_control_window_rect(control: Control, viewport: Viewport = null) -> Dictionary:
-	if not is_instance_valid(control):
-		return _make_control_window_rect_report(
-			Rect2(),
-			Vector2.ZERO,
-			Vector2i.ZERO,
-			Rect2i(),
-			{}
-		)
-
-	var target_viewport: Viewport = viewport
-	if target_viewport == null:
-		target_viewport = control.get_viewport()
-	var viewport_size: Vector2 = Vector2.ZERO
-	if is_instance_valid(target_viewport):
-		viewport_size = target_viewport.get_visible_rect().size
-	return calculate_control_window_rect(
-		control.get_global_rect(),
-		viewport_size,
-		DisplayServer.window_get_size()
+	var failed: Dictionary = _make_control_window_rect_report(
+		Rect2(),
+		Vector2.ZERO,
+		Vector2i.ZERO,
+		Rect2i(),
+		{}
 	)
-
-
-## 根据物理屏幕安全区计算 Viewport 逻辑坐标中的边距。
-##
-## extra_margins 使用已经转换到 Viewport 逻辑坐标的 top、left、bottom、right，
-## 可用于叠加项目自己的遮挡区域。
-## [br]
-## @api public
-## [br]
-## @since 5.2.0
-## [br]
-## @param safe_area: DisplayServer 返回的物理像素安全区。
-## [br]
-## @param window_size: DisplayServer 返回的物理窗口尺寸。
-## [br]
-## @param viewport_size: 当前 Viewport 可见尺寸。
-## [br]
-## @param extra_margins: 额外逻辑边距。
-## [br]
-## @return 安全区边距报告。
-## [br]
-## @schema extra_margins: Dictionary，可选 top、left、bottom、right，单位为 Viewport 逻辑坐标。
-## [br]
-## @schema return: Dictionary，包含 ok、top、left、bottom、right、scale_x、scale_y、safe_area、window_size 和 viewport_size。
-func calculate_safe_area_margins(
-	safe_area: Rect2i,
-	window_size: Vector2i,
-	viewport_size: Vector2,
-	extra_margins: Dictionary = {}
-) -> Dictionary:
-	var normalized_safe_area: Rect2i = safe_area
-	if normalized_safe_area.size.x <= 0 or normalized_safe_area.size.y <= 0:
-		normalized_safe_area = Rect2i(Vector2i.ZERO, window_size)
-
-	var report: Dictionary = _make_safe_area_report(
-		normalized_safe_area,
-		window_size,
-		viewport_size
-	)
+	if not is_instance_valid(control) or not control.is_inside_tree():
+		return failed
+	var target: Viewport = control.get_viewport()
 	if (
-		window_size.x <= 0
-		or window_size.y <= 0
-		or not _is_finite_vector2(viewport_size)
-		or viewport_size.x <= 0.0
-		or viewport_size.y <= 0.0
-		or not _float_options_are_finite(
-			extra_margins,
-			PackedStringArray(
-				[
-					"top",
-					"left",
-					"bottom",
-					"right",
-				]
-			)
+		not target is Window
+		or (
+			viewport != null
+			and viewport != target
 		)
 	):
-		return report
-
-	var scale_x: float = viewport_size.x / float(window_size.x)
-	var scale_y: float = viewport_size.y / float(window_size.y)
-	var top_margin: float = maxf(
-		float(normalized_safe_area.position.y) * scale_y,
-		0.0
+		return failed
+	var window: Window = target as Window
+	if window.is_embedded():
+		return failed
+	var mapping: Dictionary = GFWindowLayout.measure(window)
+	if not mapping.ok:
+		return failed
+	var logical: Rect2 = mapping.logical
+	var content: Rect2 = mapping.content
+	var rect: Rect2 = control.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, control.size)
+	if not rect.is_finite() or not rect.end.is_finite():
+		return failed
+	var transform: Transform2D = window.get_final_transform()
+	var physical: Rect2 = transform * rect
+	rect.position -= logical.position
+	var report: Dictionary = _make_control_window_rect_report(
+		rect,
+		logical.size,
+		window.size,
+		Rect2i(
+			content.position.round(),
+			content.size.round()
+		),
+		{ "content_rect": content }
 	)
-	var left_margin: float = maxf(
-		float(normalized_safe_area.position.x) * scale_x,
-		0.0
+	return _finish_control_projection(
+		report,
+		physical,
+		transform.x.x,
+		transform.y.y
 	)
-	var bottom_physical: int = window_size.y - (normalized_safe_area.position.y + normalized_safe_area.size.y)
-	var right_physical: int = window_size.x - (normalized_safe_area.position.x + normalized_safe_area.size.x)
-	var bottom_margin: float = maxf(
-		float(bottom_physical) * scale_y,
-		0.0
-	)
-	var right_margin: float = maxf(
-		float(right_physical) * scale_x,
-		0.0
-	)
-
-	report["ok"] = true
-	report["top"] = top_margin + maxf(
-		GFVariantData.get_option_float(extra_margins, "top"),
-		0.0
-	)
-	report["left"] = left_margin + maxf(
-		GFVariantData.get_option_float(extra_margins, "left"),
-		0.0
-	)
-	report["bottom"] = bottom_margin + maxf(
-		GFVariantData.get_option_float(extra_margins, "bottom"),
-		0.0
-	)
-	report["right"] = right_margin + maxf(
-		GFVariantData.get_option_float(extra_margins, "right"),
-		0.0
-	)
-	report["scale_x"] = scale_x
-	report["scale_y"] = scale_y
-	return report
 
 
-## 读取当前 DisplayServer 安全区并转换为 Viewport 逻辑边距。
+## 将同一显示坐标系的物理像素样本映射到窗口的逻辑坐标。有效空交集保留为空矩形。
 ## [br]
 ## @api public
 ## [br]
-## @since 5.2.0
+## @since unreleased
 ## [br]
-## @param viewport: 可选 Viewport；为空时使用物理窗口尺寸作为逻辑尺寸。
+## @param sample: 目标窗口本次布局的物理像素样本。
 ## [br]
-## @param extra_margins: 额外逻辑边距。
+## @schema sample: surface 和 visible 是显示坐标的 Rect2i；可选 gesture 是同坐标系内避开系统手势的 Rect2i，缺省表示未知。
 ## [br]
-## @return 安全区边距报告。
+## @param content: Viewport 内容在 Surface 局部像素坐标中的矩形，可含黑边偏移。
 ## [br]
-## @schema extra_margins: Dictionary，可选 top、left、bottom、right，单位为 Viewport 逻辑坐标。
+## @param logical: 与 content 对应的 Viewport 逻辑矩形。
 ## [br]
-## @schema return: Dictionary，包含 ok、top、left、bottom、right、scale_x、scale_y、safe_area、window_size 和 viewport_size。
-func get_display_safe_area_margins(viewport: Viewport = null, extra_margins: Dictionary = {}) -> Dictionary:
-	var safe_area: Rect2i = DisplayServer.get_display_safe_area()
-	var window_size: Vector2i = DisplayServer.window_get_size()
-	var viewport_size: Vector2 = Vector2(window_size)
-	if is_instance_valid(viewport):
-		viewport_size = viewport.get_visible_rect().size
-	return calculate_safe_area_margins(
-		safe_area,
-		window_size,
-		viewport_size,
-		extra_margins
+## @return 有效样本的逻辑安全区；输入无效时 ok 为 false。
+## [br]
+## @schema return: ok 为 bool。成功时 visible、gesture、viewport 为 Rect2，gesture_known 为 bool。未知手势样本的 gesture 为空矩形。
+func calculate_window_safe_areas(
+	sample: Dictionary,
+	content: Rect2,
+	logical: Rect2
+) -> Dictionary:
+	if not (sample.get("surface") is Rect2i and sample.get("visible") is Rect2i):
+		return { "ok": false }
+	var surface: Rect2i = sample["surface"]
+	var visible: Rect2i = sample["visible"]
+	var known: bool = sample.has("gesture")
+	if known and not sample["gesture"] is Rect2i:
+		return { "ok": false }
+	var gesture: Rect2i = sample.get(
+		"gesture",
+		Rect2i()
 	)
+	if (
+		not surface.has_area()
+		or visible.size.x < 0
+		or visible.size.y < 0
+		or gesture.size.x < 0
+		or gesture.size.y < 0
+		or not content.is_finite()
+		or not content.end.is_finite()
+		or not content.has_area()
+		or not logical.is_finite()
+		or not logical.end.is_finite()
+		or not logical.has_area()
+	):
+		return { "ok": false }
+	var scale: Vector2 = logical.size / content.size
+	if not scale.is_finite():
+		return { "ok": false }
+	var visible_clip: Rect2i = surface.intersection(visible)
+	var visible_rect: Rect2 = _map_safe_rect(
+		visible_clip,
+		surface.position,
+		content,
+		logical,
+		scale
+	)
+	var gesture_rect: Rect2 = Rect2()
+	if known:
+		gesture_rect = _map_safe_rect(
+			visible_clip.intersection(gesture),
+			surface.position,
+			content,
+			logical,
+			scale
+		)
+	return {
+		"ok": true,
+		"viewport": logical,
+		"visible": visible_rect,
+		"gesture_known": known,
+		"gesture": gesture_rect,
+	}
+
+
+## 读取一个原生窗口的逻辑安全区。项目采样器可按窗口替换平台数据来源。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param window: 已入树的目标原生 Window。
+## [br]
+## @param sampler: 可选同步回调，接收 Window，返回物理像素样本。可附加 content（Rect2）指定实际 Surface 局部内容映射。
+## [br]
+## @return 换算报告；窗口不可用、采样失败或布局不可映射时 ok 为 false。
+## [br]
+## @schema return: 与 calculate_window_safe_areas 相同，成功时另含整型 window_id。
+func get_window_safe_areas(window: Window, sampler: Callable = Callable()) -> Dictionary:
+	if (
+		not is_instance_valid(window)
+		or not window.is_inside_tree()
+		or window.is_embedded()
+	):
+		return { "ok": false }
+	var window_id: int = window.get_window_id()
+	if window_id == DisplayServer.INVALID_WINDOW_ID:
+		return { "ok": false }
+	var sample: Dictionary = {}
+	if not sampler.is_null():
+		if not sampler.is_valid():
+			return { "ok": false }
+		var supplied: Variant = sampler.call(window)
+		if (
+			not supplied is Dictionary
+			or not is_instance_valid(window)
+			or not window.is_inside_tree()
+			or window.get_window_id() != window_id
+		):
+			return { "ok": false }
+		sample = supplied
+	else:
+		var surface: Rect2i = Rect2i(
+			DisplayServer.window_get_position(window_id),
+			DisplayServer.window_get_size(window_id)
+		)
+		var screen: int = DisplayServer.window_get_current_screen(window_id)
+		var visible: Rect2i = DisplayServer.screen_get_usable_rect(screen)
+		if OS.get_name() in ["Android", "iOS"]:
+			visible = DisplayServer.get_display_safe_area()
+		sample = { "surface": surface, "visible": visible }
+	var mapping: Dictionary = GFWindowLayout.measure(window)
+	if not mapping.ok:
+		return { "ok": false }
+	var logical: Rect2 = mapping.logical
+	var content: Rect2 = mapping.content
+	if sample.has("content"):
+		if not sample["content"] is Rect2:
+			return { "ok": false }
+		content = sample["content"]
+	var report: Dictionary = calculate_window_safe_areas(
+		sample,
+		content,
+		logical
+	)
+	if report["ok"]:
+		report["window_id"] = window_id
+	return report
 
 
 ## 将边距字典应用到 MarginContainer。
@@ -722,33 +752,70 @@ func apply_safe_area_margins(container: MarginContainer, margins: Dictionary) ->
 	return true
 
 
-## 读取当前 DisplayServer 安全区并应用到 MarginContainer。
+## 将容器所在窗口的可见安全区换算成逻辑边距，用于铺满窗口的容器。
 ## [br]
 ## @api public
 ## [br]
 ## @since 5.2.0
 ## [br]
-## @param container: 目标 MarginContainer。
+## @param container: 与窗口逻辑矩形对齐的 MarginContainer。
 ## [br]
-## @param viewport: 可选 Viewport；为空时优先使用 container 所在 Viewport。
+## @param extra_margins: 项目追加的逻辑边距。
 ## [br]
-## @param extra_margins: 额外逻辑边距。
+## @schema extra_margins: 可选非负 top、left、bottom、right。
 ## [br]
-## @return 安全区边距报告，applied 表示是否成功写入 container。
+## @param sampler: 可选项目采样器，契约见 get_window_safe_areas。
 ## [br]
-## @schema extra_margins: Dictionary，可选 top、left、bottom、right，单位为 Viewport 逻辑坐标。
+## @return 安全区报告与应用结果；空可见区不写入容器。
 ## [br]
-## @schema return: Dictionary，包含 ok、applied、top、left、bottom、right、scale_x、scale_y、safe_area、window_size 和 viewport_size。
+## @schema return: get_window_safe_areas 的报告及 bool 字段 applied。
 func apply_display_safe_area_margins(
 	container: MarginContainer,
-	viewport: Viewport = null,
-	extra_margins: Dictionary = {}
+	extra_margins: Dictionary = {},
+	sampler: Callable = Callable()
 ) -> Dictionary:
-	var target_viewport: Viewport = viewport
-	if target_viewport == null and is_instance_valid(container):
-		target_viewport = container.get_viewport()
-	var report: Dictionary = get_display_safe_area_margins(target_viewport, extra_margins)
-	report["applied"] = GFVariantData.get_option_bool(report, "ok") and apply_safe_area_margins(container, report)
+	if (
+		not is_instance_valid(container)
+		or not container.is_inside_tree()
+		or container.get_viewport() != container.get_window()
+	):
+		return { "ok": false, "applied": false }
+	var window: Window = container.get_window()
+	var report: Dictionary = get_window_safe_areas(window, sampler)
+	report["applied"] = false
+	if (
+		not report["ok"]
+		or not is_instance_valid(container)
+		or not container.is_inside_tree()
+		or container.get_viewport() != window
+	):
+		return report
+	var visible: Rect2 = report["visible"]
+	var logical: Rect2 = report["viewport"]
+	if not visible.has_area() or not _float_options_are_finite(
+		extra_margins,
+		PackedStringArray(
+			[
+				"top",
+				"left",
+				"right",
+				"bottom",
+			]
+		)
+	):
+		return report
+	var margins: Dictionary = {
+		"left": visible.position.x - logical.position.x,
+		"top": visible.position.y - logical.position.y,
+		"right": logical.end.x - visible.end.x,
+		"bottom": logical.end.y - visible.end.y,
+	}
+	for side: String in margins:
+		margins[side] = GFVariantData.get_option_float(margins, side) + maxf(
+			GFVariantData.get_option_float(extra_margins, side),
+			0.0
+		)
+	report["applied"] = apply_safe_area_margins(container, margins)
 	return report
 
 
@@ -894,27 +961,64 @@ func _activate_camera(camera: Node) -> void:
 		camera_3d.current = true
 
 
-## 构造安全区换算的初始失败报告，保留输入尺寸与安全区。
+## 裁去黑边并将剩余物理矩形映射到对应逻辑位置。
 ## [br]
 ## @api private
+func _map_safe_rect(
+	clipped: Rect2i,
+	origin: Vector2i,
+	content: Rect2,
+	logical: Rect2,
+	scale: Vector2
+) -> Rect2:
+	if not clipped.has_area():
+		return Rect2()
+	var local: Rect2 = Rect2(
+		Vector2(clipped.position) - Vector2(origin),
+		Vector2(clipped.size)
+	)
+	var overlap: Rect2 = local.intersection(content)
+	if not overlap.has_area():
+		return Rect2()
+	return Rect2(
+		logical.position + (overlap.position - content.position) * scale,
+		overlap.size * scale
+	)
+
+
+## 完成浮点投影后分别舍入最终位置与大小。报告中的整数内容矩形只用于描述。
 ## [br]
-func _make_safe_area_report(
-	safe_area: Rect2i,
-	window_size: Vector2i,
-	viewport_size: Vector2
+## @api private
+func _finish_control_projection(
+	report: Dictionary,
+	physical: Rect2,
+	scale_x: float,
+	scale_y: float
 ) -> Dictionary:
-	return {
-		"ok": false,
-		"top": 0.0,
-		"left": 0.0,
-		"bottom": 0.0,
-		"right": 0.0,
-		"scale_x": 0.0,
-		"scale_y": 0.0,
-		"safe_area": safe_area,
-		"window_size": window_size,
-		"viewport_size": viewport_size,
-	}
+	if not physical.is_finite() or not physical.end.is_finite():
+		return report
+	var physical_position: Vector2i = Vector2i(
+		roundi(physical.position.x),
+		roundi(physical.position.y)
+	)
+	var physical_size: Vector2i = Vector2i(
+		maxi(
+			roundi(physical.size.x),
+			0
+		),
+		maxi(
+			roundi(physical.size.y),
+			0
+		)
+	)
+
+	report["ok"] = true
+	report["rect"] = Rect2i(physical_position, physical_size)
+	report["position"] = physical_position
+	report["size"] = physical_size
+	report["scale_x"] = scale_x
+	report["scale_y"] = scale_y
+	return report
 
 
 ## 构造窗口矩形换算的初始失败报告及坐标映射输入。

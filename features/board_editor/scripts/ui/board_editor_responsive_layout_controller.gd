@@ -428,7 +428,6 @@ func _queue_canvas_fit() -> void:
 func _apply_safe_area_margins(extra_margins: Dictionary) -> void:
 	var _safe_area_report: Dictionary = _viewport_utility.apply_display_safe_area_margins(
 		_outer_margin,
-		_root_control.get_viewport(),
 		extra_margins
 	)
 

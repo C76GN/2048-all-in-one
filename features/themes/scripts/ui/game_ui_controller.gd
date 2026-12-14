@@ -19,6 +19,13 @@ const _GAME_THEME_UTILITY_SCRIPT: Script = preload(
 )
 
 
+# --- 导出变量 ---
+
+## 由弹窗场景明确指定目标。普通页面不绑定，沿用面板入场动效。
+@export var modal_backdrop: Control
+@export var modal_surface: Control
+
+
 # --- 私有变量 ---
 
 var _gf_controller: GFController
@@ -180,7 +187,7 @@ func resolve_cancel() -> void:
 # --- 私有/辅助方法 ---
 
 func _apply_default_ui_motion() -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or _popup_close_in_progress:
 		return
 
 	var motion_utility: GameUiMotionUtility = _get_ui_motion_utility()
@@ -192,10 +199,8 @@ func _apply_default_ui_motion() -> void:
 		var _theme_apply_count: int = theme_utility.apply_current_theme_to_tree(self)
 
 	var _bound_count: int = motion_utility.bind_interactive_controls(self)
-	var modal_backdrop: Control = _find_modal_backdrop()
-	var modal_surface: Control = _find_modal_surface()
 	if is_instance_valid(modal_backdrop) and is_instance_valid(modal_surface):
-		var _modal_intro_tween: Tween = motion_utility.play_modal_intro(
+		var _modal_intro_player: GFUIMotionPlayer = motion_utility.play_modal_intro(
 			modal_backdrop,
 			modal_surface
 		)
@@ -330,18 +335,16 @@ func _close_current_popup_route(expected_route_id: StringName) -> bool:
 		return true
 
 	var motion_utility: GameUiMotionUtility = _get_ui_motion_utility()
-	var modal_backdrop: Control = _find_modal_backdrop()
-	var modal_surface: Control = _find_modal_surface()
-	var outro_tween: Tween = null
+	var outro_player: GFUIMotionPlayer = null
 	if is_instance_valid(motion_utility) and is_instance_valid(modal_surface):
-		outro_tween = motion_utility.play_modal_outro(
+		outro_player = motion_utility.play_modal_outro(
 			modal_backdrop,
 			modal_surface
 		)
-	if outro_tween != null and outro_tween.is_valid():
+	if is_instance_valid(outro_player) and outro_player.is_active():
 		_popup_close_in_progress = true
 		set_process_unhandled_input(false)
-		var _finished_connection: int = outro_tween.finished.connect(
+		var _finished_connection: int = outro_player.ended.connect(
 			_finish_popup_close.bind(expected_route_id),
 			CONNECT_ONE_SHOT
 		)
@@ -368,18 +371,29 @@ func _pop_popup_route(expected_route_id: StringName) -> bool:
 	return true
 
 
-func _finish_popup_close(expected_route_id: StringName) -> void:
+func _finish_popup_close(
+	reason: GFUIMotionBinding.EndReason,
+	expected_route_id: StringName
+) -> void:
 	_popup_close_in_progress = false
-	if _pop_popup_route(expected_route_id):
+	var completed: bool = reason in [
+		GFUIMotionBinding.EndReason.COMPLETED,
+		GFUIMotionBinding.EndReason.FINISHED,
+	]
+	if not is_inside_tree() or is_queued_for_deletion():
+		_clear_pending_popup_event()
+		return
+	if completed and _pop_popup_route(expected_route_id):
 		return
 	_clear_pending_popup_event()
 	set_process_unhandled_input(true)
 	_on_popup_route_close_failed(expected_route_id)
+	if not completed:
+		return
 	var motion_utility: GameUiMotionUtility = _get_ui_motion_utility()
-	var modal_surface: Control = _find_modal_surface()
 	if is_instance_valid(motion_utility) and is_instance_valid(modal_surface):
-		var _restore_tween: Tween = motion_utility.play_modal_intro(
-			_find_modal_backdrop(),
+		var _restore_player: GFUIMotionPlayer = motion_utility.play_modal_intro(
+			modal_backdrop,
 			modal_surface
 		)
 
@@ -428,20 +442,3 @@ func _on_popup_route_closed(_expected_route_id: StringName) -> void:
 ## 路由退场动画结束后仍无法精确弹出自身时的项目覆写点。
 func _on_popup_route_close_failed(_expected_route_id: StringName) -> void:
 	pass
-
-
-func _find_modal_backdrop() -> Control:
-	var node: Node = find_child("DimBackground", true, false)
-	if node is Control:
-		var control: Control = node
-		return control
-	return null
-
-
-func _find_modal_surface() -> Control:
-	for node_name: String in ["Surface", "CatalogPanel", "EditorPanel"]:
-		var node: Node = find_child(node_name, true, false)
-		if node is Control:
-			var control: Control = node
-			return control
-	return null

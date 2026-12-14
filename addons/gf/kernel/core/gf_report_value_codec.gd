@@ -124,13 +124,6 @@ const REDACTION_PROFILE_DEBUG: String = "debug"
 ## @since 8.0.0
 const REDACTION_PROFILE_SUPPORT: String = "support"
 
-## 对外报告配置，隐藏对象 id、Node 名称和路径，只保留类型和有效性。
-## [br]
-## @api public
-## [br]
-## @since 8.0.0
-const REDACTION_PROFILE_PUBLIC: String = "public"
-
 ## 隐私优先报告配置，隐藏对象 id、Node 名称、路径和 Resource 路径。
 ## [br]
 ## @api public
@@ -140,6 +133,55 @@ const REDACTION_PROFILE_PRIVACY: String = "privacy"
 
 
 # --- 公共方法 ---
+
+## 检查接收方的披露策略是否有效。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param profile: 接收方声明的策略名称。
+## [br]
+## @return 已知策略返回 true。
+static func is_supported_redaction_profile(profile: String) -> bool:
+	return (
+		profile
+		in [
+			REDACTION_PROFILE_DEBUG,
+			REDACTION_PROFILE_SUPPORT,
+			REDACTION_PROFILE_PRIVACY,
+		]
+	)
+
+
+## 判断生成记录时可能披露的信息是否均在接收方范围内。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param source_profile: 生成记录时使用的策略。
+## [br]
+## @param receiver_profile: 接收方可接收的最大披露范围。
+## [br]
+## @return 两个策略均有效且披露范围满足要求时返回 true。
+static func can_disclose_to(source_profile: String, receiver_profile: String) -> bool:
+	if not is_supported_redaction_profile(source_profile) or not is_supported_redaction_profile(receiver_profile):
+		return false
+	var source: Dictionary = _get_profile_defaults(source_profile)
+	var receiver: Dictionary = _get_profile_defaults(receiver_profile)
+	if source["path_redaction"] == "none" and receiver["path_redaction"] != "none":
+		return false
+	for field: String in [
+		"include_resource_path",
+		"include_node_name",
+		"include_node_path",
+		"include_object_instance_id",
+	]:
+		if _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(source, field) and not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(receiver, field):
+			return false
+	return true
+
 
 ## 根据内置脱敏 profile 构建报告编码选项。
 ## [br]
@@ -160,7 +202,7 @@ const REDACTION_PROFILE_PRIVACY: String = "privacy"
 ## [br]
 ## @schema return: Dictionary，可直接传给 GFReportValueCodec 的编码选项。
 static func make_redaction_options(profile: String, overrides: Dictionary = {}) -> Dictionary:
-	if not _is_supported_redaction_profile(profile):
+	if not is_supported_redaction_profile(profile):
 		return _get_profile_defaults(REDACTION_PROFILE_PRIVACY)
 	var result: Dictionary = _get_profile_defaults(profile)
 	for key: Variant in overrides.keys():
@@ -339,6 +381,63 @@ static func make_collection_summary(value: Variant, options: Dictionary = {}) ->
 		"truncated": collection_size > sample.size(),
 		"encoded_preview_hash": encoded_preview_text.sha256_text(),
 	}
+
+
+# --- 框架内部方法 ---
+
+## 从精确的原生整数、JSON 安全整数、规范十进制文本或报告的 Int64 标记恢复有符号 64 位整数。
+## [br]
+## @api framework_internal
+## [br]
+## @layer kernel/core
+## [br]
+## @param value: 已知应表示整数的报告参数。
+## [br]
+## @schema value: Variant containing an int, a safe integral JSON number, canonical decimal text, or a typed Int64 marker.
+## [br]
+## @return 精确整数，格式错误、溢出或裸 JSON 数值存在歧义时返回 null。
+## [br]
+## @schema return: Variant containing int or null.
+static func restore_json_integer(value: Variant) -> Variant:
+	if value is int:
+		return value
+	if value is float:
+		var number: float = value
+		if not is_finite(number) or absf(number) > float(_JSON_SAFE_INTEGER_MAX):
+			return null
+		if number == floorf(number):
+			return int(number)
+		return null
+	if value is Dictionary:
+		var wrapper: Dictionary = value
+		if not _has_reserved_variant_marker_shape(wrapper):
+			return null
+		var marker: Dictionary = wrapper[_VARIANT_MARKER_KEY]
+		var version: Variant = marker.get("version")
+		if typeof(version) not in [TYPE_INT, TYPE_FLOAT] or version != _VARIANT_SCHEMA_VERSION:
+			return null
+		if marker.size() != 3 or marker.get("type") != "Int64":
+			return null
+		value = marker.get("value")
+	if not value is String:
+		return null
+	var decimal: String = value
+	if decimal.length() > 20 or not decimal.is_valid_int():
+		return null
+	var magnitude: String = decimal.trim_prefix("-")
+	var limit: String = "9223372036854775808" if decimal.begins_with("-") else "9223372036854775807"
+	if (
+		magnitude.length() > limit.length()
+		or (
+			magnitude.length() == limit.length()
+			and magnitude > limit
+		)
+	):
+		return null
+	var result: int = decimal.to_int()
+	if str(result) == decimal:
+		return result
+	return null
 
 
 # --- 私有/辅助方法 ---
@@ -1715,7 +1814,7 @@ static func _number_to_int(value: Variant) -> int:
 ## [br]
 ## @api private
 static func _duplicate_variant(value: Variant) -> Variant:
-	return _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(value)
+	return _GF_VARIANT_ACCESS_SCRIPT.duplicate_graph(value)
 
 
 ## 将 Variant 按共享辅助脚本的规则收窄为 Dictionary。
@@ -1794,7 +1893,7 @@ static func _normalize_options(options: Dictionary) -> Dictionary:
 		"redaction_profile",
 		REDACTION_PROFILE_SUPPORT
 	)
-	if not _is_supported_redaction_profile(profile):
+	if not is_supported_redaction_profile(profile):
 		return _get_profile_defaults(REDACTION_PROFILE_PRIVACY)
 	var result: Dictionary = _get_profile_defaults(profile)
 	for key: Variant in options.keys():
@@ -1816,24 +1915,6 @@ static func _get_profile_defaults(profile: String) -> Dictionary:
 				"include_object_instance_id": true,
 				"include_resource_path": true,
 			}
-		REDACTION_PROFILE_PUBLIC:
-			return {
-				"redaction_profile": REDACTION_PROFILE_PUBLIC,
-				"path_redaction": "redact",
-				"include_node_name": false,
-				"include_node_path": false,
-				"include_object_instance_id": false,
-				"include_resource_path": false,
-			}
-		REDACTION_PROFILE_PRIVACY:
-			return {
-				"redaction_profile": REDACTION_PROFILE_PRIVACY,
-				"path_redaction": "redact",
-				"include_node_name": false,
-				"include_node_path": false,
-				"include_object_instance_id": false,
-				"include_resource_path": false,
-			}
 		REDACTION_PROFILE_SUPPORT:
 			return {
 				"redaction_profile": REDACTION_PROFILE_SUPPORT,
@@ -1852,18 +1933,3 @@ static func _get_profile_defaults(profile: String) -> Dictionary:
 				"include_object_instance_id": false,
 				"include_resource_path": false,
 			}
-
-
-## 检查 profile 是否属于四个内置脱敏配置。
-## [br]
-## @api private
-static func _is_supported_redaction_profile(profile: String) -> bool:
-	return (
-		profile
-		in [
-			REDACTION_PROFILE_DEBUG,
-			REDACTION_PROFILE_SUPPORT,
-			REDACTION_PROFILE_PUBLIC,
-			REDACTION_PROFILE_PRIVACY,
-		]
-	)

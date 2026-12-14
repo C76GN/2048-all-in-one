@@ -168,6 +168,11 @@ const ABSOLUTE_MAX_QUERY_CANDIDATES: int = 16384
 ## @since 10.0.0
 const ABSOLUTE_MAX_GRID_LINES: int = 2048
 
+## 画布与索引使用相同的矩形规范化和有限性检查。
+## [br]
+## @api private
+const _SPATIAL_BOUNDS_MATH = preload("res://addons/gf/standard/foundation/math/gf_spatial_bounds_math.gd")
+
 ## 视图缩放的默认下限。
 ## [br]
 ## @api private
@@ -395,6 +400,16 @@ var _max_grid_lines: int = _DEFAULT_MAX_GRID_LINES
 ## [br]
 var _items: Dictionary = {}
 
+## 当前条目 ID 的紧凑序列，记录本身保存槽位。
+## [br]
+## @api private
+var _item_slots: Array[StringName] = []
+
+## 一次成功的索引编辑只推进一次，用于拒绝陈旧的分页游标。
+## [br]
+## @api private
+var _item_revision: int = 0
+
 ## 当前已选择的稳定条目 ID 集合。
 ## [br]
 ## @api private
@@ -611,21 +626,17 @@ func get_content_root() -> Node2D:
 ## [br]
 ## @return 输入有限且缩放有效时返回 true。
 func set_view(world_center: Vector2, zoom: float) -> bool:
-	if (
-		not _is_finite_vector2(world_center)
-		or not _is_finite_float(zoom)
-		or zoom <= 0.0
-	):
+	if not _is_finite_float(zoom) or zoom <= 0.0:
 		return false
 	var resolved_zoom: float = clampf(
 		zoom,
 		_min_zoom,
 		_max_zoom
 	)
-	var resolved_center: Vector2 = _clamp_world_center(world_center, resolved_zoom)
-	if not _is_view_state_finite(resolved_center, resolved_zoom):
+	var resolved_center: Vector2 = _resolve_view_center(world_center, resolved_zoom)
+	if not _is_finite_vector2(resolved_center):
 		return false
-	var changed: bool = (not resolved_center.is_equal_approx(_world_center) or not is_equal_approx(resolved_zoom, _zoom))
+	var changed: bool = resolved_center != _world_center or resolved_zoom != _zoom
 	_world_center = resolved_center
 	_zoom = resolved_zoom
 	_apply_view(changed)
@@ -697,9 +708,9 @@ func set_zoom_limits(minimum_zoom: float, maximum_zoom: float) -> bool:
 ## [br]
 ## @return 边界有限且启用时具有正面积，或显式禁用时返回 true。
 func set_world_bounds(bounds: Rect2, enabled: bool = true) -> bool:
-	if not _is_finite_rect2(bounds):
-		return false
 	var normalized_bounds: Rect2 = _normalize_rect(bounds)
+	if not _is_finite_rect2(normalized_bounds):
+		return false
 	if (
 		enabled
 		and (
@@ -752,26 +763,72 @@ func pan_by_canvas_delta(canvas_delta: Vector2) -> bool:
 ## [br]
 ## @return 输入有限且 factor 为正时返回 true。
 func zoom_at(canvas_position: Vector2, factor: float) -> bool:
-	if (
-		not _is_finite_vector2(canvas_position)
-		or not _is_finite_float(factor)
-		or factor <= 0.0
-	):
-		return false
-	var world_focus_result: Dictionary = _try_canvas_to_world(canvas_position)
-	if not GFVariantData.get_option_bool(world_focus_result, "ok"):
-		return false
-	var world_focus: Vector2 = GFVariantData.get_option_vector2(world_focus_result, "value")
-	var resolved_zoom: float = clampf(
-		_zoom * factor,
-		_min_zoom,
-		_max_zoom
+	var target: Dictionary = _calculate_focal_zoom(
+		canvas_position,
+		factor,
+		_world_center,
+		_zoom
 	)
-	if not _is_finite_float(resolved_zoom):
+	if target.is_empty():
 		return false
-	var viewport_center: Vector2 = size * 0.5
-	var resolved_center: Vector2 = world_focus - (canvas_position - viewport_center) / resolved_zoom
-	return set_view(resolved_center, resolved_zoom)
+	return set_view(
+		GFVariantData.get_option_vector2(target, "world_center"),
+		GFVariantData.get_option_float(target, "zoom")
+	)
+
+
+## 从显式起始视图计算滚轮缩放目标。使用当前画布尺寸、输入策略、缩放范围和世界边界。
+##
+## 此计算不应用视图、不发送 [signal view_changed]，也不接管输入或改变选择。
+## 连续滚轮事件可使用上一次返回的目标作为下一次计算的起始视图。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param event: 使用画布局部坐标的鼠标滚轮事件。
+## [br]
+## @param source_world_center: 起始视图的世界中心。
+## [br]
+## @param source_zoom: 起始视图的有限正缩放值。
+## [br]
+## @return 滚轮路由结果与可交给 [method set_view] 的目标。
+## [br]
+## @schema return: Dictionary，包含 disposition: InputDisposition 和 target: Dictionary。IGNORED 时 target 为空，否则 target 包含 world_center: Vector2 和 zoom: float。
+func resolve_wheel_zoom_target(
+	event: InputEventMouseButton,
+	source_world_center: Vector2,
+	source_zoom: float
+) -> Dictionary:
+	var result: Dictionary = { "disposition": InputDisposition.IGNORED, "target": {} }
+	if (
+		not _input_enabled
+		or event == null
+		or event.is_canceled()
+		or _input_capture_conflicts_with_event(event)
+	):
+		return result
+	var factor: float = _wheel_zoom_multiplier(event)
+	if factor <= 0.0 or not _is_view_state_finite(source_world_center, source_zoom):
+		return result
+	var target: Dictionary = _calculate_focal_zoom(
+		event.position,
+		factor,
+		source_world_center,
+		source_zoom
+	)
+	if target.is_empty():
+		return result
+	var resolved_center: Vector2 = _resolve_view_center(
+		GFVariantData.get_option_vector2(target, "world_center"),
+		GFVariantData.get_option_float(target, "zoom")
+	)
+	if not _is_finite_vector2(resolved_center):
+		return result
+	target["world_center"] = resolved_center
+	result["disposition"] = _wheel_disposition()
+	result["target"] = target
+	return result
 
 
 ## 让世界矩形适配当前画布。
@@ -786,9 +843,9 @@ func zoom_at(canvas_position: Vector2, factor: float) -> bool:
 ## [br]
 ## @return 输入和当前画布尺寸有效时返回 true。
 func focus_world_rect(world_rect: Rect2, canvas_margin: float = 0.0) -> bool:
-	if not _is_finite_rect2(world_rect) or not _is_finite_float(canvas_margin):
-		return false
 	var normalized_rect: Rect2 = _normalize_rect(world_rect)
+	if not _is_finite_rect2(normalized_rect) or not _is_finite_float(canvas_margin):
+		return false
 	var available_size: Vector2 = size - Vector2.ONE * maxf(canvas_margin, 0.0) * 2.0
 	if (
 		normalized_rect.size.x <= 0.0
@@ -1114,6 +1171,179 @@ func configure_budgets(options: Dictionary) -> bool:
 
 # --- 公共方法（条目与选择） ---
 
+## 一次提交条目和最终选区。失败时条目、选区与游标修订均保持原值。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param removals: 待移除的现有条目，规范化 ID 不可重复。
+## [br]
+## @param updates: 插入或替换的条目。
+## [br]
+## @schema updates: 每项含 id、bounds 和可选的 options，与 upsert_item 相同。
+## [br]
+## @param final_selection: null 时保留仍可选的原成员，否则显式替换。
+## [br]
+## @schema final_selection: null 或 PackedStringArray，不得包含重复、不可选或超预算的成员。
+## [br]
+## @return: 所有编辑均已提交时返回 true。
+func apply_item_edits(
+	removals: PackedStringArray,
+	updates: Array[Dictionary],
+	final_selection: Variant = null
+) -> bool:
+	if (
+		_callback_active
+		or removals.size() > _max_items
+		or updates.size() > _max_items
+	):
+		return false
+	var removed: Dictionary[StringName, bool] = {}
+	for raw: String in removals:
+		var id: StringName = _normalize_id(StringName(raw))
+		if removed.has(id) or not _items.has(id):
+			return false
+		removed[id] = true
+	var proposed: Dictionary[StringName, Dictionary] = {}
+	var rectangles: Dictionary[StringName, Rect2] = {}
+	var final_count: int = _items.size() - removed.size()
+	for edit: Dictionary in updates:
+		var raw_id: Variant = edit.get("id")
+		var bounds: Variant = edit.get("bounds")
+		var options: Variant = edit.get("options", {})
+		if (
+			not (
+				raw_id is String
+				or raw_id is StringName
+			)
+			or not bounds is Rect2
+			or not options is Dictionary
+		):
+			return false
+		if not _options_have_only_known_keys(
+			edit,
+			[
+				"id",
+				"bounds",
+				"options",
+			]
+		):
+			return false
+		var id: StringName = _normalize_id(GFVariantData.to_string_name(raw_id))
+		var rectangle: Rect2 = bounds
+		var settings: Dictionary = options
+		var record: Dictionary = _prepare_item_record(
+			id,
+			rectangle,
+			settings
+		)
+		if (
+			record.is_empty()
+			or proposed.has(id)
+			or removed.has(id)
+		):
+			return false
+		proposed[id] = record
+		rectangles[id] = record.bounds
+		if not _items.has(id):
+			final_count += 1
+	if final_count > _max_items:
+		return false
+	var selection: PackedStringArray = PackedStringArray()
+	if final_selection != null and not final_selection is PackedStringArray:
+		return false
+	var wanted: PackedStringArray = _selected_ids if final_selection == null else final_selection
+	if wanted.size() > _max_selection:
+		return false
+	var seen: Dictionary[StringName, bool] = {}
+	for raw: String in wanted:
+		var id: StringName = _normalize_id(StringName(raw))
+		var record: Dictionary = proposed.get(
+			id,
+			_items.get(id, {})
+		)
+		if (
+			removed.has(id)
+			or record.is_empty()
+			or not record.selectable
+			or seen.has(id)
+		):
+			if final_selection != null:
+				return false
+			continue
+		seen[id] = true
+		var _selection_appended: bool = selection.append(String(id))
+	if not _query_index._apply_name_edits(removed, rectangles):
+		return false
+	for id: StringName in removed:
+		_erase_item_record(id)
+	for record: Dictionary in proposed.values():
+		_store_item_record(record)
+	if not removed.is_empty() or not proposed.is_empty():
+		_item_revision += 1
+	_set_selection_internal(selection)
+	_request_overlay_redraw()
+	return true
+
+
+## 按拾取优先级返回有界矩形结果，本次截断状态与结果一起交付。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param world_rect: 世界坐标矩形。
+## [br]
+## @param fully_contained: 仅返回完全包含的条目。
+## [br]
+## @return: 查询结果。
+## [br]
+## @schema return: Dictionary 含 ok、ids: PackedStringArray、truncated: bool。
+func query_rect_report(world_rect: Rect2, fully_contained: bool = false) -> Dictionary:
+	var area: Rect2 = _normalize_rect(world_rect)
+	if _callback_active or not _is_finite_rect2(area):
+		return {
+			"ok": false,
+			"ids": PackedStringArray(),
+			"truncated": false,
+		}
+	var ids: PackedStringArray = query_items_in_rect(area, fully_contained)
+	return {
+		"ok": true,
+		"ids": ids,
+		"truncated": _last_query_truncated,
+	}
+
+
+## 在固定修订内完整枚举矩形命中。所有页合计每个命中 ID 恰好一次，不保证顺序。
+## 创建时选择已有空间索引或线性扫描，不触发建树。枚举期间不切换路径。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param world_rect: 冻结的世界坐标矩形。
+## [br]
+## @param fully_contained: 是否只接受完全包含的条目。
+## [br]
+## @return: 独立游标，非法矩形或重入时返回 null。
+func begin_rect_query(world_rect: Rect2, fully_contained: bool = false) -> GFSpatialCanvasRectCursor:
+	var area: Rect2 = _normalize_rect(world_rect)
+	if _callback_active or not _is_finite_rect2(area):
+		return null
+	var cursor: GFSpatialCanvasRectCursor = GFSpatialCanvasRectCursor.new()
+	cursor.bind_for_framework(
+		_read_rect_page.bind(
+			area,
+			fully_contained,
+			_item_revision,
+			_query_index._begin_name_rect_walk(area, fully_contained)
+		)
+	)
+	return cursor
+
+
 ## 插入或更新一个稳定空间条目。
 ##
 ## 条目只保存 ID、有限 AABB、是否可选、选择优先级和可选同步精确命中 Hook。
@@ -1139,41 +1369,24 @@ func upsert_item(
 	var normalized_id: StringName = _normalize_id(item_id)
 	if (
 		_callback_active
-		or normalized_id == &""
-		or not _is_finite_rect2(world_bounds)
-		or not _options_have_only_known_keys(options, _ITEM_OPTION_KEYS)
-		or not _option_is_bool(options, "selectable")
-		or not _option_is_int(options, "selection_priority")
-		or not _option_is_callable(options, "exact_hit")
-	):
-		return false
-	if not _items.has(normalized_id) and _items.size() >= _max_items:
-		return false
-	var exact_hit: Callable = _get_callable_option(options, "exact_hit")
-	var record: Dictionary = {
-		"id": normalized_id,
-		"bounds": _normalize_rect(world_bounds),
-		"selectable": GFVariantData.get_option_bool(
-			options,
-			"selectable",
-			true
-		),
-		"selection_priority": GFVariantData.get_option_int(
-			options,
-			"selection_priority",
-			0
-		),
-		"exact_hit": exact_hit,
-	}
-	if not (
-		_query_index.upsert(
-			normalized_id,
-			_get_option_rect2(record, "bounds"),
-			{ "selectable": GFVariantData.get_option_bool(record, "selectable"), "selection_priority": GFVariantData.get_option_int(record, "selection_priority"), }
+		or (
+			not _items.has(normalized_id)
+			and _items.size() >= _max_items
 		)
 	):
 		return false
-	_items[normalized_id] = record
+	var record: Dictionary = _prepare_item_record(
+		normalized_id,
+		world_bounds,
+		options
+	)
+	if record.is_empty():
+		return false
+	var bounds: Rect2 = record.bounds
+	if not _query_index.upsert(normalized_id, bounds):
+		return false
+	_store_item_record(record)
+	_item_revision += 1
 	if not GFVariantData.get_option_bool(record, "selectable"):
 		var next_selection: PackedStringArray = _selected_ids.duplicate()
 		var index: int = next_selection.find(String(normalized_id))
@@ -1202,7 +1415,8 @@ func remove_item(item_id: StringName) -> bool:
 	):
 		return false
 	var _index_removed: bool = _query_index.remove(normalized_id)
-	var _item_removed: bool = _items.erase(normalized_id)
+	_erase_item_record(normalized_id)
+	_item_revision += 1
 	var next_selection: PackedStringArray = _selected_ids.duplicate()
 	var index: int = next_selection.find(String(normalized_id))
 	if index >= 0:
@@ -1220,6 +1434,9 @@ func remove_item(item_id: StringName) -> bool:
 func clear_items() -> void:
 	if _callback_active:
 		return
+	if not _items.is_empty():
+		_item_revision += 1
+	_item_slots.clear()
 	_items.clear()
 	_query_index.clear()
 	_set_selection_internal(PackedStringArray())
@@ -1244,10 +1461,10 @@ func get_item(item_id: StringName) -> Dictionary:
 	return _item_public_snapshot(GFVariantData.as_dictionary(_items[normalized_id]))
 
 
-## 查询包含世界点的条目。
+## 查询世界点及其指定半径内的条目。
 ##
-## 候选先以有界 top-K 保留全局 selection_priority 最高、稳定 ID 最小的窗口，
-## 再在预算内执行 exact_hit。
+## 包围矩形与闭合查询圆相交即成为候选。按 selection_priority 降序、稳定 ID 升序
+## 截取候选后，exact_hit 收到原始世界点和登记边界。未配置回调的候选直接命中。
 ## [br]
 ## @api public
 ## [br]
@@ -1255,9 +1472,17 @@ func get_item(item_id: StringName) -> Dictionary:
 ## [br]
 ## @param world_position: 世界坐标。
 ## [br]
-## @return 匹配的稳定 ID。
-func query_items_at(world_position: Vector2) -> PackedStringArray:
-	return _query_items_at_internal(world_position, false)
+## @param world_radius: 有限、非负的世界单位半径。默认 0 表示只查询包含该点的条目。
+## [br]
+## @return 匹配的稳定 ID。坐标或半径无效时返回空数组。
+func query_items_at(world_position: Vector2, world_radius: float = 0.0) -> PackedStringArray:
+	if not _can_query_point(world_position, world_radius):
+		return PackedStringArray()
+	return _query_items_at_internal(
+		world_position,
+		world_radius,
+		false
+	)
 
 
 ## 查询与世界矩形相交的条目。
@@ -1332,7 +1557,9 @@ func set_selection(item_ids: PackedStringArray, mode: SelectionMode = SelectionM
 	return get_selection()
 
 
-## 在画布坐标点选最高优先级条目。
+## 在画布坐标点选给定世界半径内最高优先级的可选条目。
+##
+## 使用与 query_items_at 相同的半径和精确命中规则，先剔除不可选条目再应用候选上限。
 ## [br]
 ## @api public
 ## [br]
@@ -1342,15 +1569,22 @@ func set_selection(item_ids: PackedStringArray, mode: SelectionMode = SelectionM
 ## [br]
 ## @param mode: [enum SelectionMode] 值。
 ## [br]
-## @return 更新后的选择。
-func select_point(canvas_position: Vector2, mode: SelectionMode = SelectionMode.REPLACE) -> PackedStringArray:
-	if not _is_finite_vector2(canvas_position) or not _is_selection_mode_valid(mode):
+## @param world_radius: 有限、非负的世界单位半径，默认 0。调用方负责换算局部像素容差。
+## [br]
+## @return 更新后的选择。参数无效时返回当前选择。
+func select_point(
+	canvas_position: Vector2,
+	mode: SelectionMode = SelectionMode.REPLACE,
+	world_radius: float = 0.0
+) -> PackedStringArray:
+	if not _can_query_point(canvas_position, world_radius) or not _is_selection_mode_valid(mode):
 		return get_selection()
 	var world_position_result: Dictionary = _try_canvas_to_world(canvas_position)
 	if not GFVariantData.get_option_bool(world_position_result, "ok"):
 		return get_selection()
 	var hits: PackedStringArray = _query_items_at_internal(
 		GFVariantData.get_option_vector2(world_position_result, "value"),
+		world_radius,
 		true
 	)
 	var top_hit: PackedStringArray = PackedStringArray()
@@ -1378,9 +1612,9 @@ func select_rect(
 	mode: SelectionMode = SelectionMode.REPLACE,
 	fully_contained: bool = false
 ) -> PackedStringArray:
-	if not _is_finite_rect2(canvas_rect) or not _is_selection_mode_valid(mode):
-		return get_selection()
 	var normalized_canvas_rect: Rect2 = _normalize_rect(canvas_rect)
+	if not _is_finite_rect2(normalized_canvas_rect) or not _is_selection_mode_valid(mode):
+		return get_selection()
 	var world_start_result: Dictionary = _try_canvas_to_world(normalized_canvas_rect.position)
 	var world_end_result: Dictionary = _try_canvas_to_world(normalized_canvas_rect.end)
 	if (not GFVariantData.get_option_bool(world_start_result, "ok") or not GFVariantData.get_option_bool(world_end_result, "ok")):
@@ -1432,7 +1666,7 @@ func get_selection() -> PackedStringArray:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param outlines_visible: 是否显示已选条目的默认轮廓。
 func set_selected_item_outlines_visible(outlines_visible: bool) -> void:
@@ -1446,7 +1680,7 @@ func set_selected_item_outlines_visible(outlines_visible: bool) -> void:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return: 是否启用已选条目轮廓，默认 true。
 func are_selected_item_outlines_visible() -> bool:
@@ -1531,9 +1765,10 @@ func begin_placement(
 		"initial_rotation_radians",
 		0.0
 	)
+	var normalized_footprint: Rect2 = _normalize_rect(footprint)
 	if (
 		normalized_type_id == &""
-		or not _is_finite_rect2(footprint)
+		or not _is_finite_rect2(normalized_footprint)
 		or not _is_finite_vector2(initial_position)
 		or not _is_finite_float(initial_rotation)
 	):
@@ -1542,7 +1777,7 @@ func begin_placement(
 	var candidate_placement: Dictionary = {
 		"session_id": session_id,
 		"type_id": normalized_type_id,
-		"footprint": _normalize_rect(footprint),
+		"footprint": normalized_footprint,
 		"world_position": initial_position,
 		"rotation_radians": initial_rotation,
 		"snap_to_grid": GFVariantData.get_option_bool(options, "snap_to_grid"),
@@ -1925,6 +2160,135 @@ func draw_overlay(target: Control) -> void:
 
 # --- 私有/辅助方法 ---
 
+## 校验并冻结条目边界与拾取选项，供单项和批量写入复用。
+## [br]
+## @api private
+## [br]
+## @param id: 已规范化的条目标识。
+## [br]
+## @param bounds: 项目提供的世界矩形。
+## [br]
+## @param options: 拾取配置。
+## [br]
+## @return: 校验失败时返回空记录。
+func _prepare_item_record(
+	id: StringName,
+	bounds: Rect2,
+	options: Dictionary
+) -> Dictionary:
+	var normalized_bounds: Rect2 = _normalize_rect(bounds)
+	if (
+		id == &""
+		or not _is_finite_rect2(normalized_bounds)
+		or not _options_have_only_known_keys(options, _ITEM_OPTION_KEYS)
+	):
+		return {}
+	if (
+		not _option_is_bool(options, "selectable")
+		or not _option_is_int(options, "selection_priority")
+		or not _option_is_callable(options, "exact_hit")
+	):
+		return {}
+	return {
+		"id": id,
+		"bounds": normalized_bounds,
+		"selectable": GFVariantData.get_option_bool(
+			options,
+			"selectable",
+			true
+		),
+		"selection_priority": GFVariantData.get_option_int(options, "selection_priority"),
+		"exact_hit": _get_callable_option(options, "exact_hit"),
+	}
+
+
+## 分配或复用紧凑遍历槽，将记录发布到画布。
+## [br]
+## @api private
+## [br]
+## @param record: 已写入空间索引的记录。
+func _store_item_record(record: Dictionary) -> void:
+	var id: StringName = record.id
+	if _items.has(id):
+		record["slot"] = _items[id].slot
+	else:
+		record["slot"] = _item_slots.size()
+		_item_slots.append(id)
+	_items[id] = record
+
+
+## 以尾槽填洞；调用方在发信号前使已有游标过期。
+## [br]
+## @api private
+## [br]
+## @param id: 已存在的条目标识。
+func _erase_item_record(id: StringName) -> void:
+	var slot: int = _items[id].slot
+	var tail: StringName = _item_slots.back()
+	_item_slots[slot] = tail
+	_items[tail].slot = slot
+	_item_slots.pop_back()
+	var _erased: bool = _items.erase(id)
+
+
+## 先核对画布修订，再推进创建时选定的树遍历或线扫。
+## [br]
+## @api private
+## [br]
+## @param offset: 下一个候选槽。
+## [br]
+## @param max_work: 本次节点和条目检查总量。
+## [br]
+## @param max_results: 本次结果量。
+## [br]
+## @param area: 起始时冻结的矩形。
+## [br]
+## @param contained: 是否要求完整包含。
+## [br]
+## @param revision: 起始条目修订。
+## [br]
+## @param indexed: 已建树的独立分页入口，空值表示线扫。
+## [br]
+## @return: 包含状态、检查数和本页结果。
+func _read_rect_page(
+	offset: int,
+	max_work: int,
+	max_results: int,
+	area: Rect2,
+	contained: bool,
+	revision: int,
+	indexed: Callable
+) -> Dictionary:
+	if revision != _item_revision:
+		return {}
+	if not indexed.is_null():
+		return indexed.call(max_work, max_results)
+	var ids: PackedStringArray = PackedStringArray()
+	var stop: int = mini(
+		_item_slots.size(),
+		offset + max_work
+	)
+	var slot: int = offset
+	while slot < stop and ids.size() < max_results:
+		var id: StringName = _item_slots[slot]
+		var bounds: Rect2 = _items[id].bounds
+		if (
+			bounds.intersects(area)
+			and (
+				not contained
+				or area.encloses(bounds)
+			)
+		):
+			var _ids_appended: bool = ids.append(String(id))
+		slot += 1
+	return {
+		"status": &"done" if slot == _item_slots.size() else &"more",
+		"nodes_visited": 0,
+		"items_examined": slot - offset,
+		"ids": ids,
+	}
+
+
 ## 确保内容根与绘制叠层存在并已配置，然后应用当前视图。
 ## [br]
 ## @api private
@@ -2036,6 +2400,51 @@ func _make_view_snapshot() -> Dictionary:
 	}
 
 
+## 计算围绕画布焦点缩放后的未钳位中心和受缩放范围约束的缩放值。
+## [br]
+## @api private
+## [br]
+func _calculate_focal_zoom(
+	canvas_position: Vector2,
+	factor: float,
+	source_world_center: Vector2,
+	source_zoom: float
+) -> Dictionary:
+	if not _is_finite_float(factor) or factor <= 0.0:
+		return {}
+	var world_focus_result: Dictionary = _try_canvas_to_world_in_view(
+		canvas_position,
+		source_world_center,
+		source_zoom
+	)
+	if not GFVariantData.get_option_bool(world_focus_result, "ok"):
+		return {}
+	var world_focus: Vector2 = GFVariantData.get_option_vector2(world_focus_result, "value")
+	var resolved_zoom: float = clampf(
+		source_zoom * factor,
+		_min_zoom,
+		_max_zoom
+	)
+	if not _is_finite_float(resolved_zoom):
+		return {}
+	var viewport_center: Vector2 = size * 0.5
+	var resolved_center: Vector2 = world_focus - (canvas_position - viewport_center) / resolved_zoom
+	return { "world_center": resolved_center, "zoom": resolved_zoom }
+
+
+## 对有限候选中心应用边界，并以 Vector2.INF 表示无法生成有效视图。
+## [br]
+## @api private
+## [br]
+func _resolve_view_center(candidate: Vector2, candidate_zoom: float) -> Vector2:
+	if not _is_finite_vector2(candidate):
+		return Vector2.INF
+	var resolved_center: Vector2 = _clamp_world_center(candidate, candidate_zoom)
+	if not _is_view_state_finite(resolved_center, candidate_zoom):
+		return Vector2.INF
+	return resolved_center
+
+
 ## 按可见世界尺寸把视图中心限制在边界内；视口过大时将该轴置于边界中心。
 ## [br]
 ## @api private
@@ -2124,15 +2533,31 @@ func _try_world_to_canvas(world_position: Vector2) -> Dictionary:
 ## @api private
 ## [br]
 func _try_canvas_to_world(canvas_position: Vector2) -> Dictionary:
+	return _try_canvas_to_world_in_view(
+		canvas_position,
+		_world_center,
+		_zoom
+	)
+
+
+## 以给定视图转换画布坐标，非法推导以 ok=false 返回。
+## [br]
+## @api private
+## [br]
+func _try_canvas_to_world_in_view(
+	canvas_position: Vector2,
+	source_world_center: Vector2,
+	source_zoom: float
+) -> Dictionary:
 	if (
 		not _is_finite_vector2(canvas_position)
-		or not _is_finite_float(_zoom)
-		or _zoom <= 0.0
+		or not _is_finite_float(source_zoom)
+		or source_zoom <= 0.0
 	):
 		return { "ok": false, "value": Vector2.ZERO }
 	var canvas_offset: Vector2 = canvas_position - size * 0.5
-	var world_offset: Vector2 = canvas_offset / _zoom
-	var world_position: Vector2 = _world_center + world_offset
+	var world_offset: Vector2 = canvas_offset / source_zoom
+	var world_position: Vector2 = source_world_center + world_offset
 	if (
 		not _is_finite_vector2(canvas_offset)
 		or not _is_finite_vector2(world_offset)
@@ -2193,16 +2618,31 @@ func _try_snap_rotation(rotation_radians: float) -> Dictionary:
 	return { "ok": true, "value": wrapped_rotation }
 
 
-## 拒绝非法坐标或回调重入后，查询点候选并应用精确命中与可选选择性过滤。
+## 两个点查询入口在更新选择或查询诊断前共用同一输入与重入检查。
 ## [br]
 ## @api private
 ## [br]
-func _query_items_at_internal(world_position: Vector2, selectable_only: bool) -> PackedStringArray:
-	if not _is_finite_vector2(world_position) or _callback_active:
-		return PackedStringArray()
-	var records: Array[Dictionary] = _query_index.query_records_radius(world_position, 0.0)
+func _can_query_point(position_value: Vector2, world_radius: float) -> bool:
+	return (
+		not _callback_active
+		and _is_finite_vector2(position_value)
+		and _is_finite_float(world_radius)
+		and world_radius >= 0.0
+	)
+
+
+## 用已校验的世界点和半径检索候选，并将原始点交给预算内的精确命中回调。
+## [br]
+## @api private
+## [br]
+func _query_items_at_internal(
+	world_position: Vector2,
+	world_radius: float,
+	selectable_only: bool
+) -> PackedStringArray:
+	var ids: Array[StringName] = _query_index._query_name_ids_in_radius(world_position, world_radius)
 	return _filter_query_records(
-		records,
+		ids,
 		world_position,
 		true,
 		selectable_only
@@ -2218,102 +2658,69 @@ func _query_items_in_rect_internal(
 	fully_contained: bool,
 	selectable_only: bool
 ) -> PackedStringArray:
-	if not _is_finite_rect2(world_rect) or _callback_active:
-		return PackedStringArray()
 	var normalized_rect: Rect2 = _normalize_rect(world_rect)
-	var records: Array[Dictionary] = _query_index.query_records_rect(normalized_rect)
-	var filtered_records: Array[Dictionary] = []
-	for record: Dictionary in records:
-		var item_id: StringName = _record_item_id(record)
-		if item_id == &"" or not _items.has(item_id):
-			continue
-		var item_record: Dictionary = GFVariantData.as_dictionary(_items[item_id])
-		var item_bounds: Rect2 = _get_option_rect2(item_record, "bounds")
-		if fully_contained and not _rect_encloses_rect(normalized_rect, item_bounds):
-			continue
-		filtered_records.append(record)
+	if not _is_finite_rect2(normalized_rect) or _callback_active:
+		return PackedStringArray()
+	var ids: Array[StringName] = _query_index._query_name_ids_in_rect(normalized_rect)
 	return _filter_query_records(
-		filtered_records,
+		ids,
 		Vector2.ZERO,
 		false,
-		selectable_only
+		selectable_only,
+		fully_contained,
+		normalized_rect
 	)
 
 
-## 按候选预算截取并排序记录，再筛除失效条目和可选精确命中失败项。
+## 在回调前固定条目集合。只复制数组，条目已经过写入校验且不会传递给外部。
 ## [br]
 ## @api private
-## [br]
 func _filter_query_records(
-	records: Array[Dictionary],
+	ids: Array[StringName],
 	world_position: Vector2,
 	apply_exact_hit: bool,
-	selectable_only: bool
+	selectable_only: bool,
+	fully_contained: bool = false,
+	enclosure: Rect2 = Rect2()
 ) -> PackedStringArray:
-	var bounded_records: Array[Dictionary] = _take_bounded_query_records(records, selectable_only)
-	bounded_records.sort_custom(_sort_query_records)
-	var result: PackedStringArray = PackedStringArray()
-	for record: Dictionary in bounded_records:
-		var item_id: StringName = _record_item_id(record)
-		if item_id == &"" or not _items.has(item_id):
+	var bounded: Array[Dictionary] = []
+	var eligible: int = 0
+	for id: StringName in ids:
+		if not _items.has(id):
 			continue
-		var item_record: Dictionary = GFVariantData.as_dictionary(_items[item_id])
-		if apply_exact_hit and not _item_exact_hit(item_record, world_position):
+		var record: Dictionary = _items[id]
+		if selectable_only and not record.selectable:
 			continue
-		var _result_added: bool = result.append(String(item_id))
-	return result
-
-
-## 用有界堆保留排序最靠前的候选，并更新候选总数和截断状态。
-## [br]
-## @api private
-## [br]
-func _take_bounded_query_records(records: Array[Dictionary], selectable_only: bool) -> Array[Dictionary]:
-	var heap: Array[Dictionary] = []
-	var eligible_count: int = 0
-	for record: Dictionary in records:
-		var item_id: StringName = _record_item_id(record)
-		if item_id == &"" or not _items.has(item_id):
+		if fully_contained:
+			var bounds: Rect2 = record.bounds
+			if not enclosure.encloses(bounds):
+				continue
+		eligible += 1
+		if eligible <= _max_query_candidates:
+			bounded.append(record)
 			continue
-		var item_record: Dictionary = GFVariantData.as_dictionary(_items[item_id])
-		if selectable_only and not GFVariantData.get_option_bool(
-			item_record,
-			"selectable",
-			true
-		):
-			continue
-		eligible_count += 1
-		if heap.size() < _max_query_candidates:
-			_push_query_record_heap(heap, record)
-		elif _sort_query_records(
+		if eligible == _max_query_candidates + 1:
+			for index: int in range(
+				(bounded.size() >> 1) - 1,
+				-1,
+				-1
+			):
+				_sift_query_record_heap_down(bounded, index)
+		if _sort_query_records(
 			record,
-			heap[0]
+			bounded[0]
 		):
-			heap[0] = record
-			_sift_query_record_heap_down(heap, 0)
-	_last_query_candidate_count = eligible_count
-	_last_query_truncated = eligible_count > _max_query_candidates
-	return heap
-
-
-## 将查询记录插入以最差候选为根的有界堆。
-## [br]
-## @api private
-## [br]
-func _push_query_record_heap(heap: Array[Dictionary], record: Dictionary) -> void:
-	heap.append(record)
-	var index: int = heap.size() - 1
-	while index > 0:
-		var parent_index: int = (index - 1) >> 1
-		if not _query_record_is_worse(
-			heap[index],
-			heap[parent_index]
-		):
-			break
-		var parent_record: Dictionary = heap[parent_index]
-		heap[parent_index] = heap[index]
-		heap[index] = parent_record
-		index = parent_index
+			bounded[0] = record
+			_sift_query_record_heap_down(bounded, 0)
+	_last_query_candidate_count = eligible
+	_last_query_truncated = eligible > _max_query_candidates
+	bounded.sort_custom(_sort_query_records)
+	var result: PackedStringArray = PackedStringArray()
+	for record: Dictionary in bounded:
+		if not apply_exact_hit or _item_exact_hit(record, world_position):
+			var id: StringName = record.id
+			var _added: bool = result.append(String(id))
+	return result
 
 
 ## 从指定位置向下恢复最差候选为根的堆顺序。
@@ -2360,23 +2767,11 @@ func _query_record_is_worse(left: Dictionary, right: Dictionary) -> bool:
 ## @api private
 ## [br]
 func _sort_query_records(left: Dictionary, right: Dictionary) -> bool:
-	var left_id: StringName = _record_item_id(left)
-	var right_id: StringName = _record_item_id(right)
-	var left_record: Dictionary = GFVariantData.as_dictionary(_items.get(left_id, {}))
-	var right_record: Dictionary = GFVariantData.as_dictionary(_items.get(right_id, {}))
-	var left_priority: int = GFVariantData.get_option_int(left_record, "selection_priority")
-	var right_priority: int = GFVariantData.get_option_int(right_record, "selection_priority")
-	if left_priority != right_priority:
-		return left_priority > right_priority
+	if left.selection_priority != right.selection_priority:
+		return left.selection_priority > right.selection_priority
+	var left_id: StringName = left.id
+	var right_id: StringName = right.id
 	return String(left_id) < String(right_id)
-
-
-## 从查询记录的 entity 字段读取并规范化条目 ID。
-## [br]
-## @api private
-## [br]
-func _record_item_id(record: Dictionary) -> StringName:
-	return _normalize_id(GFVariantData.get_option_string_name(record, "entity"))
 
 
 ## 执行条目的可选精确命中回调；回调重入或返回非 bool 时不命中。
@@ -2733,6 +3128,17 @@ func _handle_mouse_motion_input(event: InputEventMouseMotion) -> InputDispositio
 ## @api private
 ## [br]
 func _handle_wheel_input(event: InputEventMouseButton) -> InputDisposition:
+	var factor: float = _wheel_zoom_multiplier(event)
+	if factor <= 0.0 or not zoom_at(event.position, factor):
+		return InputDisposition.IGNORED
+	return _wheel_disposition()
+
+
+## 计算输入策略允许的滚轮倍率，拒绝路由或非法事件返回零。
+## [br]
+## @api private
+## [br]
+func _wheel_zoom_multiplier(event: InputEventMouseButton) -> float:
 	if (
 		not event.pressed
 		or not _is_finite_vector2(event.position)
@@ -2740,21 +3146,19 @@ func _handle_wheel_input(event: InputEventMouseButton) -> InputDisposition:
 		or event.factor <= 0.0
 		or event.factor > _ABSOLUTE_MAX_WHEEL_EVENT_FACTOR
 	):
-		return InputDisposition.IGNORED
+		return 0.0
 	if _input_policy.wheel_routing == GFSpatialCanvasInputPolicy.WheelRouting.PARENT_ONLY:
-		return InputDisposition.IGNORED
+		return 0.0
 	if not _wheel_button_matches_axis(event.button_index):
-		return InputDisposition.IGNORED
+		return 0.0
 	if (_input_policy.wheel_routing == GFSpatialCanvasInputPolicy.WheelRouting.MODIFIER_GATED and _modifier_mask_from_mouse_event(event) != _input_policy.wheel_modifier_mask):
-		return InputDisposition.IGNORED
+		return 0.0
 	var factor: float = pow(_input_policy.wheel_zoom_factor, event.factor)
 	if not _is_finite_float(factor) or factor <= 0.0:
-		return InputDisposition.IGNORED
+		return 0.0
 	if (event.button_index == MOUSE_BUTTON_WHEEL_DOWN or event.button_index == MOUSE_BUTTON_WHEEL_RIGHT):
 		factor = 1.0 / factor
-	if not zoom_at(event.position, factor):
-		return InputDisposition.IGNORED
-	return _wheel_disposition()
+	return factor
 
 
 ## 按触摸策略建立指针捕获、选择状态并转发事件到手势工具。
@@ -3408,19 +3812,6 @@ func _world_rect_to_canvas_rect(world_rect: Rect2) -> Rect2:
 	)
 
 
-## 用包含边界的比较判断外矩形是否完全包住内矩形。
-## [br]
-## @api private
-## [br]
-func _rect_encloses_rect(outer: Rect2, inner: Rect2) -> bool:
-	return (
-		inner.position.x >= outer.position.x
-		and inner.position.y >= outer.position.y
-		and inner.end.x <= outer.end.x
-		and inner.end.y <= outer.end.y
-	)
-
-
 ## 检查模式是否为 REPLACE、ADD、TOGGLE 或 SUBTRACT。
 ## [br]
 ## @api private
@@ -3447,15 +3838,7 @@ func _normalize_id(value: StringName) -> StringName:
 ## @api private
 ## [br]
 func _normalize_rect(rect: Rect2) -> Rect2:
-	var rect_position: Vector2 = rect.position
-	var rect_size: Vector2 = rect.size
-	if rect_size.x < 0.0:
-		rect_position.x += rect_size.x
-		rect_size.x = -rect_size.x
-	if rect_size.y < 0.0:
-		rect_position.y += rect_size.y
-		rect_size.y = -rect_size.y
-	return Rect2(rect_position, rect_size)
+	return _SPATIAL_BOUNDS_MATH.normalize_rect2(rect)
 
 
 ## 拒绝 NaN 和正负无穷浮点值。
@@ -3479,11 +3862,7 @@ func _is_finite_vector2(value: Vector2) -> bool:
 ## @api private
 ## [br]
 func _is_finite_rect2(value: Rect2) -> bool:
-	return (
-		_is_finite_vector2(value.position)
-		and _is_finite_vector2(value.size)
-		and _is_finite_vector2(value.position + value.size)
-	)
+	return _SPATIAL_BOUNDS_MATH.is_finite_rect2(value)
 
 
 ## 从选项字典读取 Callable，类型不符时返回无效 Callable。
@@ -3667,10 +4046,26 @@ func _on_gesture_updated(snapshot: Dictionary, _event: InputEvent) -> void:
 		"center",
 		size * 0.5
 	)
-	if apply_pan and not pan_delta.is_zero_approx():
-		var _panned: bool = pan_by_canvas_delta(pan_delta)
-	if apply_zoom and not is_equal_approx(scale_factor, 1.0):
-		var _zoomed: bool = zoom_at(center, scale_factor)
+	if not apply_pan:
+		pan_delta = Vector2.ZERO
+	if not apply_zoom:
+		scale_factor = 1.0
+	if pan_delta == Vector2.ZERO and scale_factor == 1.0:
+		return
+	if not _is_finite_float(scale_factor) or scale_factor <= 0.0:
+		return
+	var next_zoom: float = clampf(
+		_zoom * scale_factor,
+		_min_zoom,
+		_max_zoom
+	)
+	# 在画布局部合成位移，大世界中心只参与最后一次加法。
+	var focus_offset: Vector2 = center - size * 0.5
+	var world_delta: Vector2 = focus_offset * (1.0 / _zoom - 1.0 / next_zoom) - pan_delta / _zoom
+	var _applied: bool = set_view(
+		_world_center + world_delta,
+		next_zoom
+	)
 
 
 ## 清除手势活跃标志并释放 RAW_TOUCH 的输入占用，不释放其他输入来源的捕获。

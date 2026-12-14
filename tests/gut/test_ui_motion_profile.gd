@@ -276,18 +276,23 @@ func test_modal_reverse_retargets_without_transparency_flash() -> void:
 	await get_tree().process_frame
 
 	var motion: GameUiMotionUtility = GameUiMotionUtility.new()
-	var intro_tween: Tween = motion.play_modal_intro(backdrop, surface)
-	assert_not_null(intro_tween, "Modal 入场应创建 Tween。")
-	var _intro_step_active: bool = intro_tween.custom_step(0.07)
-	var outro_tween: Tween = motion.play_modal_outro(backdrop, surface)
-	assert_false(intro_tween.is_valid(), "退出应取消仍在执行的入场。")
-	var _outro_step_active: bool = outro_tween.custom_step(0.04)
+	var intro: GFUIMotionPlayer = motion.play_modal_intro(backdrop, surface)
+	assert_not_null(intro, "Modal 入场应创建 GF 播放器。")
+	assert_true(intro.get_track_intervals().size() == 3)
+	assert_true(is_equal_approx(intro.get_duration_seconds(), 0.2))
+	assert_true(intro.seek(0.07))
+	var initial_scale: Vector2 = surface.scale
+	var outro: GFUIMotionPlayer = motion.play_modal_outro(backdrop, surface)
+	assert_same(intro, outro, "每个弹层复用自己的播放器。")
+	assert_true(surface.scale.is_equal_approx(initial_scale))
+	assert_true(is_equal_approx(outro.get_duration_seconds(), 0.13))
+	assert_true(outro.seek(0.04))
 	var interrupted_surface_alpha: float = surface.modulate.a
 	var interrupted_backdrop_alpha: float = backdrop.modulate.a
 
-	var resumed_intro: Tween = motion.play_modal_intro(backdrop, surface)
-	assert_false(outro_tween.is_valid(), "重新打开应取消退出 Tween。")
-	assert_not_null(resumed_intro, "重新打开应从当前画面重定向。")
+	var resumed_intro: GFUIMotionPlayer = motion.play_modal_intro(backdrop, surface)
+	assert_same(outro, resumed_intro)
+	assert_true(resumed_intro.is_active())
 	assert_true(
 		is_equal_approx(surface.modulate.a, interrupted_surface_alpha),
 		"重新打开不得把任务表面闪回全透明。"
@@ -296,6 +301,34 @@ func test_modal_reverse_retargets_without_transparency_flash() -> void:
 		is_equal_approx(backdrop.modulate.a, interrupted_backdrop_alpha),
 		"重新打开不得把遮罩闪回全透明。"
 	)
+	motion.complete_control_motion(surface)
+	assert_false(resumed_intro.is_active())
+	assert_true(surface.scale.is_equal_approx(Vector2.ONE))
+	assert_true(is_equal_approx(backdrop.modulate.a, 1.0))
+
+
+func test_modal_reduced_motion_interrupts_and_applies_both_endpoints() -> void:
+	var backdrop: Control = Control.new()
+	var surface: Control = Control.new()
+	add_child_autoqfree(backdrop)
+	add_child_autoqfree(surface)
+	surface.scale = Vector2(0.8, 0.9)
+	backdrop.modulate.a = 0.75
+	var accessibility: GameAccessibilityUtility = GameAccessibilityUtility.new()
+	var state: GameAccessibilityState = GameAccessibilityState.new()
+	accessibility.set("_state", state)
+	var motion: GameUiMotionUtility = GameUiMotionUtility.new()
+	motion.set("_accessibility", accessibility)
+	var player: GFUIMotionPlayer = motion.play_modal_intro(backdrop, surface)
+	assert_true(player.seek(0.05))
+	state.reduced_motion = true
+	assert_null(motion.play_modal_outro(backdrop, surface))
+	assert_false(player.is_active())
+	assert_true(is_zero_approx(surface.modulate.a) and is_zero_approx(backdrop.modulate.a))
+	assert_null(motion.play_modal_intro(backdrop, surface))
+	assert_true(surface.scale.is_equal_approx(Vector2(0.8, 0.9)))
+	assert_true(is_equal_approx(backdrop.modulate.a, 0.75))
+	assert_true(is_equal_approx(surface.modulate.a, 1.0))
 
 
 func test_reward_result_reveal_uses_profile_and_keeps_cta_immediately_available() -> void:

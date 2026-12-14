@@ -137,13 +137,11 @@ static func ensure_vertical_scroll_parent(
 ## 通过必需的 GFViewportUtility 叠加设备安全区与页面留白。
 ## @param viewport_utility: Composition Root 注册的 GF 视口 Utility。
 ## @param margin_container: 要写入主题边距的页面容器。
-## @param viewport: 页面所在的逻辑视口。
 ## @param extra_margins: 包含 left、top、right、bottom 的额外边距。
 ## @return: GF 报告同时确认 ok 与 applied 时返回 true。
 static func apply_required_safe_area_margins(
 	viewport_utility: GFViewportUtility,
 	margin_container: MarginContainer,
-	viewport: Viewport,
 	extra_margins: Dictionary
 ) -> bool:
 	if not is_instance_valid(viewport_utility):
@@ -153,7 +151,6 @@ static func apply_required_safe_area_margins(
 		return false
 	var report: Dictionary = viewport_utility.apply_display_safe_area_margins(
 		margin_container,
-		viewport,
 		extra_margins
 	)
 	var applied: bool = (

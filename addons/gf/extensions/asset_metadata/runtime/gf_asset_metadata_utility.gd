@@ -74,7 +74,7 @@ static func normalize_metadata(value: Variant) -> Dictionary:
 		return {}
 	if value is Dictionary:
 		return GFVariantData.to_dictionary(value)
-	return { "value": GFVariantData.duplicate_variant(value), }
+	return { "value": GFVariantData.duplicate_graph(value), }
 
 
 ## 写入对象资产元数据。
@@ -723,7 +723,7 @@ func _encode_report(report: Dictionary) -> Dictionary:
 ## @api private
 func _get_report_encoding_options() -> Dictionary:
 	return GFReportValueCodec.make_redaction_options(
-		GFReportValueCodec.REDACTION_PROFILE_PUBLIC,
+		GFReportValueCodec.REDACTION_PROFILE_PRIVACY,
 		{ "path_redaction": "none", "include_resource_path": true, }
 	)
 

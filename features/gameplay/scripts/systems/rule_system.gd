@@ -74,7 +74,7 @@ static func capture_rule_states(rules: Array[SpawnRule]) -> Dictionary:
 		result[state_id] = {
 			&"rule_state_id": rule.rule_state_id,
 			&"schema_version": rule.rule_state_schema_version,
-			&"state": GFVariantData.duplicate_variant(rule.get_state(), true, false),
+			&"state": GFVariantData.duplicate_variant(rule.get_state()),
 		}
 	return result
 
@@ -133,14 +133,14 @@ static func restore_rule_states(
 	for rule: SpawnRule in rules:
 		var state_id: String = String(rule.rule_state_id)
 		var entry: Dictionary = rules_states[state_id]
-		if rule.set_state(GFVariantData.duplicate_variant(entry[&"state"], true, false)):
+		if rule.set_state(GFVariantData.duplicate_variant(entry[&"state"])):
 			continue
 
 		for rollback_rule: SpawnRule in rules:
 			var rollback_id: String = String(rollback_rule.rule_state_id)
 			var rollback_entry: Dictionary = previous_states[rollback_id]
 			var _rolled_back: bool = rollback_rule.set_state(
-				GFVariantData.duplicate_variant(rollback_entry[&"state"], true, false)
+				GFVariantData.duplicate_variant(rollback_entry[&"state"])
 			)
 		return false
 	return true

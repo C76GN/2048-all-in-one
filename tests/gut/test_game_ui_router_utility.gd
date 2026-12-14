@@ -100,6 +100,28 @@ func test_game_ui_router_registers_project_panel_routes() -> void:
 		"tile_lab",
 	]
 	assert_true(route_ids == expected_route_ids, "项目 UI 路由应提供稳定 route_id。")
+	for route_id: String in expected_route_ids:
+		var route: GFUIRoute = ui_router.get_route(StringName(route_id))
+		assert_true(
+			GFVariantData.get_option_int(route.default_options, "mode", -1)
+			== GFUIUtility.PanelMode.MODAL and not route.default_options.has("modal"),
+			"弹窗路由必须使用 GF 模态枚举：%s。" % route_id
+		)
+		var scene_resource: Resource = load(route.scene_path)
+		assert_true(scene_resource is PackedScene)
+		if scene_resource is PackedScene:
+			var scene: PackedScene = scene_resource
+			var instance: Node = scene.instantiate()
+			assert_true(instance is GameUiController)
+			if instance is GameUiController:
+				var panel: GameUiController = instance
+				assert_true(
+					is_instance_valid(panel.modal_backdrop)
+					and is_instance_valid(panel.modal_surface)
+					and panel.modal_backdrop != panel.modal_surface,
+					"弹窗必须分别绑定遮罩与内容：%s。" % route_id
+				)
+			instance.free()
 	assert_true(
 		ui_router.get_route(&"pause_menu").scene_path == "res://features/game_session/scenes/ui/pause_menu.tscn",
 		"暂停菜单路由应指向暂停面板。"
@@ -159,10 +181,6 @@ func test_game_ui_router_registers_project_panel_routes() -> void:
 	]:
 		var modal_route: GFUIRoute = ui_router.get_route(modal_route_id)
 		var options: Dictionary = modal_route.default_options
-		assert_true(
-			GFVariantData.get_option_bool(options, "modal"),
-			"游戏内弹层必须声明 GF modal 策略：%s。" % modal_route_id
-		)
 		assert_true(GFVariantData.get_option_bool(options, "focus_on_open"))
 		assert_true(GFVariantData.get_option_bool(options, "restore_focus_on_close"))
 		assert_false(GFVariantData.get_option_bool(options, "hide_under", true))
@@ -270,7 +288,7 @@ func test_modal_adapter_rejects_config_without_any_terminal_path() -> void:
 
 
 func test_modal_result_resumes_only_after_router_history_is_settled() -> void:
-	var stack: _RouterTestStack = await _make_live_router_stack()
+	var stack: _RouterTestStack = await _make_live_router_stack(true)
 	var first_state: _ModalWaitState = _ModalWaitState.new()
 	var second_state: _ModalWaitState = _ModalWaitState.new()
 	var config: GFModalConfig = GameUiRouterUtility.make_acknowledgement_modal_config(
@@ -299,6 +317,17 @@ func test_modal_result_resumes_only_after_router_history_is_settled() -> void:
 		stack.architecture.dispose()
 		return
 
+	first_panel.resolve_cancel()
+	assert_true(first_panel._popup_close_in_progress)
+	assert_false(first_state.done)
+	var motion: GameUiMotionUtility = first_panel._get_ui_motion_utility()
+	var reopened: GFUIMotionPlayer = motion.play_modal_intro(
+		first_panel.modal_backdrop, first_panel.modal_surface
+	)
+	assert_true(reopened.is_active())
+	assert_false(first_panel._popup_close_in_progress)
+	assert_false(first_state.done, "中断退场不得提交关闭结果。")
+	assert_same(stack.ui_utility.get_top_panel(GFUIUtility.Layer.POPUP), first_panel)
 	first_panel.resolve_cancel()
 	var second_panel: GameModalRoutePanel = await _wait_for_top_modal(
 		stack,
@@ -598,7 +627,7 @@ func _packed_strings_to_array(values: PackedStringArray) -> Array[String]:
 	return result
 
 
-func _make_live_router_stack() -> _RouterTestStack:
+func _make_live_router_stack(with_motion: bool = false) -> _RouterTestStack:
 	var stack: _RouterTestStack = _RouterTestStack.new()
 	stack.architecture = GFArchitecture.new()
 	stack.ui_utility = GFUIUtility.new()
@@ -606,6 +635,8 @@ func _make_live_router_stack() -> _RouterTestStack:
 		self, stack.architecture, stack.ui_utility
 	)
 	stack.ui_router = GameUiRouterUtility.new()
+	if with_motion:
+		await stack.architecture.register_utility(GameUiMotionUtility, _ModalTestMotion.new())
 	await stack.architecture.register_utility(
 		GFResourceBroker,
 		GFResourceBroker.new()
@@ -725,6 +756,16 @@ func _make_opened_route_result(
 
 
 # --- 内部类 ---
+
+## 只省去测试环境中不存在的皮肤依赖，入退场使用生产配方和真实播放器。
+class _ModalTestMotion extends GameUiMotionUtility:
+	func get_required_utilities() -> Array[Script]:
+		return []
+
+
+	func ready() -> void:
+		pass
+
 
 class _TopPanelProbeUiUtility extends GFUIUtility:
 	var top_panel: Node = null

@@ -7,7 +7,7 @@
 [ext_resource type="Script" path="res://features/board_editor/scripts/contexts/board_editor_context.gd" id="5_context"]
 [ext_resource type="Script" path="res://addons/gf/standard/utilities/spatial_canvas/gf_spatial_canvas_2d.gd" id="6_spatial_canvas"]
 
-[node name="BoardEditorDialog" type="Control"]
+[node name="BoardEditorDialog" type="Control" node_paths=PackedStringArray("modal_backdrop", "modal_surface")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -16,6 +16,8 @@ grow_horizontal = 2
 grow_vertical = 2
 process_mode = 3
 script = ExtResource("1_dialog")
+modal_backdrop = NodePath("DimBackground")
+modal_surface = NodePath("OuterMargin/EditorPanel")
 
 [node name="BoardEditorContext" type="Node" parent="."]
 unique_name_in_owner = true

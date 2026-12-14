@@ -234,6 +234,13 @@
       "reason": "Manifest path validators compare supported resource schemes."
     },
     {
+      "script_path": "res://addons/gf/kernel/extension/gf_extension_tool_contribution.gd",
+      "literal": "res://",
+      "expected_count": 1,
+      "kind": "path_scheme_sentinel",
+      "reason": "Extension tools check the resource prefix before resolving relative paths."
+    },
+    {
       "script_path": "res://addons/gf/kernel/extension/gf_extension_manifest.gd",
       "literal": "res://",
       "expected_count": 1,
@@ -299,7 +306,7 @@
     {
       "script_path": "res://addons/gf/standard/utilities/config/validation/gf_config_resource_path_validation_rule.gd",
       "literal": "res://",
-      "expected_count": 3,
+      "expected_count": 5,
       "kind": "path_scheme_sentinel",
       "reason": "Configuration validation checks and reports the resource-path scheme."
     }

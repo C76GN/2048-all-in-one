@@ -2,6 +2,8 @@
 
 本文档定义 `2048-all-in-one` 当前的设备账号、玩家 Profile 与设置持久化契约。每个本地账号映射到一个独立主 `GFSaveProfile`，统一最高分、统计、玩家棋盘、书签、发现、成就、回放和方块试验台蓝图；大型 Section 可以由主 Profile 中的 `ChunkManifest` 引用严格派生的 A/B chunk Profiles。设备账号目录和全局设置保持独立文件与独立生命周期。
 
+GF 13 通过 `GFSaveProfileStore` 读写主档和分块。`gf.save` 扩展安装 `GFFileSaveProfileStore`，独立注册存储的测试架构也需提供它。所有 Profile 的 `storage_key` 沿用原来的逻辑文件名，本次切换到开发分支仍用主档 schema 14。
+
 ## 设计目标
 
 1. 每个账号只有一个主玩家 Profile 作为业务可见提交点；普通 Section 直接进入主 `GFSaveDocument`，大型 Section 只在主文档保存 `ChunkManifest`，载荷写入由可信主身份派生的 A/B chunk Profiles。chunk Profiles 不是 Feature 自行维护的旁路文件，也不能独立发布业务可见性。GFStorage 私有拥有每个 logical family 的 metadata、payload 与事务成员，项目不得拼接、枚举或修改这些物理成员。彼此独立的业务操作仍各自拥有明确的类型化终态。
@@ -41,7 +43,7 @@ Binary 是契约的一部分。玩家数据包含严格 `int`、`float`、`Vecto
 
 首次启用本地账号时，当前 Storage layout 中唯一的默认 `player_data.save` logical family 可以被一次性收养为首个账号 Profile；目标 Profile 写入成功后才删除旧 family，不保留运行时双读。当前仓库尚无 tag 或正式 release，因此不实现旧 visible-root 到私有 family layout 的运行时兼容双读；未来若已有发布数据，只能提供一次性、显式、离线迁移工具。
 
-当前项目仍处于未发布开发阶段，主 Profile schema 为 13。文档 metadata 精确标识为同一 Profile schema、版本为历史正整数且低于 13，或当前主版本中任一已知 Section schema 低于运行时 Provider 时，启动流程先把完整规范文档保存到带账号身份和旧版本的 `recovery/` 路径，确认备份成功后再通过当前 section 默认值重建活动文件。不读取、转换或合并历史业务字段，不为 v12 及更早版本保留运行时兼容；备份失败时不得覆盖原活动文件。未来版本和未知 schema 仍拒绝且不得破坏性重置。
+当前项目仍处于未发布开发阶段，主 Profile schema 为 14。文档 metadata 精确标识为同一 Profile schema、版本为历史正整数且低于 14，或当前主版本中任一已知 Section schema 低于运行时 Provider 时，启动流程先把完整规范文档保存到带账号身份和旧版本的 `recovery/` 路径，确认备份成功后再通过当前 section 默认值重建活动文件。不读取、转换或合并历史业务字段，不为 v13 及更早版本保留运行时兼容；备份失败时不得覆盖原活动文件。未来版本和未知 schema 仍拒绝且不得破坏性重置。
 
 `ProjectStorageRecoveryPolicy` 只把 GF 已归类为 `GFStorageReadResult.FailureKind.CORRUPT` 的读取视为可尝试重置。当前项目不消费读取结果中的私有字段；immutable claim 有效时先由 GF 拒绝读取，再由 GFStorage 的 logical-family 删除入口清理可变成员，最后以当前默认 section 写回新 Profile。`f6d7b87a` 已新增 `create_family_reset_authorization()` 与同步/异步 `reset_file_family` 入口，可用同一 `GFStorageUtility` 返回的原始 CORRUPT 结果签发绑定 Utility、Storage root 和 canonical logical identity 的一次性授权；自 `7d63ff5a` 起还会冻结签发时的 family observation，任何较新的同 family 写入或修复都会令旧授权失效，消费方必须基于新的原始读取重新取得授权。项目尚未把该能力接入 Settings、账号目录和主 Profile 恢复，因此 catalog、owner 或事务身份等私有 family 结构损坏仍保留证据并失败关闭。后续独立切片只能在类型化 reset 确定成功后写回默认值，不得拼接 `.tmp`、`.bak`、事务证据或其他私有 sidecar。未来 GFStorage 版本、未来 Profile 版本、未知 schema ID、畸形业务文档和当前 section 校验失败必须保留原档并显式失败。
 
@@ -62,19 +64,19 @@ Binary 是契约的一部分。玩家数据包含严格 `int`、`float`、`Vecto
 | 顺序 | `section_id` | 业务 Provider | 主 Profile Provider |
 | --- | --- | --- | --- |
 | `EARLY` | `progress` | `GameStatsSaveData` | 同业务 Provider |
-| `NORMAL` | `bookmarks` | `BookmarkCatalogSaveData`（schema 9） | `BookmarkManifestSaveSectionProvider`（schema 10） |
+| `NORMAL` | `bookmarks` | `BookmarkCatalogSaveData`（schema 10） | `BookmarkManifestSaveSectionProvider`（schema 10） |
 | `NORMAL` | `custom_boards` | `CustomBoardCatalogSaveData` | 同业务 Provider |
 | `NORMAL` | `discoveries` | `TileDiscoverySaveData` | 同业务 Provider |
 | `NORMAL` | `tile_blueprints` | `TileLabSaveData` | 同业务 Provider |
 | `LATE` | `achievements` | `AchievementSaveData` | 同业务 Provider |
-| `LATE` | `replays` | `ReplayCatalogSaveData`（schema 6） | `ReplayManifestSaveSectionProvider`（schema 8） |
+| `LATE` | `replays` | `ReplayCatalogSaveData`（schema 7） | `ReplayManifestSaveSectionProvider`（schema 8） |
 
 每个 Provider 实现统一的项目 envelope，供业务入口、诊断和工具使用：
 
 ```gdscript
 {
 	"section_id": "progress",
-	"schema_version": 5,
+	"schema_version": 6,
 	"data": {
 		# Feature 自己拥有的严格业务数据
 	}
@@ -89,7 +91,7 @@ Binary 是契约的一部分。玩家数据包含严格 `int`、`float`、`Vecto
 
 先前的恢复 blocker 已解除，但项目仍不能直接迁移：bookmarks/replays 的 manifest-backed Provider 必须先读取目标主 Profile，校验 Manifest，再异步物化派生 chunk 并由对应 Provider 私有表持有一次性 lease；load context 只传该表签发的 token 与主 Profile 身份标量，随后才能 apply Provider。Coordinator 的 `switch_profile(target_profile_id, context, metadata)` 要求在接纳事务时就交付 context；接纳后先冲刷来源，再直接用该 context 启动严格目标加载，当前没有在其目标主文档读取完成后、Provider apply 前执行项目异步 preflight 的 seam。外部预读与物化可以依靠 `ChunkMaterializationLease.claim_for_manifest()` 对第二次读取的完整 Manifest 做一致性校验并在漂移时失败关闭，但这段异步工作发生在 Coordinator domain admission/reservation 之前，不受其取消、quiesce 和类型化终态管辖；若继续保留项目外层 gate 持有它，又会形成双重事务权威。
 
-因此 `GameSaveGraphUtility` 目前仍拥有活动 Profile 身份、切换 gate、项目恢复决策、chunk preflight、section 事务与对账证据，底层 generation、Storage I/O 和 Provider apply/rollback 继续由 `GFSaveProfileUtility` 拥有。本轮适配 GF12 的纯数据上下文，不建立 Coordinator 双轨。
+因此 `GameSaveGraphUtility` 目前仍拥有活动 Profile 身份、切换 gate、项目恢复决策、chunk preflight、section 事务与对账证据，底层 generation、Storage I/O 和 Provider apply/rollback 继续由 `GFSaveProfileUtility` 拥有。请求上下文只传递纯数据。
 
 当前版本已经允许在共享 Provider domain 仍有另一个活动身份时安全注销目标非活动 Profile，前提是目标不是活动身份且 domain 没有在途事务或 recovery/reconcile lease；原注销 blocker 已解除。该修复只缩小了未来迁移范围，不授权把账号状态机拆成 Coordinator 与项目 transition gate 各管一半。
 
@@ -141,19 +143,19 @@ Profile 删除使用 `GFStorageUtility.delete_file_request_async()` 和 `GFStora
 
 对局时长由 `GameFlowSystem` 只在可操作阶段累计，并在同一次 `ProgressStatsSystem.request_record_game_result()` 类型化异步事务中投影到当前账号的统计摘要；它不是 `GameResultRecordedData` 字段，也不参与 `result_hash`。这样可保持现行严格结果 schema 不变，同时让个人信息页展示累计、最近、最短与平均单局时长。暂停期间不累计；书签恢复和回放续玩遵循各自既有资格规则，回放播放本身不写入进度。
 
-`leaderboards` 保存有界分组与结果；分组身份严格为 `mode_id`、`board_key`、`ruleset_id`、`ruleset_version` 和 `ruleset_fingerprint`。只有 `is_competition_eligible()` 为真的结果可以进入本地榜。调试改写、回放续玩、书签恢复、撤销/重做、自定义棋盘和手动 seed 都会在不可变资格快照中留下失格 reason code。`player_profiles` 先由 `LocalAccountSystem` 把账号顺序与显示元数据冻结为 progress-owned `DeviceProgressAccountCatalogSnapshot`，再把该严格值对象传给 `ProgressStatsSystem.request_device_progress_snapshot()`；它只暴露活动账号 ID 与规范 `account_id/display_name/last_active_at/profile_file_name` 描述符，构造和读取均复制隔离，因此 `progress` 不反向依赖账号目录实现。请求边界先验证输入快照当前账号的规范 Profile 路径与 `GameSaveGraphUtility` 当前路径完全一致，不一致时返回带双方路径和 reconciliation 证据的 `ERR_BUSY`，不得把活动内存错归到另一个账号；一致时当前账号读取尚未落盘也已生效的内存 section，其余账号各提交一次 `GFStorageUtility.load_data_request_async()`，再由 `GFAsyncBatch` 汇总。页面上的模式摘要、分组切换和排行榜排序只复用该快照，不再触发同步磁盘读取；单账号失败形成带错误分类的 partial 快照，不阻断其余账号。批处理即使没有调用方 token 也有 5 秒产品超时；超时返回 `timed_out=true`、`ERR_TIMEOUT` 的 typed partial 快照，释放 owner-bound 连接并隔离迟到读取。该只读聚合不得改写其他账号 Profile。本地榜只是在同一设备上的离线参考，不是 Steam、微信或服务端的线上权威证明。
+`leaderboards` 保存有界分组与结果；分组身份严格为 `mode_id`、`board_key`、`ruleset_id`、`ruleset_version` 和 `ruleset_fingerprint`。只有 `is_competition_eligible()` 为真的结果可以进入本地榜。调试改写、回放续玩、书签恢复、撤销/重做、自定义棋盘和手动 seed 都会在不可变资格快照中留下失格 reason code。`player_profiles` 先由 `LocalAccountSystem` 把账号顺序与显示元数据冻结为 progress-owned `DeviceProgressAccountCatalogSnapshot`，再把该严格值对象传给 `ProgressStatsSystem.request_device_progress_snapshot()`；它只暴露活动账号 ID 与规范 `account_id/display_name/last_active_at/profile_file_name` 描述符，构造和读取均复制隔离，因此 `progress` 不反向依赖账号目录实现。请求边界先验证输入快照当前账号的规范 Profile 路径与 `GameSaveGraphUtility` 当前路径完全一致，不一致时返回带双方路径和 reconciliation 证据的 `ERR_BUSY`，不得把活动内存错归到另一个账号；一致时当前账号读取尚未落盘也已生效的内存 section，其余账号各提交一次 `GFStorageUtility.load_data_request_async()`，所有非活动账号先登记到 `GFAsyncBatch`，完成登记后调用 `seal()`，再发起读取，确保同步完成的请求也能触发汇总。页面上的模式摘要、分组切换和排行榜排序只复用该快照，不再触发同步磁盘读取；单账号失败形成带错误分类的 partial 快照，不阻断其余账号。批处理即使没有调用方 token 也有 5 秒产品超时；超时返回 `timed_out=true`、`ERR_TIMEOUT` 的 typed partial 快照，释放 owner-bound 连接并隔离迟到读取。该只读聚合不得改写其他账号 Profile。本地榜只是在同一设备上的离线参考，不是 Steam、微信或服务端的线上权威证明。
 
 ### Bookmarks
 
 `BookmarkCatalogSaveData` 的业务根只有 `items`。每个 `BookmarkData` 使用 `bookmark_id` UUID v7 作为稳定身份，删除和替换不得依赖时间戳或文件路径。产品目录最多保留最新 16 条；Provider 在复制或解析条目前以 20,000 条作为 GFStorage 一百万 Variant 总预算下的绝对兼容性防线，任何超过产品上限但未越过该防线的当前 schema 历史目录都会先完整校验，再按 UUID v7 降序稳定收敛为最新 16 条，满额新增自动淘汰最旧条目。保存与删除只复制目录数组根并复用已经验证、后续不再原地修改的 envelope；候选通过项目显式 ownership 入口交给 SaveGraph 后，调用方立即放弃全部别名。事务回滚和 `GFSaveSectionSnapshotOperation` 同样冻结旧数组根，正常点击保存不再同步深复制整个历史目录；普通 `replace_section_data()` 仍保留完整调用方隔离。
 
-Bookmarks 是首个分块持久化生产 tracer。业务 `BookmarkCatalogSaveData` schema 仍为 9；主 Profile 中 `bookmarks` typed section 由 `BookmarkManifestSaveSectionProvider` 以物理 schema 10 保存 Manifest，结构化记录流 schema 为 2。`BookmarkChunkCodec` 不再把整条书签编码为单 frame：scalar metadata、四个状态根、固定小批拓扑坐标、单方块、固定 64 KiB 历史字节批和逐步 replay action/checkpoint 分别形成带 4 字节长度前缀、且不超过 128 KiB 的 outer frame；所有 outer key/type/order 固定为规范 `StringName`，任何深复制或 `var_to_bytes()` 之前先拒绝超深、超节点、超文本/PackedArray、对象、环和非有限数。`BookmarkChunkDecoder` 跨 chunk 按 frame budget 增量验证 phase、连续序号、业务形状、规范重编码与尾随字节，并直接构造一次性 `BookmarkCatalogPreparedState`；异步 Profile preflight 按批跨进程帧推进，Provider apply 只交换有限 envelope/cache 根，不再同步执行完整 `BookmarkData.from_dict()`。
+Bookmarks 是首个分块持久化生产 tracer。业务 `BookmarkCatalogSaveData` schema 为 10；主 Profile 中 `bookmarks` typed section 由 `BookmarkManifestSaveSectionProvider` 以物理 schema 10 保存 Manifest，结构化记录流 schema 为 2。`BookmarkChunkCodec` 不再把整条书签编码为单 frame：scalar metadata、四个状态根、固定小批拓扑坐标、单方块、固定 64 KiB 历史字节批和逐步 replay action/checkpoint 分别形成带 4 字节长度前缀、且不超过 128 KiB 的 outer frame；所有 outer key/type/order 固定为规范 `StringName`，任何深复制或 `var_to_bytes()` 之前先拒绝超深、超节点、超文本/PackedArray、对象、环和非有限数。`BookmarkChunkDecoder` 跨 chunk 按 frame budget 增量验证 phase、连续序号、业务形状、规范重编码与尾随字节，并直接构造一次性 `BookmarkCatalogPreparedState`；异步 Profile preflight 按批跨进程帧推进，Provider apply 只交换有限 envelope/cache 根，不再同步执行完整 `BookmarkData.from_dict()`。
 
 书签是可继续游玩的完整局面快照，包括模式、种子、棋盘、规则状态、命令历史、分数、步数、跨定义求商次数和目标状态。它还严格保存从初始种子到书签位置的 typed replay actions/checkpoints 前缀，保证续玩后的完整对局仍能产出逐回合可验证回放，不允许从命令历史再次推断回放语义。视觉主题、音效主题和全局设置不属于书签。
 
 目录 section、单条 `BookmarkData`、命令历史、状态 envelope 和 `GameSessionMetadata` 各自拥有独立 schema 常量，不得混淆。书签冻结 `ruleset_id`、`ruleset_version`、64 字符十六进制 `ruleset_fingerprint` 和资格上下文，恢复前必须与当前模式严格匹配；书签恢复会保留并增加 `bookmark` 失格原因。`rules_states` 是按稳定规则状态键保存的 `Dictionary`；`ratio_resolutions` 只表示规则执行次数，不携带阵营或击杀语义。
 
-棋盘快照的根字段严格为 `schema_version`、`topology` 和 `tiles`，精确版本分别由 `GridModel.SNAPSHOT_SCHEMA_VERSION`、`BoardTopology.SERIALIZATION_SCHEMA_VERSION` 和 `TileState.SERIALIZATION_SCHEMA_VERSION` 拥有。单书签棋盘及其每条命令快照必须通过 `BoardTopology.get_playable_validation_report()`：最多 256 个活跃格和 256 个方块，包围盒宽高分别最多 256、面积最多 256；两格超宽之类的稀疏领域拓扑不得进入可恢复快照。typed replay actions/checkpoints 最多 8192 对且必须一一对应；v6 命令历史的 undo/redo 合计最多 64 条，二进制 envelope 不得超过 2 MiB，v5 迁移输入在完整验证后裁为最近 64 条再生成 v6。拓扑保存规范化活跃坐标；方块只能位于活跃单元，空洞不得以空方块伪装。每个方块显式保存 UUID v7、`definition_id`、当前实际 `capability_recipe_ids` 以及按 Recipe ID 隔离的 `capability_state`；该状态必须可由 GF deterministic Variant serializer 规范编码，Object、循环引用、unsupported Variant 与 NaN/Inf 在 gameplay 领域层直接拒绝。恢复时由 `TileCompositionUtility` 通过 GF Recipe 重建能力实例；不得仅按定义的初始 Recipe 猜测运行时组合。
+棋盘快照的根字段严格为 `schema_version`、`topology` 和 `tiles`，精确版本分别由 `GridModel.SNAPSHOT_SCHEMA_VERSION`、`BoardTopology.SERIALIZATION_SCHEMA_VERSION` 和 `TileState.SERIALIZATION_SCHEMA_VERSION` 拥有。单书签棋盘及其每条命令快照必须通过 `BoardTopology.get_playable_validation_report()`：最多 256 个活跃格和 256 个方块，包围盒宽高分别最多 256、面积最多 256；两格超宽之类的稀疏领域拓扑不得进入可恢复快照。typed replay actions/checkpoints 最多 8192 对且必须一一对应；v7 命令历史的 undo/redo 合计最多 64 条，二进制 envelope 不得超过 2 MiB，v5 迁移输入在完整验证后裁为最近 64 条再生成 v7。拓扑保存规范化活跃坐标；方块只能位于活跃单元，空洞不得以空方块伪装。每个方块显式保存 UUID v7、`definition_id`、当前实际 `capability_recipe_ids` 以及按 Recipe ID 隔离的 `capability_state`；该状态必须可由 GF deterministic Variant serializer 规范编码，Object、循环引用、unsupported Variant 与 NaN/Inf 在 gameplay 领域层直接拒绝。恢复时由 `TileCompositionUtility` 通过 GF Recipe 重建能力实例；不得仅按定义的初始 Recipe 猜测运行时组合。
 
 `target_tile_value` 与 `target_reached` 是当前 schema 的显式契约。恢复时不允许从最高方块猜测缺失状态；目标值必须与当前模式一致。若当前最高方块已达到目标却声明 `target_reached=false`，载荷无效；`target_reached=true` 且当前最高方块较低仍可表示本局曾经达成过目标。
 
@@ -185,13 +187,15 @@ Bookmarks 是首个分块持久化生产 tracer。业务 `BookmarkCatalogSaveDat
 
 `ReplayCatalogSaveData` 的业务根只有 `items`。每个 `ReplayData` 使用 `replay_id` UUID v7 作为稳定身份。
 
-Replays 是第二个分块持久化生产 tracer。业务 `ReplayCatalogSaveData` schema 为 6；主 Profile 中 `replays` typed section 由 `ReplayManifestSaveSectionProvider` 以物理 schema 8 保存 Manifest，结构化记录流 schema 为 2。`ReplayChunkCodec` 不复制或序列化完整回放根：标量 metadata、初始拓扑坐标批次、单方块终局 frame 和逐步 action/checkpoint 分别形成不超过 128 KiB 的 length-prefixed frame，每次 `advance()` 只产生一个有界 work unit；任意深复制和 `var_to_bytes()` 之前先执行深度、节点、集合、文本、PackedArray、对象/环和非有限数预算，单条仍超限时显式失败。加载由 `ReplayChunkDecoder` 跨 chunk 增量读取并严格验证 phase、计数、批次连续性、业务 schema、frame 规范性和尾随字节，直接构造一次性 `ReplayCatalogPreparedState`；生产 Profile preflight 按帧预算跨进程帧推进，业务 Provider 的 apply 只执行有界根交换，不再同步二次 `ReplayData.from_dict()`。
+Replays 是第二个分块持久化生产 tracer。业务 `ReplayCatalogSaveData` schema 为 7；主 Profile 中 `replays` typed section 由 `ReplayManifestSaveSectionProvider` 以物理 schema 8 保存 Manifest，结构化记录流 schema 为 2。`ReplayChunkCodec` 不复制或序列化完整回放根：标量 metadata、初始拓扑坐标批次、单方块终局 frame 和逐步 action/checkpoint 分别形成不超过 128 KiB 的 length-prefixed frame，每次 `advance()` 只产生一个有界 work unit；任意深复制和 `var_to_bytes()` 之前先执行深度、节点、集合、文本、PackedArray、对象/环和非有限数预算，单条仍超限时显式失败。加载由 `ReplayChunkDecoder` 跨 chunk 增量读取并严格验证 phase、计数、批次连续性、业务 schema、frame 规范性和尾随字节，直接构造一次性 `ReplayCatalogPreparedState`；生产 Profile preflight 按帧预算跨进程帧推进，业务 Provider 的 apply 只执行有界根交换，不再同步二次 `ReplayData.from_dict()`。
 
 回放保存“初始条件 + 有效玩家操作序列 + 逐回合确定性 checkpoint + 结束预览”，不是逐帧录像。section、单条 `ReplayData` 和嵌套资格上下文各自拥有独立 schema 常量。从回放继续普通对局会增加 `replay_continuation` 失格原因。`initial_board_topology` 是初始空间契约，`final_board_snapshot` 是结束预览，两者都必须通过当前严格校验和共享可玩拓扑报告；流式 decoder 在构造 PreparedState 前执行同一门禁，不能因 frame 分批而绕过。`actions` 使用 `Array[Vector2i]`，必须与 `MoveCommand` 和 `GFCommandHistoryUtility` 的方向语义一致，并受目录、命令数和 checkpoint 的有界容量约束。
 
 每个 `ReplayData` 必须保存 `ruleset_id`、`ruleset_version`、`ruleset_fingerprint` 和与有效命令一一对应的 `ReplayCheckpoint`。Checkpoint 分别保存 board、gameplay RNG、规则集和完整 state checksum；运行时 UUID 与表现状态不得进入摘要。回放发现首个 OOS 后必须停止步进，并禁止从该回合继续普通对局，不得用结束预览掩盖中途偏离。
 
 ## Schema 规则
+
+主 Profile v14 采用 GF canonical v2 二进制编码。规则指纹、棋盘、RNG、终局状态、结果与榜单分组的摘要均随之改变。`ReplayCheckpoint` v4 和 `GameResultRecordedData` v3 要求 `canonical_version` 为整数 2，缺失或不匹配时拒绝恢复。旧摘要无法直接转换。旧主文档备份只保留分块清单及其引用，不能单独用作书签和回放分块的离线副本。需要保留旧进度时，在首次启动新版前另行复制完整用户数据目录，包括账号目录、各账号主文档和分块。
 
 - Profile 或 section 出现破坏性变化时必须提升对应版本。
 - 当前运行时只把当前版本应用到业务状态，不做旧字段猜测、默认降级、字段迁移或双轨写入。
@@ -204,7 +208,7 @@ Replays 是第二个分块持久化生产 tracer。业务 `ReplayCatalogSaveData
 
 - 分块链路当前接入 `bookmarks` 与 `replays`；其他 Section 仍按原有主 Profile typed section 保存。后续迁移必须由对应 Feature 提供自己的流式 codec、增量物化钩子和独立 schema 升级，不能复用书签或回放的业务格式。
 - `request_load_profile()` 的立即句柄入口不会自行执行异步 chunk preflight；带分块 Section 的正常加载只支持启动和账号激活流程。若未来需要运行期“重载当前 Profile”，应先增加返回 typed completion 的异步入口，而不是把旧业务内存或未校验 chunks 塞进 context。
-- 当前是未发布开发基线，schema 13 采用备份后重置而非兼容迁移。此策略不适用于已有用户数据的发布版本；首次发布后任何破坏性 schema 变化都必须重新决策并提供可验证的一次性迁移方案。
+- 当前是未发布开发基线，schema 14 采用备份后重置。此策略不适用于已有用户数据的发布版本；首次发布后任何破坏性 schema 变化都必须重新决策并提供可验证的一次性迁移方案。
 
 ## 诊断与验证
 
@@ -229,7 +233,7 @@ powershell -ExecutionPolicy Bypass -File tools/run_gut_safe.ps1 -GodotExecutable
 - exact commit 在 owner 释放前重基线已有 WAITING/READY Lease；无 live sibling 的空窗之后新建 Lease 仍继承 scope bank/epoch，只能写入真实可见 bank 的对侧。
 - 栅栏期间 queue 的 dirty generation 被停放，精确结算后无需无关业务更新即可自动保存；flush/quiesce 在 pending 尚未经过 debounce 时也必须等待它收敛。
 - `ChunkMaterializationLease` 绑定主 Profile authority 与完整 Manifest，只能由匹配 provider claim 一次；错配不消费，加载失败通过 token 定位的 Provider 私有 Lease 中的浅根反向交换业务载荷并恢复 active Manifest/revision，跨账号失败保持原状态。
-- 书签 schema 9/Manifest schema 10/流 schema 2 与回放 schema 6/Manifest schema 8/流 schema 2 分离；两种 length-prefixed record stream 都严格拒绝截断、尾随数据和非规范 frame，并按固定 work budget 增量物化为一次性 PreparedState。
+- 书签 schema 10/Manifest schema 10/流 schema 2 与回放 schema 7/Manifest schema 8/流 schema 2 分离；两种 length-prefixed record stream 都严格拒绝截断、尾随数据和非规范 frame，并按固定 work budget 增量物化为一次性 PreparedState。
 - 主 Profile 删除或开发期重置仅在主 logical family 已确定成功或不存在后清理全部 Manifest Provider 的派生 family；known failure 不清理，caller timeout、typed BUSY 和任一派生失败都必须保留 path 到后台 saga 收敛，并允许幂等重试。
 - 主删除成功但 derived cleanup 配置缺失时必须产生 typed setup-failed 终态并释放 path ownership，不得留下未冻结 plan。
 - Binary 往返后严格类型与稳定 UUID 保留。

@@ -29,7 +29,7 @@
 ## 架构速览
 
 - 启动入口：`app/scenes/boot.tscn` 挂载极轻 `app/scripts/boot.gd`，线程加载 `app/scripts/boot_runtime.gd`；后者启用 GF 根架构的严格依赖查询与声明校验，调用 `await Gf.init()`，等待模式目录 GF 异步预载和初始主题激活的明确终态，执行 `GFRenderWarmupUtility` 清单预热后再交给 `SceneRouterSystem` 切到主菜单。
-- GF 上游治理：`addons/gf/**` 是只读 vendor 快照。框架缺陷必须在 `C76GN/gf-framework` 先建 issue，并以 issue 作为唯一协作与验收记录；框架实现只允许位于独立 `gf-pr` 工作区的非 `main` 分支，并完成 GF 自身测试与维护门禁。游戏项目统一在 `main` 维护，可采用正式发布或 GF 官方 `main` 上游门禁通过的精确开发 commit；采用渠道由完整 vendor lock 声明，禁止在 vendor 内携带项目补丁。
+- GF 上游治理：`addons/gf/**` 是只读 vendor 快照。框架缺陷必须在 `C76GN/gf-framework` 先建 issue，并以 issue 作为唯一协作与验收记录；框架实现只允许位于独立 `gf-pr` 工作区的非 `main` 分支，并完成 GF 自身测试与维护门禁。游戏项目统一在 `main` 维护，可采用正式发布或 GF 官方 `develop` 上游门禁通过的精确开发 commit；采用渠道由完整 vendor lock 声明，禁止在 vendor 内携带项目补丁。
 - gf 装配入口：`app/scripts/game_architecture_installer.gd` 注册项目 Model、System、Utility，并通过 Project Settings 的 `gf/project/installers` 接入。
 - Feature：`features/<feature_id>/` 内聚脚本、场景、资源、文档和局部工具；GF 层目录只在所属 Feature 内出现。
 - Shared：`shared/**` 只保存跨 Feature 契约、基础算法、UI 原语、素材和 Utility，禁止引用具体 Feature。
@@ -182,9 +182,9 @@ python addons/gf/tools/ai_developer/gf_ai_project.py snapshot --project-root .
 项目仓库内只允许两类 GF 相关改动：
 
 - 项目侧 Adapter、验证和可复现的反馈证据，且不得复制或修改 GF vendor 源码。
-- GF 正式发布或官方 `main` 绿色开发提交的完整 vendor 升级，同时更新 `addons/gf/plugin.cfg`、`.gf/vendor.lock.json`、必要的包状态与验证证据。
+- GF 正式发布或官方 `develop` 绿色开发提交的完整 vendor 升级，同时更新 `addons/gf/plugin.cfg`、`.gf/vendor.lock.json`、必要的包状态与验证证据。
 
-游戏项目统一在 `main` 维护，不再保留独立的长期开发兼容分支。GF 来源可以是正式发布，也可以是官方 `main` 上游门禁通过的精确开发 commit，不跟踪功能分支或浮动 HEAD；每次更新同时提交完整 vendor、锁文件、必要适配与验证证据。开发更新失败时不得把未验证候选标记为可发布，应先区分已文档化的破坏性迁移、项目调用错误与框架回归，必要时在隔离工作区二分。确定为通用缺陷或能力缺口后，在 `C76GN/gf-framework` 创建 issue，并以 issue 协调复现、范围和验收；不得把 issue 转为 PR，也不得用 PR 替代交付记录。经授权的框架实现仍只位于独立 `gf-pr` 工作区的非 `main` 分支，项目 vendor 不承载临时补丁。
+游戏项目统一在 `main` 维护，不再保留独立的长期开发兼容分支。GF 来源可以是正式发布，也可以是官方 `develop` 上游门禁通过的精确开发 commit，不跟踪功能分支或浮动 HEAD；每次更新同时提交完整 vendor、锁文件、必要适配与验证证据。开发更新失败时不得把未验证候选标记为可发布，应先区分已文档化的破坏性迁移、项目调用错误与框架回归，必要时在隔离工作区二分。确定为通用缺陷或能力缺口后，在 `C76GN/gf-framework` 创建 issue，并以 issue 协调复现、范围和验收；不得把 issue 转为 PR，也不得用 PR 替代交付记录。经授权的框架实现仍只位于独立 `gf-pr` 工作区的非 `main` 分支，项目 vendor 不承载临时补丁。
 
 ### 文档变更
 

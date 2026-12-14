@@ -8,12 +8,17 @@
 ## [br]
 ## @category internal_helper
 ## [br]
-## @since unreleased
+## @since 12.0.0
 class_name GFScenePlacementPlugin
 extends EditorPlugin
 
 
 # --- 私有变量 ---
+
+## 原生停靠页使用稳定布局键和可翻译标题。
+## [br]
+## @api private
+var _dock: EditorDock = null
 
 ## 当前插件侧栏面板。
 ## [br]
@@ -56,6 +61,21 @@ var _parent_ref: WeakRef = null
 ## @api private
 ## [br]
 var _continuous: bool = false
+
+## 当前会话是否使用笔刷手势。
+## [br]
+## @api private
+var _brush_mode: bool = false
+
+## 按下左键至松手之间的独立笔画，身份同时用于验证同步回调。
+## [br]
+## @api private
+var _stroke: GFScenePlacementStrokeCommand = null
+
+## 拖动中每个已采样位置的线框实例，共享同一来源网格。
+## [br]
+## @api private
+var _stroke_previews: Array[RID] = []
 
 ## 本次会话固定的碰撞查询掩码。
 ## [br]
@@ -115,7 +135,13 @@ func _enter_tree() -> void:
 	GFScenePlacementLauncher.notify_plugin_lifecycle(self, true)
 	_editor_base_ref = weakref(EditorInterface.get_base_control())
 	_panel = GFScenePlacementPanel.new()
-	add_control_to_dock(DOCK_SLOT_RIGHT_UL, _panel)
+	_dock = EditorDock.new()
+	_dock.layout_key = _panel.name
+	_dock.title = GFEditorText.text("scene_placement.gf_scene_placement")
+	_dock.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_dock.default_slot = EditorDock.DOCK_SLOT_RIGHT_UL
+	_dock.add_child(_panel)
+	add_dock(_dock)
 	var _start_connected: int = _panel.placement_requested.connect(_on_placement_requested)
 	var _cancel_connected: int = _panel.cancel_requested.connect(cancel_placement)
 	var _parent_connected: int = _panel.parent_pick_requested.connect(_on_parent_pick_requested)
@@ -123,6 +149,7 @@ func _enter_tree() -> void:
 	var _close_connected: int = _panel.close_requested.connect(_on_close_requested)
 	var _visibility_connected: int = _panel.visibility_changed.connect(_on_visibility_changed)
 	var _scene_connected: int = scene_changed.connect(_on_scene_changed)
+	var _focus_connected: int = get_window().focus_exited.connect(_on_window_focus_exited)
 	set_input_event_forwarding_always_enabled()
 	set_process(true)
 
@@ -135,7 +162,7 @@ func _process(_delta: float) -> void:
 		return
 	if not _operation.is_destination_valid() or _get_scene_root() != EditorInterface.get_edited_scene_root():
 		cancel_placement()
-		_panel.show_status("场景或父节点已失效，请重新选择。")
+		_panel.show_status(GFEditorText.text("scene_placement.target.select_again"))
 
 
 ## 先撤销原生插件身份和摆放操作，再移除并排队释放侧栏，清空基座引用与诊断报告。
@@ -143,10 +170,13 @@ func _process(_delta: float) -> void:
 ## @api private
 func _exit_tree() -> void:
 	GFScenePlacementLauncher.notify_plugin_lifecycle(self, false)
+	if get_window().focus_exited.is_connected(_on_window_focus_exited):
+		get_window().focus_exited.disconnect(_on_window_focus_exited)
 	cancel_placement()
-	if is_instance_valid(_panel):
-		remove_control_from_docks(_panel)
-		_panel.queue_free()
+	if is_instance_valid(_dock):
+		remove_dock(_dock)
+		_dock.queue_free()
+	_dock = null
 	_panel = null
 	_editor_base_ref = null
 	_last_report.clear()
@@ -159,7 +189,7 @@ func _exit_tree() -> void:
 ## @api private
 ## [br]
 func _get_plugin_name() -> String:
-	return "GF Scene Placement"
+	return GFEditorText.text("scene_placement.gf_scene_placement")
 
 
 ## 把原生 3D 编辑器输入转交给同一指针处理入口，并原样返回事件消费结果。
@@ -175,7 +205,7 @@ func _forward_3d_gui_input(camera: Camera3D, event: InputEvent) -> int:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 活动面板或 null。
 func get_panel() -> GFScenePlacementPanel:
@@ -186,7 +216,7 @@ func get_panel() -> GFScenePlacementPanel:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param camera: 当前 3D 编辑器视口相机。
 ## [br]
@@ -207,13 +237,16 @@ func process_pointer(camera: Camera3D, event: InputEvent) -> int:
 				cancel_placement()
 				return AFTER_GUI_INPUT_STOP
 			if key_event.keycode == KEY_ENTER or key_event.physical_keycode == KEY_ENTER:
-				_confirm_placement()
+				if not _brush_mode:
+					_confirm_placement()
 				return AFTER_GUI_INPUT_STOP
 	if event is InputEventMouseButton:
 		var button_event: InputEventMouseButton = event
 		if button_event.button_index == MOUSE_BUTTON_RIGHT and button_event.pressed:
 			cancel_placement()
 			return AFTER_GUI_INPUT_STOP
+		if _brush_mode:
+			return _brush_button(camera, button_event)
 		if button_event.button_index == MOUSE_BUTTON_LEFT and not button_event.alt_pressed:
 			if button_event.pressed:
 				_update_pointer(camera, button_event.position)
@@ -221,6 +254,14 @@ func process_pointer(camera: Camera3D, event: InputEvent) -> int:
 			return AFTER_GUI_INPUT_STOP
 	if event is InputEventMouseMotion:
 		var motion_event: InputEventMouseMotion = event
+		if _brush_mode and _stroke != null:
+			if _confirming:
+				return AFTER_GUI_INPUT_STOP
+			if motion_event.alt_pressed or motion_event.button_mask != MOUSE_BUTTON_MASK_LEFT:
+				cancel_placement()
+				return AFTER_GUI_INPUT_PASS
+			_update_pointer(camera, motion_event.position)
+			return AFTER_GUI_INPUT_STOP
 		if motion_event.alt_pressed or motion_event.button_mask != 0:
 			return AFTER_GUI_INPUT_PASS
 		_update_pointer(camera, motion_event.position)
@@ -232,7 +273,7 @@ func process_pointer(camera: Camera3D, event: InputEvent) -> int:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 func cancel_placement() -> void:
 	var operation: GFScenePlacementOperation = _operation
 	_operation = null
@@ -241,11 +282,13 @@ func cancel_placement() -> void:
 	_source = null
 	_parent_ref = null
 	_continuous = false
+	_brush_mode = false
+	_stroke = null
 	_collision_mask = 0
 	_proxy_size = Vector3.ONE
 	_clear_preview()
 	if is_instance_valid(_panel):
-		_panel.show_status("预览已停止。修改参数后可重新开始。")
+		_panel.show_status(GFEditorText.text("scene_placement.preview_stopped_adjust_the_parameters_to_start_again"))
 	if operation != null:
 		operation.cancel()
 
@@ -254,11 +297,11 @@ func cancel_placement() -> void:
 ## [br]
 ## @api framework_internal
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 工具当前状态。
 ## [br]
-## @schema return: Dictionary，包含 active/preview_visible: bool、state/input_count: int、last_error: int。
+## @schema return: Dictionary，包含 active/preview_visible/brush_mode: bool、state/input_count/stroke_samples/last_error: int。
 func get_snapshot() -> Dictionary:
 	var last_error: int = OK
 	var error_value: Variant = _last_report.get("error_code", OK)
@@ -266,7 +309,9 @@ func get_snapshot() -> Dictionary:
 		last_error = error_value
 	return {
 		"active": _operation != null,
-		"preview_visible": _preview_instance.is_valid(),
+		"preview_visible": _preview_instance.is_valid() or not _stroke_previews.is_empty(),
+		"brush_mode": _brush_mode,
+		"stroke_samples": _stroke_previews.size(),
 		"state": _operation.get_state() if _operation != null else GFEditorPickOperation.State.IDLE,
 		"input_count": _input_count,
 		"last_error": last_error,
@@ -275,10 +320,89 @@ func get_snapshot() -> Dictionary:
 
 # --- 私有/辅助方法 ---
 
+## 按下只创建一笔数据，松手才将已采样的位置交给原编辑场景的撤销管理器。
+## [br]
+## @api private
+func _brush_button(camera: Camera3D, event: InputEventMouseButton) -> int:
+	if event.button_index == MOUSE_BUTTON_LEFT and event.is_canceled():
+		cancel_placement()
+		return AFTER_GUI_INPUT_STOP
+	if event.button_index != MOUSE_BUTTON_LEFT or event.alt_pressed:
+		if _stroke != null and event.alt_pressed:
+			cancel_placement()
+		return AFTER_GUI_INPUT_PASS
+	if _confirming:
+		return AFTER_GUI_INPUT_STOP
+	if event.pressed:
+		if _stroke == null:
+			_stroke = GFScenePlacementStrokeCommand.new(
+				_source,
+				_panel.get_parent_node(),
+				_get_scene_root(),
+				_panel.get_brush_spacing()
+			)
+			_update_pointer(camera, event.position)
+	elif _stroke != null:
+		_update_pointer(camera, event.position)
+		_finish_stroke()
+	return AFTER_GUI_INPUT_STOP
+
+
+## 创建期间重新核对笔画、目标与编辑场景，阻止同步回调替换操作后继续创建。
+## [br]
+## @api private
+func _stroke_is_current(stroke: GFScenePlacementStrokeCommand) -> bool:
+	return (
+		_stroke == stroke
+		and _operation != null
+		and _operation.is_destination_valid()
+		and _get_scene_root() == EditorInterface.get_edited_scene_root()
+		and is_instance_valid(_panel)
+		and _panel.is_visible_in_tree()
+	)
+
+
+## 完成整笔后回到下一笔的等待状态，只让当前笔画清理自身界面。
+## [br]
+## @api private
+func _finish_stroke() -> void:
+	var stroke: GFScenePlacementStrokeCommand = _stroke
+	var count: int = stroke.get_sample_count()
+	if count == 0:
+		_stroke = null
+		_clear_preview()
+		_panel.show_status(GFEditorText.text("scene_placement.no_valid_positions_in_this_stroke_drag_to"))
+		return
+	_confirming = true
+	var report: Dictionary = stroke.commit_stroke(
+		get_undo_redo(),
+		_stroke_is_current.bind(stroke)
+	)
+	_confirming = false
+	if _stroke != stroke:
+		var residuals: PackedStringArray = report["residuals"]
+		if not residuals.is_empty():
+			if is_instance_valid(_panel):
+				_panel.show_placement_failure(report)
+			push_error("[GFScenePlacementPlugin][scene_placement_plugin.stroke_rollback_incomplete] The interrupted stroke could not restore these samples: %s." % ", ".join(residuals))
+		return
+	_last_report = report
+	_stroke = null
+	_clear_preview()
+	var succeeded: bool = report["ok"]
+	if not succeeded:
+		cancel_placement()
+		_panel.show_placement_failure(report)
+		return
+	_panel.show_status(GFEditorText.text("scene_placement.placed_instances_in_one_undo_step_drag_with") % count)
+
+
 ## 从相机生成射线，表面模式另查询物理命中；只对 READY 且携带有效世界变换的拾取结果绘制代理预览。
 ## [br]
 ## @api private
 func _update_pointer(camera: Camera3D, position: Vector2) -> void:
+	if _stroke != null and _stroke.get_sample_count() >= GFScenePlacementStrokeCommand.MAX_SAMPLES:
+		return
 	var origin: Vector3 = camera.project_ray_origin(position)
 	var direction: Vector3 = camera.project_ray_normal(position)
 	var input_data: Dictionary = { "ray_origin": origin, "ray_direction": direction }
@@ -298,17 +422,35 @@ func _update_pointer(camera: Camera3D, position: Vector2) -> void:
 			input_data["hit"] = world.direct_space_state.intersect_ray(query)
 	var state: GFEditorPickOperation.State = _operation.pick(input_data)
 	if state != GFEditorPickOperation.State.READY:
-		_clear_preview()
-		_panel.show_status("没有有效命中；平面需在射线前方，表面需有碰撞体。")
+		_clear_cursor_preview()
+		if _stroke != null:
+			_stroke.break_segment()
+		_panel.show_status(GFEditorText.text("scene_placement.no_valid_hit_the_plane_must_be_in"))
 		return
 	var preview: Dictionary = _operation.get_preview()
 	var transform_value: Variant = preview.get("world_transform")
 	if not transform_value is Transform3D:
-		_clear_preview()
+		_clear_cursor_preview()
 		return
 	var world_transform: Transform3D = transform_value
+	if _stroke != null:
+		var anchor: Vector3 = preview["position"]
+		if _stroke.add_sample(anchor, world_transform):
+			_draw_preview(camera, world_transform)
+			_stroke_previews.append(_preview_instance)
+			_preview_instance = RID()
+		else:
+			_clear_cursor_preview()
+		if _stroke.get_sample_count() == GFScenePlacementStrokeCommand.MAX_SAMPLES:
+			_panel.show_status(GFEditorText.text("scene_placement.reached_the_limit_of_positions_per_stroke_release") % GFScenePlacementStrokeCommand.MAX_SAMPLES)
+		else:
+			_panel.show_status(GFEditorText.text("scene_placement.positions_in_this_stroke_release_to_commit_or") % _stroke.get_sample_count())
+		return
 	_draw_preview(camera, world_transform)
-	_panel.show_status("左键 / Enter 确认；Esc / 右键取消。")
+	if _brush_mode:
+		_panel.show_status(GFEditorText.text("scene_placement.brush.drag_to_commit"))
+		return
+	_panel.show_status(GFEditorText.text("scene_placement.click_or_press_enter_to_confirm_press_esc"))
 
 
 ## 拒绝确认栈内的嵌套确认；取消和开始仍可替换当前操作，由提交路径复核身份。
@@ -358,10 +500,10 @@ func _apply_placement(operation: GFScenePlacementOperation) -> void:
 			return
 	if _continuous:
 		if _begin_operation():
-			_panel.show_status("已摆放一个实例。移动指针或点击下一位置继续；Esc / 右键结束。每次摆放可独立撤销。")
+			_panel.show_status(GFEditorText.text("scene_placement.instance_placed_move_the_pointer_or_click_the"))
 		return
 	cancel_placement()
-	_panel.show_status("已摆放一个实例。使用编辑器 Undo / Redo 撤销或重做。")
+	_panel.show_status(GFEditorText.text("scene_placement.instance_placed_use_editor_undo_and_redo_to"))
 
 
 ## 旧提交不得影响已替换的操作；原操作的场景、父节点、面板或创建节点失效时停止会话。
@@ -409,12 +551,12 @@ func _begin_operation() -> bool:
 	if error != OK:
 		cancel_placement()
 		_last_report = { "ok": false, "error_code": error }
-		_panel.show_status("无法开始：请选择 3D 场景及当前场景中的有效父节点，并检查参数。")
+		_panel.show_status(GFEditorText.text("scene_placement.could_not_start_select_a_3d_scene_and"))
 		return false
 	var context: GFEditorToolContext = GFEditorToolContext.from_plugin(self)
 	if not operation.begin(context):
 		cancel_placement()
-		_panel.show_status("无法开始拾取。")
+		_panel.show_status(GFEditorText.text("scene_placement.could_not_start_picking"))
 		return false
 	_operation = operation
 	return true
@@ -424,7 +566,7 @@ func _begin_operation() -> bool:
 ## [br]
 ## @api private
 func _draw_preview(camera: Camera3D, transform: Transform3D) -> void:
-	if not _preview_instance.is_valid():
+	if _preview_mesh == null:
 		_preview_mesh = ImmediateMesh.new()
 		var material: StandardMaterial3D = StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -446,6 +588,7 @@ func _draw_preview(camera: Camera3D, transform: Transform3D) -> void:
 					_preview_mesh.surface_add_vertex(bounds.get_endpoint(corner))
 					_preview_mesh.surface_add_vertex(bounds.get_endpoint(paired))
 		_preview_mesh.surface_end()
+	if not _preview_instance.is_valid():
 		_preview_instance = RenderingServer.instance_create()
 		RenderingServer.instance_set_base(
 			_preview_instance,
@@ -462,10 +605,20 @@ func _draw_preview(camera: Camera3D, transform: Transform3D) -> void:
 ## [br]
 ## @api private
 func _clear_preview() -> void:
+	_clear_cursor_preview()
+	for instance: RID in _stroke_previews:
+		RenderingServer.free_rid(instance)
+	_stroke_previews.clear()
+	_preview_mesh = null
+
+
+## 只释放当前光标线框，拖动中已经接受的样本仍可见。
+## [br]
+## @api private
+func _clear_cursor_preview() -> void:
 	if _preview_instance.is_valid():
 		RenderingServer.free_rid(_preview_instance)
 	_preview_instance = RID()
-	_preview_mesh = null
 
 
 ## 从编辑场景弱引用中取得仍存活的根节点。
@@ -503,12 +656,16 @@ func _on_placement_requested() -> void:
 	_parent_ref = weakref(parent) if is_instance_valid(parent) else null
 	_options = _panel.get_options()
 	_continuous = _panel.is_continuous_placement_enabled()
+	_brush_mode = _panel.is_brush_enabled()
 	_collision_mask = _panel.get_collision_mask()
 	_proxy_size = _panel.get_proxy_size()
 	if not _begin_operation():
 		return
 	_last_report.clear()
-	_panel.show_status("移动 3D 视口指针预览；左键确认，Esc / 右键取消。")
+	if _brush_mode:
+		_panel.show_status(GFEditorText.text("scene_placement.brush.drag_to_commit_or_cancel"))
+	else:
+		_panel.show_status(GFEditorText.text("scene_placement.move_the_pointer_in_the_3d_viewport_to"))
 
 
 ## 只有编辑器恰好选择一个 Node3D 时更新父节点，否则保留选择并提示用户。
@@ -520,7 +677,7 @@ func _on_parent_pick_requested() -> void:
 		var parent: Node3D = selected[0]
 		_panel.set_parent_node(parent)
 	else:
-		_panel.show_status("请在场景树中仅选择一个 Node3D，再点击此按钮。")
+		_panel.show_status(GFEditorText.text("scene_placement.select_a_single_node3d_in_the_scene_tree"))
 
 
 ## 切换场景时取消当前操作并清除面板父节点，要求用户在新场景重新选择。
@@ -530,7 +687,7 @@ func _on_scene_changed(_scene_root: Node) -> void:
 	cancel_placement()
 	if is_instance_valid(_panel):
 		_panel.set_parent_node(null)
-		_panel.show_status("已切换场景，请重新选择父 Node3D。")
+		_panel.show_status(GFEditorText.text("scene_placement.the_scene_changed_select_a_parent_node3d_again"))
 
 
 ## 侧栏被隐藏时取消摆放，释放不再可见的工具预览。
@@ -538,6 +695,14 @@ func _on_scene_changed(_scene_root: Node) -> void:
 ## @api private
 func _on_visibility_changed() -> void:
 	if is_instance_valid(_panel) and not _panel.is_visible_in_tree():
+		cancel_placement()
+
+
+## 窗口外松开左键可能不会被视口收到，失焦时丢弃未提交的笔画。
+## [br]
+## @api private
+func _on_window_focus_exited() -> void:
+	if _stroke != null:
 		cancel_placement()
 
 

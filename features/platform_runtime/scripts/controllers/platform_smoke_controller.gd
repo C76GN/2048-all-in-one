@@ -425,7 +425,6 @@ func _apply_safe_area() -> void:
 		return
 	var _report: Dictionary = _viewport_utility.apply_display_safe_area_margins(
 		_safe_margin,
-		_safe_margin.get_viewport(),
 		{"left": 8, "top": 8, "right": 8, "bottom": 8}
 	)
 

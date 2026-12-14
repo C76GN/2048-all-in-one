@@ -18,6 +18,11 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 直接读取内核诊断协议，支持工作区启动时生成报告。
+## [br]
+## @api private
+const _DIAGNOSTIC_MESSAGE_SCRIPT = preload("res://addons/gf/kernel/core/gf_diagnostic_message.gd")
+
 ## 编辑器命令基类脚本。
 ## [br]
 ## @api framework_internal
@@ -126,7 +131,7 @@ func get_selected_nodes() -> Array[Node]:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 任务记录副本。
 ## [br]
@@ -139,7 +144,7 @@ func get_workspace_tasks() -> Array[Dictionary]:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param source_id: 任务的稳定来源标识。
 ## [br]
@@ -159,7 +164,7 @@ func request_workspace_task(source_id: String) -> Dictionary:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param paths: 当前资源路径快照。
 ## [br]
@@ -175,11 +180,24 @@ func get_resource_actions(paths: PackedStringArray) -> Array[Dictionary]:
 	)
 
 
-## 将资源交给声明的接收工具；实际修改仍由接收工具显式提交。
+## 获取用于工具地图的任务与资源入口；读取时保持工具窗口按需创建。
 ## [br]
 ## @api public
 ## [br]
 ## @since unreleased
+## [br]
+## @return: 当前宿主提供的工具地图，未绑定时为空。
+## [br]
+## @schema return: Array[Dictionary]；每项包含 source_id、title、available；placements 列出声明的入口，resource_entry 为 true 时必须在所选资源处执行。
+func get_tool_map() -> Array[Dictionary]:
+	return _record_array(_call_workspace("get_tool_map", []))
+
+
+## 将资源交给声明的接收工具；实际修改仍由接收工具显式提交。
+## [br]
+## @api public
+## [br]
+## @since 12.0.0
 ## [br]
 ## @param action_id: 查询返回的稳定动作标识。
 ## [br]
@@ -246,7 +264,7 @@ func bind_contribution_refresh_host(host: Object) -> void:
 ## [br]
 ## @return: 当前刷新结果；接纳不等于已应用。
 ## [br]
-## @schema return: Dictionary with status, generation, settings and issues; unavailable host returns status: failed.
+## @schema return: GF apply report with status, generation, issues and issues_diagnostics keyed by decimal issue index. An available host also returns settings, installed_settings and previous_status.
 func request_editor_contribution_refresh() -> Dictionary:
 	return _call_contribution_refresh(&"request_editor_contribution_refresh")
 
@@ -259,7 +277,7 @@ func request_editor_contribution_refresh() -> Dictionary:
 ## [br]
 ## @return: 当前刷新结果副本。
 ## [br]
-## @schema return: Dictionary with status, generation, settings, installed_settings and issues; unavailable host returns status: failed.
+## @schema return: GF apply report with status, generation, issues and issues_diagnostics keyed by decimal issue index. An available host also returns settings, installed_settings and previous_status.
 func get_editor_contribution_apply_report() -> Dictionary:
 	return _call_contribution_refresh(&"get_editor_contribution_apply_report")
 
@@ -282,6 +300,7 @@ func _call_contribution_refresh(method: StringName) -> Dictionary:
 		"status": "failed",
 		"generation": 0,
 		"issues": ["refresh_host_unavailable"],
+		"issues_diagnostics": { "0": _DIAGNOSTIC_MESSAGE_SCRIPT.create("editor.apply.refresh_host_unavailable", "refresh_host_unavailable") },
 	}
 
 
@@ -321,6 +340,6 @@ func _route_report(value: Variant) -> Dictionary:
 		return report.duplicate(true)
 	return {
 		"ok": false,
-		"message": "工作区上下文已撤销或尚未连接。",
+		"message": GFEditorText.text("editor.tool_context.the_workspace_context_was_revoked_or_has_not"),
 		"error_code": ERR_UNAVAILABLE,
 	}

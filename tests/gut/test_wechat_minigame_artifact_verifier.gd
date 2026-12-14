@@ -170,6 +170,9 @@ func test_candidate_build_id_uses_the_cross_tool_canonical_framing() -> void:
 			"artifact_check": {"sha256": "2".repeat(64)},
 			"bounded_json_reader": {"sha256": "3".repeat(64)},
 			"path_tools": {"sha256": "4".repeat(64)},
+			"utf8": {"sha256": "a".repeat(64)},
+			"json_source_parser": {"sha256": "b".repeat(64)},
+			"file_operations": {"sha256": "c".repeat(64)},
 			"chunk_loader": {"sha256": "5".repeat(64)},
 			"startup_coordinator": {"sha256": "6".repeat(64)},
 			"wxmemfs_patch": {"sha256": "7".repeat(64)},
@@ -180,7 +183,7 @@ func test_candidate_build_id_uses_the_cross_tool_canonical_framing() -> void:
 	var actual_build_id: String = verifier.compute_report_build_id(export_report)
 	assert_true(
 		actual_build_id ==
-			"c49fe442704031e85050b14d3f91232d79928e74354c6eb5756b98cb20535947",
+			"b98cda88dcb72a5c5fa791bdfb00f1ccaf20a47d95b83fb977220fc08cb401d2",
 		"PowerShell 与 GDScript 必须共享同一 build_id canonical framing。"
 	)
 

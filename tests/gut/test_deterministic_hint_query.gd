@@ -108,15 +108,15 @@ func test_hint_worker_uses_pure_snapshot_and_gf_background_work() -> void:
 	background_work.init()
 	var worker: DeterministicHintWorker = DeterministicHintWorker.new()
 	var task: GFBackgroundWorkTask = background_work.submit_cpu_work(
-		Callable(worker, "run"),
-		{
+		worker.run,
+		_capture_input({
 			&"board_snapshot": snapshot,
 			&"snapshot_id": "snapshot-background",
 			&"generation": 7,
 			&"max_steps": DeterministicHintQueryType.DEFAULT_MAX_STEPS,
-		},
+		}),
 		Callable(),
-		{&"id": &"test-gameplay-hint:7"}
+		{&"id": &"test-gameplay-hint:7", &"pass_cancellation_context": true}
 	)
 	for _frame: int in range(240):
 		background_work.tick(0.0)
@@ -148,75 +148,34 @@ func test_hint_worker_cooperatively_stops_when_background_work_is_cancelled() ->
 		BoardTopology.create_rectangle(Vector2i(16, 16)),
 		[_make_tile(Vector2i(15, 15), 2, &"tile.classic.numeric", 1175)]
 	)
-	var cancellation_token: GFCancellationToken = (
-		DeterministicHintWorker.create_cancellation_token()
-	)
-	var worker: DeterministicHintWorker = DeterministicHintWorker.new()
-	var _cancelled_before_run: bool = DeterministicHintWorker.request_cancellation(
-		cancellation_token,
-		&"superseded_hint"
-	)
-	var payload: Dictionary = worker.run({
-		&"board_snapshot": snapshot,
-		&"snapshot_id": "snapshot-cancelled-background",
-		&"generation": 8,
-		&"max_steps": 12_000,
-		&"cancel_token": cancellation_token,
-	})
-	var result: GameHintResultType = GameHintResultType.from_dict(
-		GFVariantData.get_option_dictionary(payload, &"result")
-	)
-	assert_not_null(result)
-	assert_true(
-		result != null
-		and result.termination_reason == GameHintResultType.TERMINATION_CANCELLED,
-		"后台 Worker 必须把共享 GFCancellationToken 绑定到执行预算并停止扫描。"
-	)
-	assert_true(
-		result != null and result.nodes_evaluated == 0,
-		"预先取消的后台提示不得继续占用任何确定性搜索步数。"
-	)
-
 	var background_work: GFBackgroundWorkUtility = GFBackgroundWorkUtility.new()
 	background_work.max_threaded_tasks = 1
 	background_work.init()
-	var running_token: GFCancellationToken = (
-		DeterministicHintWorker.create_cancellation_token()
-	)
+	var worker: DeterministicHintWorker = DeterministicHintWorker.new()
 	var cancellation_probe: _CancellationProbeWorker = _CancellationProbeWorker.new()
 	var cancelled_task: GFBackgroundWorkTask = background_work.submit_cpu_work(
-		Callable(cancellation_probe, "run"),
-		{
-			&"cancel_token": running_token,
-		},
+		cancellation_probe.run,
+		_capture_input({
+			&"board_snapshot": snapshot,
+			&"snapshot_id": "snapshot-cancelled-background",
+			&"generation": 8,
+			&"max_steps": 12_000,
+		}),
 		Callable(),
-		{
-			&"id": &"test-gameplay-hint:cancelled",
-			&"allow_object_payloads": true,
-		}
+		{&"id": &"test-gameplay-hint:cancelled", &"pass_cancellation_context": true}
 	)
-	assert_true(
-		cancelled_task.status == GFBackgroundWorkTask.Status.RUNNING,
-		"取消回归必须启动一个真实 CPU 工作。"
-	)
+	assert_true(cancelled_task.status == GFBackgroundWorkTask.Status.RUNNING)
+	var started: bool = false
 	for _frame: int in range(120):
-		if DeterministicHintWorker.get_cancellation_poll_count(running_token) > 0:
+		if cancellation_probe.started.try_wait():
+			started = true
 			break
 		await get_tree().process_frame
-	assert_true(
-		DeterministicHintWorker.get_cancellation_poll_count(running_token) > 0,
-		"必须等 Worker 在线程内轮询一次令牌后才能请求取消。"
-	)
-	var _token_cancelled: bool = DeterministicHintWorker.request_cancellation(
-		running_token,
-		&"superseded_hint"
-	)
-	var _work_cancelled: bool = background_work.cancel_work(
-		cancelled_task.work_id
-	)
+	assert_true(started, "必须等 Worker 在线程内启动后才能请求取消。")
+	assert_true(background_work.cancel_work(cancelled_task.work_id))
 	var successor: GFBackgroundWorkTask = background_work.submit_cpu_work(
-		Callable(worker, "run"),
-		{
+		worker.run,
+		_capture_input({
 			&"board_snapshot": _make_snapshot(
 				BoardTopology.create_rectangle(Vector2i(2, 2)),
 				[_make_tile(Vector2i(1, 1), 2, &"tile.classic.numeric", 1176)]
@@ -224,9 +183,9 @@ func test_hint_worker_cooperatively_stops_when_background_work_is_cancelled() ->
 			&"snapshot_id": "snapshot-after-cancel",
 			&"generation": 10,
 			&"max_steps": 12_000,
-		},
+		}),
 		Callable(),
-		{&"id": &"test-gameplay-hint:successor"}
+		{&"id": &"test-gameplay-hint:successor", &"pass_cancellation_context": true}
 	)
 	for _frame: int in range(240):
 		background_work.tick(0.0)
@@ -238,8 +197,8 @@ func test_hint_worker_cooperatively_stops_when_background_work_is_cancelled() ->
 		"运行中取消必须让原任务抵达唯一 cancelled 终态。"
 	)
 	assert_true(
-		DeterministicHintWorker.was_cancellation_observed(running_token),
-		"Worker 必须在线程内观察到主线程取消，而不是自然结束后被动改终态。"
+		cancellation_probe.cancelled_before_search.try_wait(),
+		"实际提示 Worker 必须观察到同一次取消，并在消耗搜索步数前退出。"
 	)
 	assert_true(
 		successor.status == GFBackgroundWorkTask.Status.COMPLETED,
@@ -409,12 +368,11 @@ func test_hud_scene_and_input_context_bind_hint_across_devices() -> void:
 	assert_true(
 		hud_source.contains("submit_cpu_work(")
 		and hud_source.contains("_background_work.cancel_work(task.work_id)")
-		and hud_source.contains("DeterministicHintWorker.request_cancellation(")
-		and hud_source.contains("&\"cancel_token\": _hint_cancel_token")
-		and hud_source.contains("&\"allow_object_payloads\": true")
+		and hud_source.contains("GFDataSnapshot.capture(")
+		and hud_source.contains("&\"pass_cancellation_context\": true")
+		and not hud_source.contains("allow_object_payloads")
 		and hud_source.contains("snapshot_id != _calculate_current_snapshot_id()")
-		and hud_source.contains("_cancel_hint_query(&\"hud_state_changed\")")
-		and hud_source.contains("_cancel_hint_query(&\"hud_exited\")"),
+		and hud_source.count("_cancel_hint_query()") >= 6,
 		"HUD 必须把纯快照提示交给 GF 后台工作，并在取消与主线程 freshness 复核后应用。"
 	)
 	assert_true(
@@ -424,6 +382,16 @@ func test_hud_scene_and_input_context_bind_hint_across_devices() -> void:
 
 
 # --- 私有/辅助方法 ---
+
+func _capture_input(payload: Dictionary) -> GFDataSnapshot:
+	var capture: Dictionary = GFDataSnapshot.capture(payload)
+	var input_value: Variant = capture.get("snapshot")
+	if GFVariantData.get_option_bool(capture, "ok") and input_value is GFDataSnapshot:
+		var input_snapshot: GFDataSnapshot = input_value
+		return input_snapshot
+	fail_test("测试输入必须能捕获为纯数据快照。")
+	return null
+
 
 func _make_budget(
 	max_steps: int = DeterministicHintQueryType.DEFAULT_MAX_STEPS,
@@ -480,20 +448,28 @@ func _make_joy_button(button_index: JoyButton) -> InputEventJoypadButton:
 
 # --- 内部类 ---
 
-## 持续轮询生产取消令牌，直到真正观察到跨线程取消。
-class _CancellationProbeWorker extends RefCounted:
-	## @param input_data: 包含生产线程安全取消令牌的测试载荷。
-	func run(input_data: Variant) -> Dictionary:
-		var payload: Dictionary = GFVariantData.as_dictionary(input_data)
-		var token_value: Variant = GFVariantData.get_option_value(
-			payload,
-			&"cancel_token"
-		)
-		if not token_value is GFCancellationToken:
-			return {&"observed_cancel": false}
-		var token: GFCancellationToken = token_value
+## 先同步真实线程的启动，再让生产查询检查已经请求取消的上下文。
+class _CancellationProbeWorker extends DeterministicHintWorker:
+	var started: Semaphore = Semaphore.new()
+	var cancelled_before_search: Semaphore = Semaphore.new()
+
+
+	## @param input_snapshot: 生产查询使用的纯数据快照。
+	## @param context: 工作队列提供的只读取消上下文。
+	func run(input_snapshot: GFDataSnapshot, context: GFBackgroundWorkContext) -> Dictionary:
+		started.post()
 		for _poll: int in range(5_000):
-			if token.is_cancel_requested():
-				return {&"observed_cancel": true}
+			if context.is_cancel_requested():
+				break
 			OS.delay_msec(1)
-		return {&"observed_cancel": false}
+		var payload: Dictionary = super.run(input_snapshot, context)
+		var result: GameHintResult = GameHintResult.from_dict(
+			GFVariantData.get_option_dictionary(payload, &"result")
+		)
+		if (
+			result != null
+			and result.termination_reason == GameHintResult.TERMINATION_CANCELLED
+			and result.nodes_evaluated == 0
+		):
+			cancelled_before_search.post()
+		return payload

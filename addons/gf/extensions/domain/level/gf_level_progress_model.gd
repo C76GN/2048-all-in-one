@@ -175,9 +175,10 @@ func set_level_result(
 
 	var next_result: Dictionary = result.duplicate(true)
 	if merge_result and _level_results.has(level_id):
+		var copied_input: Dictionary = next_result
 		next_result = GFVariantData.get_option_dictionary(_level_results, level_id)
-		for key: Variant in result.keys():
-			next_result[key] = result[key]
+		for key: Variant in copied_input.keys():
+			next_result[key] = copied_input[key]
 
 	_level_results[level_id] = next_result
 	level_result_updated.emit(
@@ -262,7 +263,7 @@ func from_dict(data: Dictionary) -> void:
 func _stringify_key_dictionary(data: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
 	for key: Variant in data.keys():
-		result[GFVariantData.to_text(key)] = GFVariantData.duplicate_collection(
+		result[GFVariantData.to_text(key)] = GFVariantData.duplicate_graph(
 			data[key],
 			true
 		)
@@ -281,5 +282,5 @@ func _string_name_key_dictionary(data_variant: Variant) -> Dictionary:
 	for key: Variant in data.keys():
 		var level_id: StringName = GFVariantData.to_string_name(key)
 		var value: Variant = data[key]
-		result[level_id] = GFVariantData.duplicate_collection(value, true)
+		result[level_id] = GFVariantData.duplicate_graph(value, true)
 	return result

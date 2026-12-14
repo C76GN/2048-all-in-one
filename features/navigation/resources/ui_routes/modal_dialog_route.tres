@@ -10,6 +10,6 @@ default_options = {
 "dismiss_on_cancel": true,
 "focus_on_open": true,
 "hide_under": false,
-"modal": true,
+"mode": 1,
 "restore_focus_on_close": true
 }

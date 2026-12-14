@@ -5,7 +5,7 @@ extends GameSaveSectionData
 
 # --- 常量 ---
 
-const SCHEMA_VERSION: int = 9
+const SCHEMA_VERSION: int = 10
 ## 产品目录最多展示并保留的书签数；新增项按 UUID v7 时间顺序替换最旧项。
 const MAX_BOOKMARK_COUNT: int = 16
 ## GFStorage 当前对完整文档执行 1,000,000 个 Variant 的物理预算；每个合法
@@ -260,8 +260,8 @@ func _replace_section_data(data: Dictionary) -> Error:
 		):
 			next_items.append(item_envelope)
 		else:
-			# v5 字典历史仅在初载时解码一次；升级为 v6 时按当前产品
-			# 边界裁到最近 64 条，保证生成的新 envelope 可被 v6 自身重读。
+			# v5 字典历史仅在初载时解码一次；升级为 v7 时按当前产品
+			# 边界裁到最近 64 条，保证生成的新 envelope 可被 v7 自身重读。
 			var upgraded_envelope: Dictionary = (
 				decoded_item.to_persisted_candidate_envelope()
 			)
@@ -327,11 +327,7 @@ class _BookmarkCatalogSnapshotOperation extends GFSaveSectionSnapshotOperation:
 				break
 			# take_ownership() 要求 Snapshot 独占所有嵌套载荷；每个已受
 			# 2 MiB 边界保护的 envelope 在独立 work unit 内完成深复制。
-			var duplicate_value: Variant = GFVariantData.duplicate_variant(
-				_source_items[_source_index],
-				true,
-				false
-			)
+			var duplicate_value: Variant = GFVariantData.duplicate_variant(_source_items[_source_index])
 			if not duplicate_value is Dictionary:
 				var _failed_duplicate: bool = _fail_snapshot(
 					ERR_INVALID_DATA,

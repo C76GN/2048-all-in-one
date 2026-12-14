@@ -2302,14 +2302,14 @@ func test_ui_motion_utility_animates_modal_layers_and_content_switches() -> void
 
 	var content_position: Vector2 = content.position
 	var motion_utility: GameUiMotionUtility = GameUiMotionUtility.new()
-	var intro_tween: Tween = motion_utility.play_modal_intro(backdrop, surface)
+	var intro_player: GFUIMotionPlayer = motion_utility.play_modal_intro(backdrop, surface)
 	assert_true(
-		is_instance_valid(intro_tween) and intro_tween.is_valid(),
-		"弹层入场应创建统一 Tween。"
+		is_instance_valid(intro_player) and intro_player.is_active(),
+		"弹层入场应由 GF 统一播放。"
 	)
 	assert_lt(backdrop.modulate.a, 1.0, "弹层遮罩应先淡入。")
 	assert_lt(surface.scale.x, 1.0, "弹层任务表面应从轻微收拢状态进入。")
-	var _intro_finished: bool = intro_tween.custom_step(1.0)
+	intro_player.finish()
 	assert_true(surface.scale.is_equal_approx(Vector2.ONE), "弹层入场结束后应恢复基础缩放。")
 	assert_true(is_equal_approx(backdrop.modulate.a, 1.0), "遮罩入场结束后应完全可见。")
 
@@ -2325,12 +2325,12 @@ func test_ui_motion_utility_animates_modal_layers_and_content_switches() -> void
 	assert_true(content.scale.is_equal_approx(Vector2.ONE), "内容切换结束后应恢复基础缩放。")
 	assert_true(content.modulate.is_equal_approx(Color.WHITE), "跳过动效后内容应立即完全可见。")
 
-	var outro_tween: Tween = motion_utility.play_modal_outro(backdrop, surface)
+	var outro_player: GFUIMotionPlayer = motion_utility.play_modal_outro(backdrop, surface)
 	assert_true(
-		is_instance_valid(outro_tween) and outro_tween.is_valid(),
-		"弹层退出应创建统一 Tween。"
+		is_instance_valid(outro_player) and outro_player.is_active(),
+		"弹层退出应由 GF 统一播放。"
 	)
-	var _outro_finished: bool = outro_tween.custom_step(1.0)
+	outro_player.finish()
 	assert_true(is_zero_approx(surface.modulate.a), "弹层退出结束后任务表面应完全淡出。")
 	assert_true(is_zero_approx(backdrop.modulate.a), "弹层退出结束后遮罩应完全淡出。")
 

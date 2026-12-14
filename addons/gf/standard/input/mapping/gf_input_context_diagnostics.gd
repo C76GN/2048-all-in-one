@@ -107,20 +107,26 @@ static func build_contexts_report(
 		report["context_id"] = context.get_context_id()
 		report["context_name"] = context.get_display_name()
 	report["issues"] = issues
-	report["resource_summary"] = (
-		"上下文：%d  动作：%d  绑定：%d  冲突：%d  问题：%d"
-		% [
-			GFVariantData.get_option_int(report, "context_count"),
-			GFVariantData.get_option_int(report, "mapping_count"),
-			GFVariantData.get_option_int(report, "binding_count"),
-			GFVariantData.get_option_int(report, "conflict_count"),
-			issues.size(),
-		]
+	GFDiagnosticMessage.set_field(
+		report,
+		"resource_summary",
+		GFDiagnosticMessage.create(
+			"standard_input.contexts_actions_bindings_conflicts_issues",
+			"上下文：%d  动作：%d  绑定：%d  冲突：%d  问题：%d",
+			[
+				GFVariantData.get_option_int(report, "context_count"),
+				GFVariantData.get_option_int(report, "mapping_count"),
+				GFVariantData.get_option_int(report, "binding_count"),
+				GFVariantData.get_option_int(report, "conflict_count"),
+				issues.size(),
+			]
+		)
 	)
 	return GFValidationReportDictionary.finalize_report(
 		report,
 		"Input mapping",
 		{
+			"summary_subject_key": "standard_input.input_mapping",
 			"include_issue_count": true,
 			"next_actions": get_next_actions(),
 			"fallback_action": "检查输入映射诊断中的第一条问题。",
@@ -178,6 +184,7 @@ static func get_next_actions() -> Dictionary:
 		"invalid_threshold_order": "把 release_threshold 调整为不高于 activation_threshold。",
 		"empty_bindings": "按需补齐输入绑定，或确认该动作只由虚拟输入驱动。",
 		"null_mapping_modifier": "移除空映射修饰器槽位或补齐 GFInputModifier。",
+		"invalid_sequence_branch": "补齐分支中的每个按键步骤或移除整条分支。",
 		"null_trigger": "移除空触发器槽位或补齐 GFInputTrigger。",
 		"null_binding": "移除空绑定或补齐 GFInputBinding 资源。",
 		"empty_input_event": "为绑定设置 InputEvent，或移除该空绑定。",
@@ -309,6 +316,29 @@ static func _collect_mapping_issues(
 		"触发器为空。",
 		issues
 	)
+	for index: int in mapping.triggers.size():
+		var trigger: GFInputTrigger = mapping.triggers[index]
+		if trigger is GFInputSequenceTrigger:
+			var sequence: GFInputSequenceTrigger = trigger
+			for branch_index: int in sequence.branches.size():
+				var branch: GFInputSequenceBranch = sequence.branches[branch_index]
+				if branch == null or not branch.is_valid_branch():
+					var path: String = (
+						"%s/triggers/%d/branches/%d"
+						% [
+							mapping_path,
+							index,
+							branch_index,
+						]
+					)
+					issues.append(
+						_make_issue(
+							"error",
+							"invalid_sequence_branch",
+							path,
+							"分支为空或包含无效的按键步骤。"
+						)
+					)
 	for binding_index: int in range(mapping.bindings.size()):
 		var binding: GFInputBinding = mapping.bindings[binding_index]
 		var binding_path: String = (
@@ -340,7 +370,11 @@ static func _collect_action_id_issue(
 				"warning",
 				"duplicate_action_id",
 				mapping_path,
-				"动作 action_id 重复：%s。" % action_id,
+				GFDiagnosticMessage.create(
+					"standard_input.duplicate_action_id",
+					"动作 action_id 重复：%s。",
+					[action_id]
+				),
 				{ "action_id": action_id, "first_path": GFVariantData.get_option_string(action_paths_by_id, action_id), }
 			)
 		)
@@ -371,7 +405,11 @@ static func _collect_action_threshold_issue(
 				"warning",
 				"invalid_activation_threshold",
 				"%s/action" % mapping_path,
-				"动作 activation_threshold 超出 0.0 到 1.0：%.3f。" % activation_threshold,
+				GFDiagnosticMessage.create(
+					"standard_input.the_action_s_activation_threshold_is_outside_0",
+					"动作 activation_threshold 超出 0.0 到 1.0：%.3f。",
+					[activation_threshold]
+				),
 				{ "value": activation_threshold }
 			)
 		)
@@ -381,7 +419,11 @@ static func _collect_action_threshold_issue(
 				"warning",
 				"invalid_release_threshold",
 				"%s/action" % mapping_path,
-				"动作 release_threshold 超出 0.0 到 1.0：%.3f。" % release_threshold,
+				GFDiagnosticMessage.create(
+					"standard_input.the_action_s_release_threshold_is_outside_0",
+					"动作 release_threshold 超出 0.0 到 1.0：%.3f。",
+					[release_threshold]
+				),
 				{ "value": release_threshold }
 			)
 		)
@@ -395,8 +437,11 @@ static func _collect_action_threshold_issue(
 				"warning",
 				"invalid_threshold_order",
 				"%s/action" % mapping_path,
-				"动作 release_threshold %.3f 高于 activation_threshold %.3f。"
-				% [release_threshold, activation_threshold],
+				GFDiagnosticMessage.create(
+					"standard_input.the_action_s_release_threshold_exceeds_its_activation",
+					"动作 release_threshold %.3f 高于 activation_threshold %.3f。",
+					[release_threshold, activation_threshold]
+				),
 				{ "activation_threshold": activation_threshold, "release_threshold": release_threshold, }
 			)
 		)
@@ -462,7 +507,11 @@ static func _collect_binding_issues(
 				"warning",
 				"invalid_deadzone",
 				binding_path,
-				"绑定 deadzone 超出 0.0 到 1.0：%.3f。" % binding.deadzone,
+				GFDiagnosticMessage.create(
+					"standard_input.the_binding_s_deadzone_is_outside_0_0",
+					"绑定 deadzone 超出 0.0 到 1.0：%.3f。",
+					[binding.deadzone]
+				),
 				{ "value": binding.deadzone }
 			)
 		)
@@ -511,7 +560,11 @@ static func _collect_input_event_action_issue(
 				"warning",
 				"missing_project_input_action",
 				binding_path,
-				"ProjectSettings/Input Map 中不存在 action：%s。" % String(action_name),
+				GFDiagnosticMessage.create(
+					"standard_input.the_action_does_not_exist_in_project_settings",
+					"ProjectSettings/Input Map 中不存在 action：%s。",
+					[String(action_name)]
+				),
 				{ "action": String(action_name) }
 			)
 		)
@@ -562,10 +615,16 @@ static func _make_conflict_issue(conflict: Dictionary) -> Dictionary:
 				""
 			),
 		],
-		"输入绑定冲突：%s" % GFVariantData.get_option_string(
-			conflict,
-			"event_text",
-			""
+		GFDiagnosticMessage.create(
+			"standard_input.input_binding_conflict",
+			"输入绑定冲突：%s",
+			[
+				GFVariantData.get_option_string(
+					conflict,
+					"event_text",
+					""
+				),
+			]
 		),
 		{ "conflict": _sanitize_for_report(conflict) }
 	)
@@ -644,15 +703,19 @@ static func _make_issue(
 	severity: String,
 	kind: String,
 	path: String,
-	message: String,
+	message: Variant,
 	metadata: Dictionary = {}
 ) -> Dictionary:
 	var issue: Dictionary = {
 		"severity": severity,
 		"kind": kind,
 		"path": path,
-		"message": message,
 	}
+	GFDiagnosticMessage.set_field(
+		issue,
+		"message",
+		message
+	)
 	if not metadata.is_empty():
 		issue["metadata"] = metadata.duplicate(true)
 	return issue

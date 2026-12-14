@@ -7,7 +7,7 @@
 ## [br]
 ## @category runtime_handle
 ## [br]
-## @since unreleased
+## @since 12.0.0
 class_name GFConfigWorkBudget
 extends RefCounted
 
@@ -56,7 +56,7 @@ var _error_kind: String = ""
 ## 首次失败的开发诊断。
 ## [br]
 ## @api private
-var _error: String = ""
+var _error: Variant = ""
 
 ## 首次失败的调用位置。
 ## [br]
@@ -70,7 +70,7 @@ var _context: String = ""
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param limits: 覆盖默认容量的字段。
 ## [br]
@@ -80,7 +80,7 @@ func _init(limits: Dictionary = {}) -> void:
 	if limits.size() > _DEFAULT_LIMITS.size():
 		var _failed: bool = _fail(
 			"config_work_invalid_limits",
-			"Unknown configuration work limit.",
+			GFDiagnosticMessage.create("config_pipeline.validation.unknown_work_limit", "Unknown configuration work limit."),
 			"limits"
 		)
 		return
@@ -88,7 +88,7 @@ func _init(limits: Dictionary = {}) -> void:
 		if not _DEFAULT_LIMITS.has(key):
 			var _failed: bool = _fail(
 				"config_work_invalid_limits",
-				"Unknown configuration work limit.",
+				GFDiagnosticMessage.create("config_pipeline.validation.unknown_work_limit", "Unknown configuration work limit."),
 				"limits"
 			)
 			return
@@ -96,14 +96,14 @@ func _init(limits: Dictionary = {}) -> void:
 		if not (limit_value is int) or limit_value <= 0:
 			var _failed: bool = _fail(
 				"config_work_invalid_limits",
-				"Configuration work limits must be positive integers.",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_work_limits", "Configuration work limits must be positive integers."),
 				str(key)
 			)
 			return
 		if key == "max_depth" and limit_value > 256:
 			var _failed: bool = _fail(
 				"config_work_invalid_limits",
-				"Configuration depth limit must not exceed 256.",
+				GFDiagnosticMessage.create("config_pipeline.validation.maximum_work_depth", "Configuration depth limit must not exceed 256."),
 				"max_depth"
 			)
 			return
@@ -113,11 +113,28 @@ func _init(limits: Dictionary = {}) -> void:
 
 # --- 公共方法 ---
 
+## 返回当前剩余工作单元，供单遍执行器在执行前限制访问量。
+## [br]
+## @api public
+## [br]
+## @since 12.0.0
+## [br]
+## @return 失败句柄返回 0；正常句柄返回尚未消费的工作单元。
+func get_remaining_work_units() -> int:
+	if not _error_kind.is_empty() or _execution == null:
+		return 0
+	var maximum_work_units: int = _limits["max_work_units"]
+	return maxi(
+		0,
+		maximum_work_units - _execution.get_steps()
+	)
+
+
 ## 从入口选项取得共享句柄；不得同时声明限额与句柄。
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param options: 调用入口选项，其他业务选项不参与预算解析。
 ## [br]
@@ -135,7 +152,7 @@ static func from_options(options: Dictionary = {}) -> GFConfigWorkBudget:
 		if not (supplied is GFConfigWorkBudget) or options.has("work_limits"):
 			var _failed: bool = budget._fail(
 				"config_work_invalid_options",
-				"work_budget must be a budget handle and cannot accompany work_limits.",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_work_budget_option", "work_budget must be a budget handle and cannot accompany work_limits."),
 				"options"
 			)
 		return budget
@@ -147,7 +164,7 @@ static func from_options(options: Dictionary = {}) -> GFConfigWorkBudget:
 		var failed_budget: GFConfigWorkBudget = GFConfigWorkBudget.new()
 		var _failed: bool = failed_budget._fail(
 			"config_work_invalid_options",
-			"work_limits must be a Dictionary.",
+			GFDiagnosticMessage.create("config_pipeline.validation.invalid_work_limit_options", "work_limits must be a Dictionary."),
 			"options"
 		)
 		return failed_budget
@@ -158,7 +175,7 @@ static func from_options(options: Dictionary = {}) -> GFConfigWorkBudget:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param amount: 本次准备读取的非负字节数。
 ## [br]
@@ -178,7 +195,7 @@ func check_input_bytes(amount: int, context: String = "") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param amount: 本次新增的非负字节数。
 ## [br]
@@ -198,7 +215,7 @@ func consume_input_bytes(amount: int, context: String = "") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param amount: 本次新增的非负字节数。
 ## [br]
@@ -218,7 +235,7 @@ func consume_output_bytes(amount: int, context: String = "") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param amount: 本次执行的非负工作单元数。
 ## [br]
@@ -231,14 +248,14 @@ func consume_work(amount: int = 1, context: String = "") -> bool:
 	if amount < 0:
 		return _fail(
 			"config_work_invalid_options",
-			"Work amount must be nonnegative.",
+			GFDiagnosticMessage.create("config_pipeline.validation.invalid_work_amount", "Work amount must be nonnegative."),
 			context
 		)
 	var limit: int = _limits["max_work_units"]
 	if amount > limit - _execution.get_steps():
 		return _fail(
 			"config_work_limit_exceeded",
-			"Configuration work unit limit exceeded.",
+			GFDiagnosticMessage.create("config_pipeline.validation.work_limit_reached", "Configuration work unit limit exceeded."),
 			context
 		)
 	return _execution.consume_steps(amount)
@@ -248,7 +265,7 @@ func consume_work(amount: int = 1, context: String = "") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param depth: 当前非负深度。
 ## [br]
@@ -261,14 +278,14 @@ func check_depth(depth: int, context: String = "") -> bool:
 	if depth < 0:
 		return _fail(
 			"config_work_invalid_options",
-			"Depth must be nonnegative.",
+			GFDiagnosticMessage.create("config_pipeline.validation.invalid_work_depth", "Depth must be nonnegative."),
 			context
 		)
 	var depth_limit: int = _limits["max_depth"]
 	if depth > depth_limit:
 		return _fail(
 			"config_work_depth_exceeded",
-			"Configuration nesting depth limit exceeded.",
+			GFDiagnosticMessage.create("config_pipeline.validation.work_depth_reached", "Configuration nesting depth limit exceeded."),
 			context
 		)
 	var peak_depth: int = _usage["peak_depth"]
@@ -287,7 +304,7 @@ func check_depth(depth: int, context: String = "") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param value: 要准入的配置值。
 ## [br]
@@ -310,7 +327,7 @@ func admit_value(value: Variant, context: String = "") -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 首次失败前为 true。
 func is_ok() -> bool:
@@ -325,7 +342,7 @@ func is_ok() -> bool:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 预算状态及计数。
 ## [br]
@@ -333,14 +350,19 @@ func is_ok() -> bool:
 func get_report() -> Dictionary:
 	var usage: Dictionary = _usage.duplicate()
 	usage["work_units"] = _execution.get_steps() if _execution != null else 0
-	return {
+	var report: Dictionary = {
 		"ok": is_ok(),
 		"error_kind": _error_kind,
-		"error": _error,
 		"context": _context,
 		"limits": _limits.duplicate(),
 		"usage": usage,
 	}
+	GFDiagnosticMessage.set_field(
+		report,
+		"error",
+		_error
+	)
+	return report
 
 
 # --- 私有/辅助方法 ---
@@ -350,7 +372,7 @@ func get_report() -> Dictionary:
 ## @api private
 func _fail(
 	kind: String,
-	message: String,
+	message: Variant,
 	context: String
 ) -> bool:
 	if _error_kind.is_empty():
@@ -374,7 +396,7 @@ func _check_amount(
 	if amount < 0:
 		return _fail(
 			"config_work_invalid_options",
-			"Byte amount must be nonnegative.",
+			GFDiagnosticMessage.create("config_pipeline.validation.invalid_byte_amount", "Byte amount must be nonnegative."),
 			context
 		)
 	var limit: int = _limits[limit_key]
@@ -382,7 +404,11 @@ func _check_amount(
 	if amount > limit - used:
 		return _fail(
 			"config_work_%s_exceeded" % counter,
-			"Configuration %s limit exceeded." % counter,
+			GFDiagnosticMessage.create(
+				"config_pipeline.validation.work_counter_limit",
+				"Configuration %s limit exceeded.",
+				[counter]
+			),
 			context
 		)
 	return true
@@ -512,7 +538,7 @@ func _admit_value(
 			if is_same(ancestor, value):
 				return _fail(
 					"config_work_cycle",
-					"Cyclic configuration container.",
+					GFDiagnosticMessage.create("config_pipeline.validation.cyclic_container", "Cyclic configuration container."),
 					context
 				)
 		ancestors.append(value)
@@ -593,7 +619,7 @@ func _admit_value(
 	]:
 		return _fail(
 			"config_work_unsupported_value",
-			"Unsupported configuration value type.",
+			GFDiagnosticMessage.create("config_pipeline.validation.unsupported_work_value", "Unsupported configuration value type."),
 			context
 		)
 	return true

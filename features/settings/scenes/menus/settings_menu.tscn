@@ -15,7 +15,7 @@ shader_parameter/warm_color = Color(0.9607843, 0.6392157, 0.7882353, 1)
 resource_local_to_scene = true
 allow_unpress = false
 
-[node name="SettingsMenu" type="Control"]
+[node name="SettingsMenu" type="Control" node_paths=PackedStringArray("modal_backdrop", "modal_surface")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -23,6 +23,8 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_script")
+modal_backdrop = NodePath("Background")
+modal_surface = NodePath("SafeMargin")
 
 [node name="Background" type="ColorRect" parent="."]
 material = SubResource("ShaderMaterial_settings_background")

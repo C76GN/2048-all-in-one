@@ -26,6 +26,9 @@ var _layout_update_queued: bool = false
 var _has_revealed_profile_list: bool = false
 var _has_revealed_leaderboard_list: bool = false
 var _account_operation: LocalAccountOperation = null
+var _progress_loading: GFUILoadingUtility = GFUILoadingUtility.new()
+var _progress_loading_lease: GFUILoadingLease
+var _pending_progress_result: Dictionary = {}
 var _progress_snapshot: Dictionary = {}
 var _progress_snapshot_completion: GFAsyncCompletion = null
 var _progress_snapshot_cancel_source: GFCancellationSource = null
@@ -69,6 +72,8 @@ var _leaderboard_selection_model: GFTableSelectionModel = GFTableSelectionModel.
 
 func _ready() -> void:
 	_resolve_dependencies()
+	set_process(false)
+	_configure_progress_loading()
 	_configure_profile_table_projections()
 	_bind_signals()
 	_apply_semantic_styles()
@@ -78,9 +83,14 @@ func _ready() -> void:
 	call_deferred(&"_focus_initial_control")
 
 
+func _process(delta: float) -> void:
+	_progress_loading.tick(delta)
+
+
 func _exit_tree() -> void:
 	_content_ready = false
 	_cancel_progress_snapshot(&"dialog_closed")
+	_progress_loading.dispose()
 	if is_instance_valid(_signal_utility):
 		_signal_utility.disconnect_owner(self)
 
@@ -871,11 +881,6 @@ func _request_progress_snapshot() -> void:
 	var cancel_token: GFCancellationToken = (
 		_progress_snapshot_cancel_source.get_token()
 	)
-	call_deferred(
-		&"_show_progress_loading_after_delay",
-		generation,
-		cancel_token
-	)
 	var _bound_to_dialog: bool = (
 		_progress_snapshot_cancel_source.cancel_when_node_exits(
 			self,
@@ -900,6 +905,7 @@ func _request_progress_snapshot() -> void:
 			generation
 		)
 		return
+	_begin_progress_loading()
 	var _snapshot_connection: GFSignalConnection = (
 		_signal_utility.connect_once(
 			_progress_snapshot_completion.completed,
@@ -915,40 +921,56 @@ func _request_progress_snapshot() -> void:
 	)
 
 
-func _show_progress_loading_after_delay(
-	generation: int,
-	cancel_token: GFCancellationToken
-) -> void:
-	var wait_result: Dictionary = await GFAsyncWaitUtility.delay_seconds(
-		_get_loading_reveal_delay(),
-		{
-			&"cancel_token": cancel_token,
-			&"guard_node": self,
-			&"respect_time_scale": false,
-		}
-	)
-	if (
-		not GFVariantData.get_option_bool(wait_result, &"completed")
-		or not is_inside_tree()
-		or generation != _progress_snapshot_generation
-		or _progress_snapshot_completion == null
-		or _progress_snapshot_completion.is_completed()
-	):
-		return
-	_set_progress_loading_state(generation)
-
-
-func _get_loading_reveal_delay() -> float:
+func _configure_progress_loading(clock: GFClock = null) -> void:
 	var motion: GameUiMotionUtility = _get_ui_motion_utility()
 	var profile: GameUiMotionProfile = (
 		motion.get_profile()
 		if is_instance_valid(motion)
 		else GameUiMotionProfile.new()
 	)
-	return profile.get_delay(GameUiMotionProfile.PRESET_LOADING_DELAY)
+	var _configured: bool = _progress_loading.configure(
+		roundi(profile.get_delay(GameUiMotionProfile.PRESET_LOADING_DELAY) * 1000.0),
+		roundi(profile.loading_minimum_visible * 1000.0),
+		clock
+	)
+	var _connected: int = _progress_loading.state_changed.connect(_on_progress_loading_changed)
+
+
+func _begin_progress_loading() -> void:
+	_progress_loading.tick(0.0)
+	_progress_loading_lease = _progress_loading.acquire(self)
+	set_process(_progress_loading_lease != null)
+
+
+func _release_progress_loading() -> void:
+	if _progress_loading_lease != null:
+		var _released: bool = _progress_loading_lease.release()
+		_progress_loading_lease = null
+	set_process(false)
+
+
+func _on_progress_loading_changed(state: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	if GFVariantData.get_option_bool(state, "visible"):
+		if (
+			_progress_snapshot_completion != null
+			and _progress_snapshot_completion.is_pending()
+			and GFVariantData.get_option_int(state, "pending_count") > 0
+		):
+			_set_progress_loading_state(_progress_snapshot_generation)
+	elif not _pending_progress_result.is_empty():
+		set_process(false)
+		var result: Dictionary = _pending_progress_result
+		_pending_progress_result = {}
+		_present_progress_result(result, _progress_snapshot_generation)
 
 
 func _cancel_progress_snapshot(reason: StringName) -> void:
+	# cancel() 可同步触发完成回调，先撤销旧请求对页面的写入权。
+	_progress_snapshot_completion = null
+	_pending_progress_result = {}
+	_release_progress_loading()
 	var source: GFCancellationSource = _progress_snapshot_cancel_source
 	if source != null:
 		if not source.is_cancel_requested():
@@ -961,7 +983,6 @@ func _cancel_progress_snapshot(reason: StringName) -> void:
 		source.dispose()
 	if _progress_snapshot_cancel_source == source:
 		_progress_snapshot_cancel_source = null
-	_progress_snapshot_completion = null
 
 
 func _on_progress_snapshot_completed(
@@ -978,6 +999,8 @@ func _on_progress_snapshot_completed(
 	):
 		return
 	_progress_snapshot_completion = null
+	var had_loading_lease: bool = _progress_loading_lease != null
+	_release_progress_loading()
 	if _progress_snapshot_cancel_source != null:
 		_progress_snapshot_cancel_source.dispose()
 	_progress_snapshot_cancel_source = null
@@ -993,6 +1016,19 @@ func _on_progress_snapshot_completed(
 	var incoming_snapshot: Dictionary = GFVariantData.as_dictionary(
 		result_value
 	).duplicate(true)
+	# 业务已结算，只延后已显示的占位内容，失败和同步请求立即呈现。
+	if (
+		had_loading_lease
+		and not incoming_snapshot.is_empty()
+		and GFVariantData.get_option_bool(_progress_loading.get_state(), "visible")
+	):
+		_pending_progress_result = incoming_snapshot
+		set_process(true)
+		return
+	_present_progress_result(incoming_snapshot, generation)
+
+
+func _present_progress_result(incoming_snapshot: Dictionary, generation: int) -> void:
 	if (
 		_get_active_account_id() != _progress_snapshot_account_id
 		or not _snapshot_matches_account_id(
@@ -1224,7 +1260,6 @@ func _apply_responsive_layout() -> void:
 		var _safe_area_report: Dictionary = (
 			_viewport_utility.apply_display_safe_area_margins(
 				_outer_margin,
-				get_viewport(),
 				margins
 			)
 		)

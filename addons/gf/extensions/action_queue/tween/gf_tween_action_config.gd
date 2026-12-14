@@ -52,7 +52,7 @@ const _ACTION_TIME_POLICY = preload("res://addons/gf/extensions/action_queue/cor
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 @export var enable_playback_control: bool = false
 
 ## 每次有限循环按冻结时间轴先前进再返回初值，并自动启用受控播放。
@@ -60,7 +60,7 @@ const _ACTION_TIME_POLICY = preload("res://addons/gf/extensions/action_queue/cor
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 @export var ping_pong: bool = false
 
 ## 是否忽略全局 time scale。
@@ -181,7 +181,7 @@ func has_timed_steps() -> bool:
 func apply_instant(target: Object) -> void:
 	for step: GFTweenActionStep in steps:
 		if step != null:
-			step.apply_instant(target)
+			var _applied: bool = step.apply_instant(target)
 
 
 ## 捕获所有有效步骤的初始属性值。
@@ -225,7 +225,7 @@ func restore_initial_values(target: Object, snapshot: Dictionary) -> void:
 			continue
 		target.set_indexed(
 			property_path,
-			GFVariantData.duplicate_variant(snapshot[key])
+			GFVariantData.duplicate_graph(snapshot[key])
 		)
 
 

@@ -35,9 +35,9 @@ powershell -ExecutionPolicy Bypass -File tools/verify_gf_vendor.ps1
 powershell -ExecutionPolicy Bypass -File tools/verify_gf_vendor.ps1 -VerifyRemote
 ```
 
-远程校验会通过 GitHub API 比对本地每个文件的 Git blob，并把它们与官方仓库的 commit 和 `addons/gf` Git tree 绑定为同一份 provenance。`development` 渠道继续要求规范 `.github/workflows/ci.yml` 的 `mode=full` main push run、`GF full validation` 和 `GF merge gate` 成功终态；`stable` 渠道要求版本 ref 是可有界 peel 到同一 `source_commit` 的 annotated tag，并验证精确 tag 上 `.github/workflows/release.yml` 的 build、static、GUT、integration、LSP 与发布 job 全部成功。稳定版还会下载有界的 `gf-release-artifacts-<version>.json` 和 `gf-framework-<version>.zip`，把严格 UTF-8 manifest 的 `version`、`source_revision`、单次构建计数、文件大小和 SHA-256 与 GitHub Release asset digest 及实际下载字节交叉绑定。CI 可通过 `GITHUB_TOKEN` 提高 API 配额。若本地有已锁定 commit 的干净 GF checkout，可再传入 `-UpstreamRepositoryPath <path>`，以独立 checkout 复核同一份内容。GF Python 工具运行时生成的 `__pycache__` / `*.pyc` 不属于 vendor 快照，校验和 Git 均明确排除；除此之外的额外文件仍会导致校验失败。
+远程校验会通过 GitHub API 比对本地每个文件的 Git blob，并把它们与官方仓库的 commit 和 `addons/gf` Git tree 绑定为同一份 provenance。`development` 渠道继续要求规范 `.github/workflows/ci.yml` 的 `mode=full` develop push run、`GF full validation` 和 `GF merge gate` 成功终态；`stable` 渠道要求版本 ref 是可有界 peel 到同一 `source_commit` 的 annotated tag，并验证精确 tag 上 `.github/workflows/release.yml` 的 build、static、GUT、integration、LSP 与发布 job 全部成功。稳定版还会下载有界的 `gf-release-artifacts-<version>.json` 和 `gf-framework-<version>.zip`，把严格 UTF-8 manifest 的 `version`、`source_revision`、单次构建计数、文件大小和 SHA-256 与 GitHub Release asset digest 及实际下载字节交叉绑定。CI 可通过 `GITHUB_TOKEN` 提高 API 配额。若本地有已锁定 commit 的干净 GF checkout，可再传入 `-UpstreamRepositoryPath <path>`，以独立 checkout 复核同一份内容。GF Python 工具运行时生成的 `__pycache__` / `*.pyc` 不属于 vendor 快照，校验和 Git 均明确排除；除此之外的额外文件仍会导致校验失败。
 
-游戏项目统一在 `main` 维护，可采用 GF 正式发布或官方 `main` 最新且全量上游门禁成功的精确开发 commit，渠道由 vendor lock 声明。开发版验证失败时不得放宽基线、局部修补 vendor 或宣称可发布，应先完成项目误用排查、必要适配和二分，再重新验证完整候选。
+游戏项目统一在 `main` 维护，可采用 GF 正式发布或官方 `develop` 最新且全量上游门禁成功的精确开发 commit，渠道由 vendor lock 声明。开发版验证失败时不得放宽基线、局部修补 vendor 或宣称可发布，应先完成项目误用排查、必要适配和二分，再重新验证完整候选。
 
 GF 官方仓库可用性与本地 vendored 源码完整性必须分别报告。精确版本、文件数、commit 和内容哈希直接读取当次校验输出与 `.gf/vendor.lock.json`，不在本指南中复制易过期的验证结果。
 
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File tools/validate_project_layout.ps1 -Godo
 powershell -ExecutionPolicy Bypass -File tools/test_invoke_godot_project_tool.ps1 -GodotExecutable godot
 ```
 
-`tools/validate_project_layout.ps1` 负责隔离运行并判定进程终态，`tools/validate_project_layout.gd` 负责调用只读 `GFProjectLayoutAnalyzer`、合并 `ProjectResourceReferenceValidator` 报告、写入 `build/project_layout_report.json` 并判定完整结果。资源引用门禁有界扫描 `app/`、运行时 `features/` 与 `shared/` 的 `.tscn/.tres`：每条 `ext_resource` 的 `res://` 路径必须存在；引用与目标都提供规范 UID 时还必须一致；`sub_resource`、内建值和没有可比 UID 真值的合法路径不会误报。作者评审与原始 source pack 不进入发布运行时，继续由素材审计门禁负责。该执行路径要求输入与求值完整，同时把 warning 与 error 都视为失败；全量 GUT 不再重复扫描同一份目录库存。当前 profile 为 schema 2 的 `c76.2048.feature_cohesive.v2`，基于 GF 内置 `gf.project_layout.feature_cohesive.v2` 收紧而来；GDScript 与 PowerShell 入口均要求 GF 12 的 schema 2 analysis report，不接受旧报告。文件、目录与引用计数仅作诊断信息，因为 `build/` 内的本地报告会随验证命令变化。
+`tools/validate_project_layout.ps1` 负责隔离运行并判定进程终态，`tools/validate_project_layout.gd` 负责调用只读 `GFProjectLayoutAnalyzer`、合并 `ProjectResourceReferenceValidator` 报告、写入 `build/project_layout_report.json` 并判定完整结果。资源引用门禁有界扫描 `app/`、运行时 `features/` 与 `shared/` 的 `.tscn/.tres`：每条 `ext_resource` 的 `res://` 路径必须存在；引用与目标都提供规范 UID 时还必须一致；`sub_resource`、内建值和没有可比 UID 真值的合法路径不会误报。作者评审与原始 source pack 不进入发布运行时，继续由素材审计门禁负责。该执行路径要求输入与求值完整，同时把 warning 与 error 都视为失败；全量 GUT 不再重复扫描同一份目录库存。当前 profile 为 schema 2 的 `c76.2048.feature_cohesive.v2`，基于 GF 内置 `gf.project_layout.feature_cohesive.v2` 收紧而来；GDScript 与 PowerShell 入口均要求 GF 13 的 schema 2 analysis report，不接受旧报告。文件、目录与引用计数仅作诊断信息，因为 `build/` 内的本地报告会随验证命令变化。
 
 ### GF API 与生命周期合规
 
@@ -231,6 +231,8 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 
 该结果只证明共享开发机上没有数量级退化，不是玩家帧预算或微信真机签字。可签署的 `input_to_primary_feedback` 必须从项目收到真实有效抽象移动输入开始，到可见状态提交后匹配的 `RenderingServer.frame_post_draw` 结束；触控样本包含 virtual pulse 与 `PlayerInputSystem` 轮询，Action execute 或音频启动只形成阶段诊断。平台、输入、视口、布局、棋盘和渲染档必须精确匹配矩阵，帧时与首反馈各至少 120 个样本；桌面、Web、微信/普通移动和低端移动的 P95 帧时上限分别为 16.667、20、25 和 33.3 ms，首个已绘制反馈 P95 小于 50 ms。未经 Android/iOS 目标真机采样，不得把模拟器、headless 或共享开发机结果写成微信性能已通过。
 
+结束诊断采样后，在 `gameplay_acceptance_matrix.measured_results[0].frame_intervals` 查看连续帧摘要。`budget_us` 来自当前场景的帧时预算，`over_budget_count` 只计算严格超过预算的间隔。`max_window_us` 是三个相邻间隔的最大总耗时，不能据此推断三帧都超标。没有完整窗口时该值为 null。跨后台的间隔被排除，恢复前后的有效样本仍参与分位数统计。摘要不改变既有验收阈值，也不导出原始帧序列。
+
 ## Web / 微信小游戏准备预检
 
 平台准备必须先通过项目契约，再检查本机工具链：
@@ -263,7 +265,7 @@ powershell -NoProfile -ExecutionPolicy Bypass `
   -TimeoutSeconds 300
 ```
 
-闭包数量和 SHA-256 只能读取当次输出，不复制到长期文档。正式候选报告 schema 5 的 `resource_closure` 必须绑定 policy/tool/closure SHA-256、完整依赖扫描终态和当次计数；build identity 4 必须纳入这些闭包证据。独立闭包通过仍不能替代候选原子报告与隔离产物验证。
+闭包数量和 SHA-256 只能读取当次输出，不复制到长期文档。正式候选报告 schema 5 的 `resource_closure` 必须绑定 policy/tool/closure SHA-256、完整依赖扫描终态和当次计数；build identity 5 必须纳入这些闭包证据。独立闭包通过仍不能替代候选原子报告与隔离产物验证。
 
 ### 微信工具与正式候选
 
@@ -288,7 +290,7 @@ powershell -NoProfile -ExecutionPolicy Bypass `
   -GodotExecutable godot
 ```
 
-期望同根 `export-report.json` 为 schema 5，build identity 为第 4 版，且绑定资源闭包、字体、GF/Godot、工具、输入快照、DPR、启动协调器、两个大资源、精确双分包 manifest 和包体预算。build ID、主包/engine/game_data/总包字节和工具 hash 都只从本轮新候选报告读取；源文件、闭包、模板、AppID 或工具变化后不得沿用旧值。导出器内置的临时最小宿主隔离验证是正式签字的一部分，项目宿主的结构复核不能替代它。
+期望同根 `export-report.json` 为 schema 5，build identity 为第 5 版，且绑定资源闭包、字体、GF/Godot、工具、输入快照、DPR、启动协调器、两个大资源、精确双分包 manifest 和包体预算。build ID、主包/engine/game_data/总包字节和工具 hash 都只从本轮新候选报告读取；源文件、闭包、模板、AppID 或工具变化后不得沿用旧值。导出器内置的临时最小宿主隔离验证是正式签字的一部分，项目宿主的结构复核不能替代它。
 
 ### 脚本静态检查
 

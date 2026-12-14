@@ -1,7 +1,7 @@
 ## AssetJsonEntryBudget: 素材 JSON object 解析后的条目预算策略。
 ##
 ## 文件读取、UTF-8、字节数、词法深度和 JSON object 信任边界由公开的
-## GFBoundedJsonObjectReader 独占；本类只保留素材工具自己的 object 成员与
+## GFJsonDocumentReader 独占；本类声明素材文件上限和 object 成员与
 ## array 元素总量政策，并把 GF 报告补充为项目工具使用的结构化终态。
 class_name AssetJsonEntryBudget
 extends RefCounted
@@ -9,6 +9,7 @@ extends RefCounted
 
 # --- 常量 ---
 
+const MAX_FILE_BYTES: int = 1024 * 1024
 const DEFAULT_MAX_ENTRIES: int = 100_000
 const ABSOLUTE_MAX_ENTRIES: int = 1_000_000
 const ERROR_ENTRY_BUDGET_EXCEEDED: StringName = &"entry_budget_exceeded"
@@ -16,8 +17,20 @@ const ERROR_ENTRY_BUDGET_EXCEEDED: StringName = &"entry_budget_exceeded"
 
 # --- 公共方法 ---
 
+## 固定素材 JSON 的文件上限，按来源收紧字节和深度预算。
+## @param max_bytes: 调用方允许的最大字节数。
+## @param max_depth: 调用方允许的最大嵌套深度。
+static func reader_options(max_bytes: int, max_depth: int) -> Dictionary:
+	return {
+		"max_bytes": mini(max_bytes, MAX_FILE_BYTES),
+		"max_depth": max_depth,
+		# 节点包含对象成员名。保持项目单独统计 object 成员与 array 元素。
+		"max_nodes": MAX_FILE_BYTES,
+	}
+
+
 ## 对 GF 已验证的 JSON object 读取报告追加素材条目预算。
-## @param read_report: GFBoundedJsonObjectReader.read_object() 的公开报告。
+## @param read_report: GFJsonDocumentReader.read_file() 的公开报告。
 ## @param max_entries: object 成员与 array 元素总量预算，只能收紧项目绝对上限。
 ## @return: 保留 GF 证据并追加 error_code、message、entry_count 与 max_entries。
 static func apply_to_read_report(

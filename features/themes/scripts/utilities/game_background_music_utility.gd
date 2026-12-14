@@ -456,16 +456,21 @@ func _submit_track_load(
 	_load_generation += 1
 	_load_serial += 1
 	var generation: int = _load_generation
+	var capture: Dictionary = GFDataSnapshot.capture({
+		"path": track_path,
+		"resource_key": track_key,
+		"generation": generation,
+		"max_bytes": max_track_bytes,
+		"type_hint": type_hint,
+	})
+	var input_value: Variant = capture.get("snapshot")
+	if not GFVariantData.get_option_bool(capture, "ok") or not input_value is GFDataSnapshot:
+		return false
+	var input_snapshot: GFDataSnapshot = input_value
 	var worker: RefCounted = _LOAD_WORKER_SCRIPT.new()
 	var task: GFBackgroundWorkTask = _background_work.submit_io_work(
 		Callable(worker, "run"),
-		{
-			"path": track_path,
-			"resource_key": track_key,
-			"generation": generation,
-			"max_bytes": max_track_bytes,
-			"type_hint": type_hint,
-		},
+		input_snapshot,
 		Callable(self, "_apply_loaded_track"),
 		{
 			"id": StringName("background-music-load:%d" % _load_serial),

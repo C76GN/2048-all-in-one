@@ -132,7 +132,7 @@ func test_factory_builds_one_strict_blob_profile() -> void:
 	if identity == null or profile == null:
 		return
 	assert_true(profile.profile_id == identity.get_profile_id())
-	assert_true(profile.file_name == identity.get_file_name())
+	assert_true(profile.storage_key == identity.get_file_name())
 	assert_true(profile.schema_id == ChunkProfileRuntimeFactory.PROFILE_SCHEMA_ID)
 	assert_true(profile.providers.size() == 1)
 	assert_true(
@@ -147,9 +147,7 @@ func test_factory_builds_one_strict_blob_profile() -> void:
 		profile.recovery_policy.corrupt_file_action
 		== GFSaveRecoveryPolicy.ACTION_FAIL
 	)
-	assert_true(
-		profile.unknown_section_policy == GFSaveProfile.UNKNOWN_SECTION_REJECT
-	)
+	assert_true(profile.preserved_sections.is_empty())
 	var validation: Dictionary = profile.validate_profile()
 	var validation_ok_value: Variant = validation.get("ok")
 	assert_true(validation_ok_value is bool)

@@ -12,6 +12,21 @@ const _GAME_PLAY_SCENE: PackedScene = preload(
 
 # --- 测试用例 ---
 
+func test_hud_insets_use_the_visible_part_of_the_current_window() -> void:
+	var utility: GFViewportUtility = GFViewportUtility.new()
+	var report: Dictionary = utility.calculate_window_safe_areas(
+		{
+			"surface": Rect2i(100, 200, 960, 540),
+			"visible": Rect2i(130, 215, 870, 480),
+		},
+		Rect2(0, 0, 960, 540),
+		Rect2(10, 20, 1280, 720)
+	)
+	var insets: Dictionary = GameplayResponsiveLayoutController._safe_area_insets(report)
+	assert_true(insets == {"left": 40.0, "top": 20.0, "right": 80.0, "bottom": 60.0})
+	assert_true(GameplayResponsiveLayoutController._safe_area_insets({"ok": false}).is_empty())
+
+
 func test_layout_classifier_selects_desktop_compact_and_portrait_modes() -> void:
 	assert_true(
 		GameplayResponsiveLayoutController.classify_layout(Vector2(1280.0, 720.0))

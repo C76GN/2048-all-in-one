@@ -16,7 +16,7 @@
     ],
     "out_of_scope": [
       "在运行时主路径保留旧业务 schema、旧 API 或隐式降级兼容分支。",
-      "直接修改 res://addons/gf 或在 vendor 快照中携带项目补丁；通用框架改动先建 gf-framework issue，只在独立 gf-pr 工作区的非 main 分支实现，gf-pr 不代表授权创建 PR。项目统一在 main 维护，可采用正式发布或 GF 官方 main 上游门禁通过的精确开发 commit。",
+      "直接修改 res://addons/gf 或在 vendor 快照中携带项目补丁；通用框架改动先建 gf-framework issue，只在独立 gf-pr 工作区的非 main 分支实现，gf-pr 不代表授权创建 PR。项目统一在 main 维护，可采用正式发布或 GF 官方 develop 上游门禁通过的精确开发 commit。",
       "当前阶段实现实时多人对局或由客户端直接裁决线上排行榜。",
       "产品化关卡、每日或今日挑战。",
       "交互式教学或教程流程。",
@@ -91,11 +91,11 @@
           "全局设置通过精确 GFSettingsStoreUtility alias 访问 GFStorage；GFSettingsUtility 拥有 activation、mutation admission、冻结保存、多目标 quiesce drain 与 dispose，项目只保留恢复、未来版本阻断和健康策略。payload 损坏可经同一 Store 覆写；GF 已提供绑定同一 Utility 原始 CORRUPT 读取的一次性 family-reset 授权，但项目尚未接入，私有结构损坏当前仍失败关闭：激活前阻止 READY，显式重载只恢复内存默认值并标记持久化失败、保留证据。后续只能消费 source-bound 授权和类型化 reset 终态，不得修改私有成员。",
           "项目只持有 GFStorage logical identity，不解析或管理 .gf-storage/v1 的私有 family 成员；Profile 删除必须使用 delete_file_request_async() 的 caller/physical 双终态，caller outcome-unknown 时继续持有账号协调锁与 logical identity，直到物理 completed 终态完成对账。",
           "大型 Section 采用 manifest-backed chunk Profiles：主 Profile 只保存严格 ChunkManifest，载荷按可信主身份派生到 A/B bank；单块不超过 128 KiB、单 Section 不超过 64 块或 8 MiB。inactive bank 不产生可见性，只有绑定的主 generation 已知持久化后才提交 Manifest；stage/main outcome-unknown 分别保留 exact Profile/scope fence 并通过 GF public snapshot 对账。",
-          "生产 tracers 为 bookmarks（业务 schema 9、Manifest schema 10、流 schema 2）与 replays（业务 schema 6、Manifest schema 8、流 schema 2）；书签的状态根、棋盘、2 MiB 历史和 8192-step trace，以及回放的可玩拓扑、终局方块和步骤都必须有界分帧，加载通过异步增量物化为一次性 PreparedState。Bookmark/Replay 统一消费 BoardTopology 的可玩性报告：宽、高、边界面积和有效格数量均不得超过 256。",
+          "生产 tracers 为 bookmarks（业务 schema 10、Manifest schema 10、流 schema 2）与 replays（业务 schema 7、Manifest schema 8、流 schema 2）；书签的状态根、棋盘、2 MiB 历史和 8192-step trace，以及回放的可玩拓扑、终局方块和步骤都必须有界分帧，加载通过异步增量物化为一次性 PreparedState。Bookmark/Replay 统一消费 BoardTopology 的可玩性报告：宽、高、边界面积和有效格数量均不得超过 256。",
           "后期 provider 应用失败必须回滚先前 provider；创建、切换、重命名和删除账号只保留 request_* 类型化异步事务，不保留同步 CRUD 包装或重复 saga；账号切换和退出前的 GFSaveProfileOperation flush barrier 必须覆盖调用时最新 generation。Profile、目录或清理进入 STATUS_OUTCOME_UNKNOWN 时继续持有账号协调锁以及 profile/path 所有权，直到迟到终态、轮询证据或显式对账收敛；目录删除迟到成功还必须等待目标 Profile 清理成功，禁止伪装回滚成功、提前解锁、删除或复用路径；test_game_save_graph_utility.gd 与本地账号测试通过。",
           "跨账号统计的调用方 player_profiles 通过 LocalAccountSystem 冻结 progress-owned DeviceProgressAccountCatalogSnapshot；值对象只含 active_account_id 与规范 account_id/display_name/last_active_at/profile_file_name，构造和读取复制隔离。ProgressStatsSystem 不依赖 LocalAccountCatalogUtility 或 LocalPlayerAccount。",
           "设备快照请求先核对输入活动账号的 Profile 路径与 GameSaveGraphUtility 当前路径；不一致返回带 reconciliation 证据的 ERR_BUSY。一致时当前账号使用内存 section，N 个账号只提交 N-1 个 GFStorage 异步读取并由 GFAsyncBatch 汇总。UI 投影不重复读盘；无 caller token 也在 5 秒内返回 typed partial timeout，取消、dispose、迟到终态由 token 与 owner-bound GFSignalUtility 收敛。",
-          "书签/自定义棋盘产品上限为 16/32，复制前兼容性防线为 20,000/50,000；旧目录完整校验后稳定收敛，满额新增淘汰最旧项。书签根棋盘及每条命令快照最多 256 格，书签 replay 最多 8192 步、v6 命令历史最多 64 条且二进制 envelope 最多 2 MiB；v5 合法迁移输入升级时裁为最近 64 条。目录编辑与回滚复用已验证的不可变 envelope，并经显式 ownership 入口转交。bookmarks、custom_boards 与 progress provider 使用 GFSaveSectionSnapshotOperation 分片并 take_ownership；progress 整节约 8 MiB/131072 节点，单 work unit 约 256 KiB/4096 节点，递归深度最多 8。",
+          "书签/自定义棋盘产品上限为 16/32，复制前兼容性防线为 20,000/50,000；旧目录完整校验后稳定收敛，满额新增淘汰最旧项。书签根棋盘及每条命令快照最多 256 格，书签 replay 最多 8192 步、v7 命令历史最多 64 条且二进制 envelope 最多 2 MiB；v5 合法迁移输入升级时裁为最近 64 条。目录编辑与回滚复用已验证的不可变 envelope，并经显式 ownership 入口转交。bookmarks、custom_boards 与 progress provider 使用 GFSaveSectionSnapshotOperation 分片并 take_ownership；progress 整节约 8 MiB/131072 节点，单 work unit 约 256 KiB/4096 节点，递归深度最多 8。",
           "终局持久化 saga 必须冻结触发时的 Profile 身份：同一 Profile 内的新会话不取消已成立的结果与回放；账号或 Profile 切换会在 saga 开始前或进度落盘后阻止剩余写入，旧对局不得写入新账号。",
           "高频 Section 保存按构建配置静默窗口：桌面默认 0.16 秒；正式微信为 2.5 秒 idle debounce，并以 12 秒 max staleness 保证持续操作仍周期提交。切后台、quiesce 与显式 flush 均绕过静默窗口，立即冲刷调用时最新 generation。"
         ],
@@ -212,10 +212,10 @@
         ],
         "acceptance": [
           "同一模式、拓扑、seed 与有效命令序列在干净运行和序列化往返后产生相同 canonical state/checkpoint hash。",
-          "Board、规则集、RNG 与完整状态摘要只通过 GFDeterministicVariantSerializer typed-marker canonical bytes 和 SHA-256 生成；项目不得保留 JSON/StorageCodec 双路径。",
+          "Board、规则集、RNG 与完整状态摘要只通过 GFDeterministicVariantSerializer canonical v2 和 SHA-256 生成；项目不得保留 JSON/StorageCodec 双路径。",
           "玩法随机只来自 GFSeedUtility gameplay branch；系统时钟、渲染帧率和 cosmetic RNG 不得改变领域结果。"
         ],
-        "notes": "GF canonical hash 协议切换由 ReplayCheckpoint v3、ReplayData v5、ReplayCatalog v6、BookmarkData v5 与 BookmarkCatalog v9 严格承载，不兼容旧摘要。"
+        "notes": "GF canonical hash 协议切换由 ReplayCheckpoint v4、ReplayData v6、ReplayCatalog v7、BookmarkData v7、BookmarkCatalog v10、GameResultRecordedData v3 与 GameStatsSaveData v6 严格承载，不兼容旧摘要。"
       },
       {
         "id": "platform-adapters",
@@ -911,7 +911,7 @@
     ],
     "global_rules": [
       "项目业务代码必须位于严格 Feature-Cohesive 目录，目录真相来源是 gf_project_profile.json。",
-      "项目代码不得直接修改 res://addons/gf；通用缺陷先进入 gf-framework GitHub issue，issue 是唯一协作与验收记录，不转为 PR；授权实现只在独立 gf-pr 工作区的非 main 分支完成并通过 GF 测试，gf-pr 仅表示隔离工作区；项目统一在 main 维护，可采用正式发布或 GF 官方 main 上游门禁通过的精确 source commit；必须完整更新 vendor lock 且不得携带项目补丁。",
+      "项目代码不得直接修改 res://addons/gf；通用缺陷先进入 gf-framework GitHub issue，issue 是唯一协作与验收记录，不转为 PR；授权实现只在独立 gf-pr 工作区的非 main 分支完成并通过 GF 测试，gf-pr 仅表示隔离工作区；项目统一在 main 维护，可采用正式发布或 GF 官方 develop 上游门禁通过的精确 source commit；必须完整更新 vendor lock 且不得携带项目补丁。",
       "用户自有 gf 工作区只对本项目自动化与协作者只读，不限制用户本人继续维护；授权框架实现仅在独立 gf-pr 工作区的非 main 分支进行，gf-pr 不代表授权创建 GitHub PR。",
       "R1A 将 res://app 限定为唯一 Composition Root，每个非平台 Feature 是独立 architecture Module；Feature 不得依赖 Composition Root，跨 Module 依赖只能沿 allowed_dependencies 的无环方向并由 GF Composition Root 声明与注入。玩家运行时只有 app 启动链可以访问全局 Gf；verification Module 仅允许 GfToolArchitectureAccess 作为真实运行态验收 harness，其他工具不得直接解析 Gf 节点或动态转发任意成员。",
       "业务随机数使用 GFSeedUtility，共享时间使用 GFClock；回放、撤销和书签必须保持确定性。",
@@ -1133,7 +1133,7 @@
       "id": "framework_changes_through_upstream",
       "status": "accepted",
       "statement": "项目主线不直接承载 GF 源码补丁，GF 官方协作只以 issue 为入口和交付记录。",
-      "rationale": "通用缺陷和能力必须先在 gf-framework 建 GitHub issue，并以 issue 作为唯一协作与验收记录；不得把 issue 转成 PR，也不得以 PR 代替问题记录。获授权的实现只在独立 gf-pr 工作区的非 main 分支完成；gf-pr 是隔离工作区名称，不代表授权创建 GitHub PR。项目统一在 main 维护，可采用正式发布或 GF 官方 main 上游门禁通过的精确 source commit；失败时不得宣称候选可发布，必须完成项目误用排查、必要适配和二分。",
+      "rationale": "通用缺陷和能力必须先在 gf-framework 建 GitHub issue，并以 issue 作为唯一协作与验收记录；不得把 issue 转成 PR，也不得以 PR 代替问题记录。获授权的实现只在独立 gf-pr 工作区的非 main 分支完成；gf-pr 是隔离工作区名称，不代表授权创建 GitHub PR。项目统一在 main 维护，可采用正式发布或 GF 官方 develop 上游门禁通过的精确 source commit；失败时不得宣称候选可发布，必须完成项目误用排查、必要适配和二分。",
       "evidence": [
         "docs/ai_maintenance.md"
       ]
@@ -1151,7 +1151,7 @@
     {
       "id": "manifest_backed_chunk_profiles",
       "status": "accepted",
-      "statement": "R5C 建立项目级 manifest-backed 分块持久化，并以 bookmarks、replays 作为前两个生产 tracer；主 Profile schema 13 在未发布开发阶段允许备份后重置。",
+      "statement": "R5C 建立项目级 manifest-backed 分块持久化，并以 bookmarks、replays 作为前两个生产 tracer；主 Profile schema 14 在未发布开发阶段允许备份后重置。",
       "rationale": "把大型业务载荷拆到严格有界的小型 GF Profiles，避免单个 Section 在保存或加载热路径形成无界序列化、复制与单帧解码峰值；A/B bank 和主 Manifest 提交点保持崩溃一致性，Feature 继续拥有自己的流式 codec、增量物化器与业务 schema。主 logical family 的删除或开发期重置只有在主删除已确定成功或不存在后才清理全部已登记 Manifest Provider 的派生 family，并在复合事务收敛前持续持有路径所有权。",
       "evidence": [
         "features/persistence/scripts/chunking",
@@ -1263,7 +1263,7 @@
       },
       {
         "id": "gf_vendor",
-        "description": "验证 vendored GF 版本、内容哈希与渠道 provenance：development 绑定官方 main/full/merge gate；stable 绑定 annotated tag、精确 release workflow、严格 manifest、发布 archive 字节与 digest。",
+        "description": "验证 vendored GF 版本、内容哈希与渠道 provenance：development 绑定官方 develop/full/merge gate；stable 绑定 annotated tag、精确 release workflow、严格 manifest、发布 archive 字节与 digest。",
         "argv": [
           "powershell",
           "-ExecutionPolicy",
@@ -1380,7 +1380,7 @@
       },
       {
         "id": "wechat_release_candidate",
-        "description": "生成并隔离验证 schema 5、build identity 4 的完整微信候选；报告必须绑定资源闭包、工具身份、双分包与包体证据。",
+        "description": "生成并隔离验证 schema 5、build identity 5 的完整微信候选；报告必须绑定资源闭包、工具身份、双分包与包体证据。",
         "argv": [
           "powershell",
           "-NoProfile",
@@ -1483,7 +1483,7 @@
     },
     {
       "id": "wechat_export_toolchain",
-      "question": "本轮 GF12 完整候选已重新生成并通过 schema 5 / build identity 4 的隔离产物门禁，身份与包体以 build/wechat_minigame_release_candidate/export-report.json 为准；真实 Web release export 也已通过。GF11 历史同运行时代码曾在微信模拟器进入主菜单，但官方 automator 读取与 evaluate 超时，不能替代本轮验收。本轮微信开发者工具及 Android/iOS 真机的启动、手势、帧时、首反馈、内存、音频、前后台和重启存档仍待验收。远程 CDN 包、平台 SDK capability 与 CI 发布环境尚未锁定。",
+      "question": "GF 13 升级后需重新验证完整微信候选。导出前先核对锁定的 Godot 微信模板及其 SHA-256，按 schema 5 / build identity 5 重建并隔离验证，身份与包体以本轮 build/wechat_minigame_release_candidate/export-report.json 为准。GF11 历史同运行时代码曾在微信模拟器进入主菜单，但官方 automator 读取与 evaluate 超时，不能替代本轮验收。本轮微信开发者工具及 Android/iOS 真机的启动、手势、帧时、首反馈、内存、音频、前后台和重启存档仍待验收。远程 CDN 包、平台 SDK capability 与 CI 发布环境尚未锁定。",
       "blocking": false
     }
   ]

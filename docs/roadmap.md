@@ -12,10 +12,11 @@
 
 ### P0-01 在正式工具链复跑目标平台产物
 
-- **当前状态**：项目已更新到 GF 官方 `main` 的精确开发快照 `4d70b56c0e84e59ffb8a05487f9bc2fd844c0590`（`12.0.0-dev.0`），上游 [完整 CI](https://github.com/C76GN/gf-framework/actions/runs/40068879233) 已成功。项目侧已完成 schema 6 治理契约、schema 2 Feature-Cohesive Profile、局部 UI Context、存储纯数据上下文和异步对象池迁移；完整 GUT、LSP、布局、资源闭包与性能诊断均已通过，退出审计定位并修复测试夹具的 Storage 释放遗漏，原泄漏上限保持不变。本轮真实 Web release export 已通过且临时产物已清理；微信完整候选已重新生成并通过 schema 5 / build identity 4 的隔离产物门禁，具体身份、包体与工具证据以 `build/wechat_minigame_release_candidate/export-report.json` 为准。此前 GF11 同运行时代码在微信模拟器进入完整主菜单，只构成历史证据；当时启动耗时和目录刷新告警尚未满足性能验收，官方 automator 的读取与 evaluate 也曾超时。本轮微信开发者工具以及 Android/iOS 真机的玩家输入、长时运行、帧时、首反馈、峰值内存、音频、前后台恢复与重启存档仍待验收。
-- **结果**：由 `tools/check_platform_readiness.ps1` 完成真实 Web release export；由同一事务核心分别生成 `toolchain_smoke` 与 `full_game_release_candidate`。正式候选必须通过字体闭包、包内无完整字体引用、精确 release 资源闭包、双分包白名单、engine/game_data 并发请求与四路启动屏障、4 MiB 分块读取、DPR policy、各包与总包预算及 schema 5 原子报告校验。`resource_closure` 必须绑定 policy/tool/closure SHA-256、完整依赖扫描终态与审计计数；build identity 4 必须再绑定闭包、coordinator、实际双包字节权重、超时、首错优先、单次启动、有界时间线、字体、GF/Godot、工具与输入快照。微信 release 禁用 ICU，并由 Boot/Composition Root 在 GF 架构创建前调用唯一平台启动 Utility 注册随包 en/zh Translation。
+- **当前状态**：GF 来源与上游 CI 见 [vendor 锁文件](../.gf/vendor.lock.json)。本次更新改变了确定性摘要、存档版本和微信资源清单。发布前需验证当前构建的启动、玩家输入、长时运行、帧时、首反馈、峰值内存、音频、前后台恢复与重启存档。旧构建的模拟器结果仅供参考。
+- **工具链待办**：官方同名微信模板已更换，现有锁定值与下载内容不符。优先恢复项目锁定的模板。若单独升级模板，需复核引擎与加载器补丁、内存文件系统、启动协调和包体预算，再更新校验值。微信开发者工具 CLI 还需在验收机上验证。
+- **结果**：由 `tools/check_platform_readiness.ps1` 完成真实 Web release export；由同一事务核心分别生成 `toolchain_smoke` 与 `full_game_release_candidate`。正式候选必须通过字体闭包、包内无完整字体引用、精确 release 资源闭包、双分包白名单、engine/game_data 并发请求与四路启动屏障、4 MiB 分块读取、DPR policy、各包与总包预算及 schema 5 原子报告校验。`resource_closure` 必须绑定 policy/tool/closure SHA-256、完整依赖扫描终态与审计计数；build identity 5 必须再绑定闭包、coordinator、实际双包字节权重、超时、首错优先、单次启动、有界时间线、字体、GF/Godot、工具与输入快照。微信 release 禁用 ICU，并由 Boot/Composition Root 在 GF 架构创建前调用唯一平台启动 Utility 注册随包 en/zh Translation。
 - **边界**：静态配置扫描不得冒充成功产物；临时验证不得修改项目 release 输出或把生成物提交为规范。
-- **验收**：环境报告中的 `web_export.status` 为 `passed`、临时产物已清理；本轮微信候选以 schema 5 报告保存 build identity 4、资源闭包、CLI/skill、包体、字体与工具证据，并通过隔离产物验证。随后取得微信开发者工具以及 Android/iOS 真机的启动、玩家输入、长时运行、性能、内存、音频、前后台与重启存档终态后才能关闭本项；历史模拟器结果不得替代本轮签字。
+- **验收**：环境报告中的 `web_export.status` 为 `passed`、临时产物已清理；本轮微信候选以 schema 5 报告保存 build identity 5、资源闭包、CLI/skill、包体、字体与工具证据，并通过隔离产物验证。随后取得微信开发者工具以及 Android/iOS 真机的启动、玩家输入、长时运行、性能、内存、音频、前后台与重启存档终态后才能关闭本项；历史模拟器结果不得替代本轮签字。
 
 ## P1：目标设备证据
 

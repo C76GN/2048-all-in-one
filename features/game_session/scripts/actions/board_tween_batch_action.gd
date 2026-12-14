@@ -15,7 +15,7 @@ var _feedback_budget: GameFeedbackBudget
 
 func cancel() -> void:
 	_clear_tracked_tweens(true)
-	_emit_completed_once()
+	_confirm_cancelled()
 
 
 func pause() -> void:
@@ -32,11 +32,13 @@ func resume() -> void:
 
 func finish() -> void:
 	var tween_snapshot: Array[Tween] = _active_tweens.duplicate()
+	_clear_tracked_tweens(false)
 	for tween: Tween in tween_snapshot:
 		if _is_active_tween(tween):
 			var _still_running: bool = tween.custom_step(1_000_000.0)
-	_clear_tracked_tweens(true)
-	_emit_completed_once()
+			if tween.is_valid():
+				tween.kill()
+	_confirm_success()
 
 
 func get_wait_guard_node() -> Node:
@@ -56,9 +58,7 @@ func configure_tile_motion(
 
 # --- 受保护的辅助方法 ---
 
-func _wait_for_tweens(tweens: Array[Tween], guard_node: Node) -> Variant:
-	_clear_tracked_tweens(true)
-	_reset_completion_state()
+func _track_tweens(tweens: Array[Tween], guard_node: Node) -> void:
 	_wait_guard_node = guard_node
 
 	for tween: Tween in tweens:
@@ -70,8 +70,7 @@ func _wait_for_tweens(tweens: Array[Tween], guard_node: Node) -> Variant:
 
 	if _active_tweens.is_empty():
 		_wait_guard_node = null
-		return null
-	return _action_completed
+		_confirm_success()
 
 
 # --- 私有/辅助方法 ---
@@ -99,4 +98,4 @@ func _on_tracked_tween_finished(tween: Tween) -> void:
 	if not _active_tweens.is_empty():
 		return
 	_wait_guard_node = null
-	_emit_completed_once()
+	_confirm_success()

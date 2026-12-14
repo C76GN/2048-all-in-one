@@ -85,12 +85,20 @@ func test_mode_selection_keeps_960x540_two_pane_after_density_reduction() -> voi
 
 
 func test_mode_selection_uses_physical_safe_window_for_runtime_structure() -> void:
+	var logical: Rect2 = Rect2(0, 0, 1280, 720)
+	var mapping: Dictionary = GFWindowLayout.from_mapping(Rect2(0, 0, 960, 540), logical)
 	var physical_size: Vector2 = ModeSelection._resolve_physical_layout_size(
-		Vector2(1280.0, 720.0),
-		{
-			&"window_size": Vector2i(960, 540),
-			&"safe_area": Rect2i(Vector2i.ZERO, Vector2i(960, 540)),
-		}
+		logical.size,
+		{"ok": true, "visible": logical},
+		mapping
+	)
+	assert_true(
+		ModeSelection._resolve_physical_layout_size(
+			logical.size,
+			{"ok": true, "visible": Rect2(40, 20, 1200, 680)},
+			mapping
+		) == Vector2(900, 510),
+		"有安全边距时应把可见逻辑区域换算为物理像素。"
 	)
 	assert_true(
 		physical_size == Vector2(960.0, 540.0),
@@ -555,7 +563,7 @@ func test_empty_history_focus_survives_responsive_reparent() -> void:
 		_REPLAY_LIST_SCENE,
 	]:
 		var menu: BaseListMenu = list_scene.instantiate() as BaseListMenu
-		menu._viewport_utility = GFViewportUtility.new()
+		menu._viewport_utility = _TestWindowViewportUtility.new()
 		menu.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		add_child(menu)
 		await get_tree().process_frame
@@ -1050,7 +1058,7 @@ func _assert_history_list_empty_state(
 	dead_action_names: Array[StringName]
 ) -> void:
 	var menu: BaseListMenu = scene.instantiate() as BaseListMenu
-	menu._viewport_utility = GFViewportUtility.new()
+	menu._viewport_utility = _TestWindowViewportUtility.new()
 	add_child(menu)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1123,8 +1131,8 @@ func _make_mode_selection_layout_probe(
 		menu._columns_container,
 		&"ModeSelectionTestScroll"
 	)
-	menu.viewport_probe = _PhysicalViewportUtility.new(physical_size)
-	menu._viewport_utility = menu.viewport_probe
+	menu.physical_size = physical_size
+	menu._viewport_utility = _TestWindowViewportUtility.new()
 	menu._pagination_container.visible = false
 	menu._start_game_button.disabled = false
 	for _slot_index: int in range(6):
@@ -1136,35 +1144,32 @@ func _make_mode_selection_layout_probe(
 
 # --- 内部类 ---
 
+## Headless 没有系统可用屏幕，固定窗口采样，仍由 GF 换算并应用边距。
+class _TestWindowViewportUtility extends GFViewportUtility:
+	## @param window: 提供测试场景的逻辑可见区。
+	## @param _sampler: 保留 GF 接口签名，测试直接提供固定的物理采样。
+	func get_window_safe_areas(window: Window, _sampler: Callable = Callable()) -> Dictionary:
+		var surface: Rect2i = Rect2i(Vector2i.ZERO, Vector2i(960, 540))
+		return calculate_window_safe_areas(
+			{"surface": surface, "visible": surface},
+			Rect2(surface),
+			window.get_visible_rect()
+		)
+
+
 class _ModeSelectionLayoutProbe extends ModeSelection:
-	var viewport_probe: GFViewportUtility = null
+	var physical_size: Vector2i
 
 
 	func _ready() -> void:
 		pass
 
 
-class _PhysicalViewportUtility extends GFViewportUtility:
-	var physical_size: Vector2i
-
-
-	func _init(p_physical_size: Vector2i) -> void:
-		physical_size = p_physical_size
-
-
-	## 返回测试声明的物理窗口与安全区，同时复用 GF 的逻辑边距换算。
-	## @param viewport: 用于换算逻辑边距的目标 Viewport。
-	## @param extra_margins: 页面声明的附加逻辑边距。
-	func get_display_safe_area_margins(
-		viewport: Viewport = null,
-		extra_margins: Dictionary = {}
-	) -> Dictionary:
-		var logical_size: Vector2 = Vector2(physical_size)
-		if is_instance_valid(viewport):
-			logical_size = viewport.get_visible_rect().size
-		return calculate_safe_area_margins(
-			Rect2i(Vector2i.ZERO, physical_size),
-			physical_size,
-			logical_size,
-			extra_margins
+	func _get_layout_reference_size() -> Vector2:
+		var logical: Rect2 = Rect2(Vector2.ZERO, size)
+		var content: Rect2 = Rect2(Vector2.ZERO, Vector2(physical_size))
+		return _resolve_physical_layout_size(
+			size,
+			{"ok": true, "visible": logical},
+			GFWindowLayout.from_mapping(content, logical)
 		)

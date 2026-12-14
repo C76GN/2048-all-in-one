@@ -109,7 +109,6 @@ var _hint_result_panel: PanelContainer
 var _hint_result_label: RichTextLabel
 var _hint_snapshot_id: String = ""
 var _hint_work_task: GFBackgroundWorkTask
-var _hint_cancel_token: GFCancellationToken
 var _hint_generation: int = 0
 var _accessibility_subtitle_panel: PanelContainer
 var _accessibility_subtitle_label: Label
@@ -240,7 +239,7 @@ func _exit_tree() -> void:
 	_accessibility_subtitle_serial += 1
 	_kill_notification_motion(true)
 	_hide_accessibility_subtitle()
-	_cancel_hint_query(&"hud_exited")
+	_cancel_hint_query()
 	_hide_hint_result()
 	if is_instance_valid(_hud_action_pulse):
 		_hud_action_pulse.dispose()
@@ -1344,7 +1343,7 @@ func _update_details_toggle_button() -> void:
 
 func _run_hint_query() -> void:
 	_hide_hint_result()
-	_cancel_hint_query(&"superseded")
+	_cancel_hint_query()
 	if (
 		not is_instance_valid(_grid_model)
 		or not is_instance_valid(_determinism_utility)
@@ -1361,17 +1360,21 @@ func _run_hint_query() -> void:
 
 	_hint_generation += 1
 	var generation: int = _hint_generation
-	_hint_cancel_token = DeterministicHintWorker.create_cancellation_token()
-	var worker: RefCounted = DeterministicHintWorker.new()
+	var capture: Dictionary = GFDataSnapshot.capture({
+		&"board_snapshot": board_snapshot,
+		&"snapshot_id": snapshot_id,
+		&"generation": generation,
+		&"max_steps": _HINT_MAX_STEPS,
+	})
+	var input_value: Variant = capture.get("snapshot")
+	if not GFVariantData.get_option_bool(capture, "ok") or not input_value is GFDataSnapshot:
+		_show_hint_unavailable()
+		return
+	var input_snapshot: GFDataSnapshot = input_value
+	var worker: DeterministicHintWorker = DeterministicHintWorker.new()
 	var task: GFBackgroundWorkTask = _background_work.submit_cpu_work(
-		Callable(worker, "run"),
-		{
-			&"board_snapshot": board_snapshot,
-			&"snapshot_id": snapshot_id,
-			&"generation": generation,
-			&"max_steps": _HINT_MAX_STEPS,
-			&"cancel_token": _hint_cancel_token,
-		},
+		worker.run,
+		input_snapshot,
 		Callable(self, "_apply_hint_work"),
 		{
 			&"id": StringName(
@@ -1383,11 +1386,10 @@ func _run_hint_query() -> void:
 				&"operation": "deterministic_game_hint",
 				&"generation": generation,
 			},
-			&"allow_object_payloads": true,
+			&"pass_cancellation_context": true,
 		}
 	)
 	if task == null or task.status == GFBackgroundWorkTask.Status.FAILED:
-		_hint_cancel_token = null
 		_show_hint_unavailable()
 		return
 	_hint_work_task = task
@@ -1397,7 +1399,6 @@ func _apply_hint_work(task: GFBackgroundWorkTask) -> bool:
 	if task == null or task != _hint_work_task:
 		return true
 	_hint_work_task = null
-	_hint_cancel_token = null
 	var payload: Dictionary = GFVariantData.as_dictionary(task.result)
 	task.result = null
 	var generation: int = GFVariantData.get_option_int(payload, &"generation")
@@ -1450,16 +1451,10 @@ func _hide_hint_result() -> void:
 		_hint_result_panel.visible = false
 
 
-func _cancel_hint_query(reason: StringName) -> void:
+func _cancel_hint_query() -> void:
 	_hint_generation += 1
 	var task: GFBackgroundWorkTask = _hint_work_task
 	_hint_work_task = null
-	if _hint_cancel_token != null:
-		var _token_cancelled: bool = DeterministicHintWorker.request_cancellation(
-			_hint_cancel_token,
-			reason
-		)
-		_hint_cancel_token = null
 	if (
 		task != null
 		and not task.is_finished()
@@ -1790,7 +1785,7 @@ func _play_delayed_score_change_feedback() -> void:
 # --- 信号处理函数 ---
 
 func _on_hud_update_requested(_p: Variant = null) -> void:
-	_cancel_hint_query(&"hud_state_changed")
+	_cancel_hint_query()
 	_hide_hint_result()
 	_mark_dirty()
 
@@ -1800,7 +1795,7 @@ func _on_hint_requested(_payload: Variant = null) -> void:
 
 
 func _on_hint_invalidated(_payload: Variant = null) -> void:
-	_cancel_hint_query(&"snapshot_changed")
+	_cancel_hint_query()
 	_hide_hint_result()
 	_refresh_board_info()
 
@@ -1814,7 +1809,7 @@ func _on_score_changed(old_value: int, new_value: int) -> void:
 	)
 
 func _on_move_count_changed(_old_value: int, _new_value: int) -> void:
-	_cancel_hint_query(&"move_count_changed")
+	_cancel_hint_query()
 	_hide_hint_result()
 	_pulse_control(_move_count_value_label)
 	_mark_dirty()

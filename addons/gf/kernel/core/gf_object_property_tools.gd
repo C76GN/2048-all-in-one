@@ -268,6 +268,14 @@ static func write_property(
 	var old_value: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(preparation, "old_value")
 	var value_to_write: Variant = _GF_VARIANT_ACCESS_SCRIPT.get_option_value(preparation, "new_value")
 	object.set_indexed(property_path, value_to_write)
+	if not is_instance_valid(object):
+		return _make_write_result(
+			false,
+			"Target released during property write",
+			root_property,
+			old_value,
+			null
+		)
 	var applied_value: Variant = object.get_indexed(property_path)
 	if not _GF_VARIANT_ACCESS_SCRIPT.values_equal(applied_value, value_to_write):
 		return _make_write_result(
@@ -530,7 +538,7 @@ static func object_to_dictionary(object: Object, options: Dictionary = {}) -> Di
 		if property_value == null and not include_null:
 			continue
 		if copy_values:
-			property_value = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
+			property_value = _GF_VARIANT_ACCESS_SCRIPT.duplicate_graph(
 				property_value,
 				true,
 				duplicate_resources
@@ -645,7 +653,7 @@ static func apply_dictionary(
 
 		var value_to_write: Variant = values[key]
 		if copy_values:
-			value_to_write = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
+			value_to_write = _GF_VARIANT_ACCESS_SCRIPT.duplicate_graph(
 				value_to_write,
 				true,
 				duplicate_resources

@@ -202,29 +202,11 @@ const _BACKEND_REQUEST_SNAPSHOT_MAX_BYTES: int = 64 * 1024 * 1024
 ## [br]
 const _BACKEND_REQUEST_SNAPSHOT_MAX_PACKED_ELEMENTS: int = 16 * 1024 * 1024
 
-## 限制注册的音频 bank 数量。
-## [br]
-## @api private
-## [br]
-const _AUDIO_BANK_MAX_REGISTERED_COUNT: int = 1024
-
-## 限制被 mount 栈保留的 bank 数量。
-## [br]
-## @api private
-## [br]
-const _AUDIO_BANK_MAX_RETAINED_MOUNT_COUNT: int = 1024
-
 ## 限制单次 bank 候选选择的条目数量。
 ## [br]
 ## @api private
 ## [br]
 const _AUDIO_BANK_MAX_CANDIDATE_COUNT: int = 1024
-
-## 限制 bank 标识文本长度。
-## [br]
-## @api private
-## [br]
-const _AUDIO_BANK_MAX_IDENTIFIER_CHARACTERS: int = 1024
 
 ## 限制 bank 回退分隔符文本长度。
 ## [br]
@@ -622,35 +604,10 @@ var _ambient_tween_refs: Dictionary = {}
 ## [br]
 var _audio_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
-## 按 bank ID 保存已注册音频集合。
+## 该工具实例持有的音频库和挂载所有权。
 ## [br]
 ## @api private
-## [br]
-var _audio_banks: Dictionary = {}
-
-## 保存 mount 前各 bank ID 对应的基础注册值。
-## [br]
-## @api private
-## [br]
-var _audio_bank_base_values: Dictionary = {}
-
-## 按 bank ID 保存覆盖挂载栈。
-## [br]
-## @api private
-## [br]
-var _audio_bank_mount_stacks: Dictionary = {}
-
-## 下一个 audio bank mount token。
-## [br]
-## @api private
-## [br]
-var _audio_bank_mount_token: int = 0
-
-## 当前 mount 栈保留的 bank 总数。
-## [br]
-## @api private
-## [br]
-var _audio_bank_retained_mount_count: int = 0
+var _bank_registry: GFAudioBankRegistry = GFAudioBankRegistry.new()
 
 ## 当前配置的可选音频 backend。
 ## [br]
@@ -763,10 +720,7 @@ func init() -> void:
 	_ambient_sessions.clear()
 	_ambient_tween_refs.clear()
 	_audio_rng.randomize()
-	_audio_banks.clear()
-	_audio_bank_base_values.clear()
-	_audio_bank_mount_stacks.clear()
-	_audio_bank_retained_mount_count = 0
+	_bank_registry.clear()
 	_clear_mix_control_tweens()
 	_bus_generation_counter += 1
 	_bus_transaction_generations.clear()
@@ -1644,29 +1598,19 @@ func clear_bgm_history() -> void:
 	_bgm_history = PackedStringArray()
 
 
-## 注册一个全局音频集合，供事件式播放接口使用。
+## 注册供事件式播放使用的音频集合。替换完成后才释放旧集合。Utility 销毁期间忽略注册。
 ## [br]
 ## @api public
+## [br]
+## @since 1.30.0
 ## [br]
 ## @param bank_id: 音频集合标识。
 ## [br]
 ## @param bank: 音频集合。
 func register_audio_bank(bank_id: StringName, bank: GFAudioBank) -> void:
-	if not _is_audio_bank_identifier_valid(bank_id):
-		push_error("[GFAudioUtility][audio_utility.register_bank_id_invalid] Cannot register_audio_bank: bank_id is invalid or exceeds the limit.")
+	if _audio_dispose_deferred or _audio_dispose_in_progress:
 		return
-	if (
-		bank != null
-		and not _audio_banks.has(bank_id)
-		and _audio_banks.size() >= _AUDIO_BANK_MAX_REGISTERED_COUNT
-	):
-		push_error("[GFAudioUtility][audio_utility.register_bank_capacity_limit] Cannot register_audio_bank: registry capacity limit reached.")
-		return
-	_clear_audio_bank_mount_state(bank_id)
-	if bank == null:
-		_erase_dictionary_key(_audio_banks, bank_id)
-		return
-	_audio_banks[bank_id] = bank
+	_bank_registry.register_bank(bank_id, bank)
 
 
 ## 移除一个全局音频集合。
@@ -1675,25 +1619,23 @@ func register_audio_bank(bank_id: StringName, bank: GFAudioBank) -> void:
 ## [br]
 ## @param bank_id: 音频集合标识。
 func unregister_audio_bank(bank_id: StringName) -> void:
-	if not _is_audio_bank_identifier_valid(bank_id):
-		return
-	_clear_audio_bank_mount_state(bank_id)
-	_erase_dictionary_key(_audio_banks, bank_id)
+	_bank_registry.unregister_bank(bank_id)
 
 
-## 清空全局音频集合注册表。
+## 清空当前音频集合及其挂载。释放旧集合的回调可以重新注册或挂载。
 ## [br]
 ## @api public
+## [br]
+## @since 1.30.0
 func clear_audio_banks() -> void:
-	_audio_bank_base_values.clear()
-	_audio_bank_mount_stacks.clear()
-	_audio_banks.clear()
-	_audio_bank_retained_mount_count = 0
+	_bank_registry.clear()
 
 
 ## 挂载一个临时音频集合，并返回用于卸载的挂载令牌。
 ## [br]
 ## @api public
+## [br]
+## @since 3.7.0
 ## [br]
 ## @param bank_id: 音频集合标识。
 ## [br]
@@ -1701,45 +1643,19 @@ func clear_audio_banks() -> void:
 ## [br]
 ## @param restore_previous_bank: 卸载顶层挂载时是否恢复同 ID 的上一层音频集合。
 ## [br]
-## @return: 挂载令牌；失败时返回 0。
+## @return: 挂载成功返回可用于卸载的令牌，容量不足、参数无效或 Utility 正在销毁时返回 0。
 func mount_audio_bank(
 	bank_id: StringName,
 	bank: GFAudioBank,
 	restore_previous_bank: bool = true
 ) -> int:
-	if not _is_audio_bank_identifier_valid(bank_id):
-		push_error("[GFAudioUtility][audio_utility.mount_bank_id_invalid] Cannot mount_audio_bank: bank_id is invalid or exceeds the limit.")
+	if _audio_dispose_deferred or _audio_dispose_in_progress:
 		return 0
-	if bank == null:
-		push_error("[GFAudioUtility][audio_utility.mount_bank_null] Cannot mount_audio_bank: bank is null.")
-		return 0
-	if (not _audio_banks.has(bank_id) and _audio_banks.size() >= _AUDIO_BANK_MAX_REGISTERED_COUNT):
-		push_error("[GFAudioUtility][audio_utility.mount_bank_capacity_limit] Cannot mount_audio_bank: registry capacity limit reached.")
-		return 0
-	if _audio_bank_retained_mount_count >= _AUDIO_BANK_MAX_RETAINED_MOUNT_COUNT:
-		push_error("[GFAudioUtility][audio_utility.mount_reservation_limit] Cannot mount_audio_bank: mount reservation capacity limit reached.")
-		return 0
-
-	if not _audio_bank_mount_stacks.has(bank_id):
-		if _audio_banks.has(bank_id):
-			_audio_bank_base_values[bank_id] = _audio_banks[bank_id]
-		var new_stack: Array[Dictionary] = []
-		_audio_bank_mount_stacks[bank_id] = new_stack
-
-	_audio_bank_mount_token += 1
-	var token: int = _audio_bank_mount_token
-	var stack: Array = _get_audio_bank_mount_stack(bank_id)
-	_append_array_item(
-		stack,
-		{
-			"token": token,
-			"bank": bank,
-			"restore_previous_bank": restore_previous_bank,
-		}
+	return _bank_registry.mount(
+		bank_id,
+		bank,
+		restore_previous_bank
 	)
-	_audio_bank_retained_mount_count += 1
-	_audio_banks[bank_id] = bank
-	return token
 
 
 ## 卸载由 mount_audio_bank() 创建的临时音频集合。
@@ -1752,42 +1668,7 @@ func mount_audio_bank(
 ## [br]
 ## @return: 找到并卸载对应挂载时返回 true。
 func unmount_audio_bank(bank_id: StringName, mount_token: int) -> bool:
-	if not _is_audio_bank_identifier_valid(bank_id) or mount_token <= 0:
-		return false
-	if not _audio_bank_mount_stacks.has(bank_id):
-		return false
-
-	var stack: Array = _get_audio_bank_mount_stack(bank_id)
-	var remove_index: int = -1
-	for index: int in range(
-		stack.size() - 1,
-		-1,
-		-1
-	):
-		var entry: Dictionary = GFVariantData.as_dictionary(stack[index])
-		if _get_mount_entry_token(entry) == mount_token:
-			remove_index = index
-			break
-	if remove_index == -1:
-		return false
-
-	var removed_entry: Dictionary = GFVariantData.as_dictionary(stack[remove_index])
-	var was_top: bool = remove_index == stack.size() - 1
-	stack.remove_at(remove_index)
-	_audio_bank_retained_mount_count = maxi(
-		_audio_bank_retained_mount_count - 1,
-		0
-	)
-	if was_top:
-		_restore_audio_bank_after_unmount(
-			bank_id,
-			stack,
-			_get_mount_entry_restore_previous(removed_entry)
-		)
-	if stack.is_empty():
-		_erase_dictionary_key(_audio_bank_mount_stacks, bank_id)
-		_erase_dictionary_key(_audio_bank_base_values, bank_id)
-	return true
+	return _bank_registry.unmount(bank_id, mount_token)
 
 
 ## 获取全局音频集合。
@@ -1798,9 +1679,7 @@ func unmount_audio_bank(bank_id: StringName, mount_token: int) -> bool:
 ## [br]
 ## @return: 音频集合；不存在时返回 null。
 func get_audio_bank(bank_id: StringName) -> GFAudioBank:
-	if not _is_audio_bank_identifier_valid(bank_id):
-		return null
-	return _get_audio_bank_by_id(bank_id)
+	return _bank_registry.get_bank(bank_id)
 
 
 ## 设置可插拔音频后端。传入 null 时恢复默认 Godot 播放路径；替换前会停止旧后端通道，
@@ -2565,9 +2444,11 @@ func play_sfx(path: String) -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 1.32.0
+## [br]
 ## @param path: 音频资源的路径。
 ## [br]
-## @return: 控制句柄；路径为空时返回 null。
+## @return: 本次 SFX 句柄。路径为空时返回 null，启动失败的句柄可查询 get_start_error()。
 func play_sfx_handle(path: String) -> GFAudioEmitterHandle:
 	if _is_backend_dispatch_in_progress():
 		return null
@@ -2630,9 +2511,11 @@ func play_sfx_clip(clip: GFAudioClip) -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 1.32.0
+## [br]
 ## @param clip: 音频片段配置。
 ## [br]
-## @return: 控制句柄；片段无播放来源时返回 null。
+## @return: 本次 SFX 句柄。片段无播放来源时返回 null，启动失败的句柄可查询 get_start_error()。
 func play_sfx_clip_handle(clip: GFAudioClip) -> GFAudioEmitterHandle:
 	return _play_sfx_clip_handle_for_channel(clip, &"sfx")
 
@@ -2652,11 +2535,13 @@ func play_sfx_from_bank(bank: GFAudioBank, clip_id: StringName) -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 1.32.0
+## [br]
 ## @param bank: 音频集合。
 ## [br]
 ## @param clip_id: 片段标识。
 ## [br]
-## @return: 控制句柄；无法播放时返回 null。
+## @return: 找不到可播放来源时返回 null。已创建的句柄可通过 get_start_error() 查询该次启动的拒绝原因。
 func play_sfx_from_bank_handle(bank: GFAudioBank, clip_id: StringName) -> GFAudioEmitterHandle:
 	if bank == null:
 		return null
@@ -2679,11 +2564,13 @@ func play_sfx_event(event_id: StringName, bank_id: StringName = &"") -> void:
 ## [br]
 ## @api public
 ## [br]
+## @since 1.32.0
+## [br]
 ## @param event_id: 音频事件标识。
 ## [br]
 ## @param bank_id: 音频集合标识；为空时搜索全部注册集合。
 ## [br]
-## @return: 控制句柄；无法播放时返回 null。
+## @return: 找不到可播放来源时返回 null。已创建的句柄可通过 get_start_error() 查询该次启动的拒绝原因。
 func play_sfx_event_handle(event_id: StringName, bank_id: StringName = &"") -> GFAudioEmitterHandle:
 	return play_sfx_clip_handle(_get_registered_clip(event_id, bank_id))
 
@@ -3666,7 +3553,7 @@ func get_debug_snapshot() -> Dictionary:
 		"cached_ambient_player_count": _ambient_players.size(),
 		"idle_ambient_player_count": _ambient_idle_channels.size(),
 		"max_idle_ambient_players": max_idle_ambient_players,
-		"audio_bank_count": _audio_banks.size(),
+		"audio_bank_count": _bank_registry.size(),
 		"ducked_bus_count": _duck_bus_states.size(),
 		"active_mix_tween_count": _bus_volume_tween_refs.size() + _bus_effect_tween_refs.size(),
 	}
@@ -3787,10 +3674,7 @@ func _dispose_audio_now() -> void:
 		_bgm_fade_player.queue_free()
 	_bgm_fade_player = null
 	_root = null
-	_audio_banks.clear()
-	_audio_bank_base_values.clear()
-	_audio_bank_mount_stacks.clear()
-	_audio_bank_retained_mount_count = 0
+	_bank_registry.clear()
 	_bgm_sessions.clear()
 	_bgm_current_session_id = 0
 	_bgm_incoming_session_id = 0
@@ -3838,14 +3722,19 @@ func _play_sfx_clip_handle_for_channel(clip: GFAudioClip, rejection_channel: Str
 		return null
 	if clip == null or not clip.has_source():
 		return null
+	var handle: GFAudioEmitterHandle = GFAudioEmitterHandle.new()
 	var playback_region: GFAudioPlaybackRegion = _snapshot_playback_region(clip.playback_region)
-	if not _validate_playback_region_request(playback_region, rejection_channel):
-		return null
+	if not _validate_playback_region_request(
+		playback_region,
+		rejection_channel,
+		handle
+	):
+		return handle
 	var request_clip: GFAudioClip = _snapshot_audio_clip(clip, playback_region)
 	if request_clip == null:
-		return null
+		handle.reject_start(&"clip_snapshot_unavailable")
+		return handle
 
-	var handle: GFAudioEmitterHandle = GFAudioEmitterHandle.new()
 	var request_serial: int = _sfx_lifecycle_serial
 	var bus_name: String = request_clip.resolve_bus(SFX_BUS_NAME)
 	var volume_db: float = _finite_or_default(request_clip.volume_db, 0.0)
@@ -3860,17 +3749,13 @@ func _play_sfx_clip_handle_for_channel(clip: GFAudioClip, rejection_channel: Str
 	}
 	if playback_region != null:
 		backend_options["playback_region"] = playback_region.duplicate_region()
-	var backend_result: Dictionary = _try_backend_play_sfx_clip(
+	var backend_handle: GFAudioEmitterHandle = _try_backend_play_sfx_clip(
 		request_clip,
 		backend_options,
-		rejection_channel
+		rejection_channel,
+		handle
 	)
-	if GFVariantData.get_option_bool(backend_result, "rejected"):
-		handle.stop(0.0)
-		return handle
-	var backend_handle_value: Variant = GFVariantData.get_option_value(backend_result, "handle")
-	if backend_handle_value is GFAudioEmitterHandle:
-		var backend_handle: GFAudioEmitterHandle = backend_handle_value
+	if backend_handle != null:
 		return backend_handle
 
 	if request_clip.stream != null:
@@ -5527,14 +5412,22 @@ func _seed_backend_snapshot_resource(
 ## [br]
 ## @api private
 ## [br]
-func _validate_playback_region_request(region: GFAudioPlaybackRegion, channel: StringName) -> bool:
+func _validate_playback_region_request(
+	region: GFAudioPlaybackRegion,
+	channel: StringName,
+	handle: GFAudioEmitterHandle = null
+) -> bool:
 	if region == null:
 		return true
 	var result: GFAudioPlaybackRegionResult = region.validate()
 	if result != null and result.is_success():
 		_apply_validated_playback_region(region, result)
 		return true
-	_reject_playback_region(channel, result)
+	_reject_playback_region(
+		channel,
+		result,
+		handle
+	)
 	return false
 
 
@@ -5545,7 +5438,8 @@ func _validate_playback_region_request(region: GFAudioPlaybackRegion, channel: S
 func _prepare_playback_region_stream(
 	stream: AudioStream,
 	region: GFAudioPlaybackRegion,
-	channel: StringName
+	channel: StringName,
+	handle: GFAudioEmitterHandle = null
 ) -> GFAudioPlaybackRegionResult:
 	if region == null:
 		return null
@@ -5559,7 +5453,11 @@ func _prepare_playback_region_stream(
 	var rejected_result: GFAudioPlaybackRegionResult = result
 	if result == null or result.is_success():
 		rejected_result = GFAudioPlaybackRegionResult.unsupported(&"local_result_not_prepared", "Local playback region preparation did not return a private stream.")
-	_reject_playback_region(channel, rejected_result)
+	_reject_playback_region(
+		channel,
+		rejected_result,
+		handle
+	)
 	return rejected_result
 
 
@@ -5606,7 +5504,11 @@ func _build_local_playback_execution_plan(
 ## [br]
 ## @api private
 ## [br]
-func _reject_playback_region(channel: StringName, result: GFAudioPlaybackRegionResult) -> void:
+func _reject_playback_region(
+	channel: StringName,
+	result: GFAudioPlaybackRegionResult,
+	handle: GFAudioEmitterHandle = null
+) -> void:
 	var status: int = GFAudioPlaybackRegionResult.Status.INVALID
 	var reason: StringName = &"invalid_result"
 	if result != null:
@@ -5617,6 +5519,8 @@ func _reject_playback_region(channel: StringName, result: GFAudioPlaybackRegionR
 		"status": String(GFAudioPlaybackRegionResult.status_to_string(status)),
 		"reason": String(reason),
 	}
+	if handle != null:
+		handle.reject_start(reason)
 	playback_region_rejected.emit(channel, reason)
 
 
@@ -5756,67 +5660,6 @@ func _playback_region_diagnostic_channel(channel: StringName) -> StringName:
 	return &"custom"
 
 
-## 读取指定音频库的挂载栈。
-## [br]
-## @api private
-## [br]
-func _get_audio_bank_mount_stack(bank_id: StringName) -> Array:
-	return GFVariantData.as_array(
-		GFVariantData.get_option_value(
-			_audio_bank_mount_stacks,
-			bank_id,
-			[]
-		)
-	)
-
-
-## 清理指定音频库的挂载栈与关联状态。
-## [br]
-## @api private
-## [br]
-func _clear_audio_bank_mount_state(bank_id: StringName) -> void:
-	if _audio_bank_mount_stacks.has(bank_id):
-		var stack: Array = _get_audio_bank_mount_stack(bank_id)
-		_audio_bank_retained_mount_count = maxi(
-			_audio_bank_retained_mount_count - stack.size(),
-			0
-		)
-	_erase_dictionary_key(_audio_bank_base_values, bank_id)
-	_erase_dictionary_key(_audio_bank_mount_stacks, bank_id)
-
-
-## 读取挂载记录中的 token。
-## [br]
-## @api private
-## [br]
-func _get_mount_entry_token(entry: Dictionary) -> int:
-	return GFVariantData.get_option_int(
-		entry,
-		"token",
-		0
-	)
-
-
-## 读取挂载记录是否需要恢复先前的音频库。
-## [br]
-## @api private
-## [br]
-func _get_mount_entry_restore_previous(entry: Dictionary) -> bool:
-	return GFVariantData.get_option_bool(
-		entry,
-		"restore_previous_bank",
-		true
-	)
-
-
-## 按 ID 读取已注册的音频库。
-## [br]
-## @api private
-## [br]
-func _get_audio_bank_by_id(bank_id: StringName) -> GFAudioBank:
-	return _get_audio_bank_value(GFVariantData.get_option_value(_audio_banks, bank_id))
-
-
 ## 读取环境音播放器。
 ## [br]
 ## @api private
@@ -5882,16 +5725,6 @@ func _get_packed_string_array_value(value: Variant) -> PackedStringArray:
 ## [br]
 func _get_audio_stream_value(value: Variant) -> AudioStream:
 	if value is AudioStream:
-		return value
-	return null
-
-
-## 仅当 Variant 值为 GFAudioBank 时返回该音频库。
-## [br]
-## @api private
-## [br]
-func _get_audio_bank_value(value: Variant) -> GFAudioBank:
-	if value is GFAudioBank:
 		return value
 	return null
 
@@ -7266,32 +7099,6 @@ func _is_string_name_lexically_before(left: StringName, right: StringName) -> bo
 	return String(left) < String(right)
 
 
-## 音频库卸载后依据挂载栈恢复先前选中的库。
-## [br]
-## @api private
-## [br]
-func _restore_audio_bank_after_unmount(
-	bank_id: StringName,
-	stack: Array,
-	restore_previous_bank: bool
-) -> void:
-	if not restore_previous_bank:
-		_erase_dictionary_key(_audio_banks, bank_id)
-		return
-	if not stack.is_empty():
-		var top_entry: Dictionary = GFVariantData.as_dictionary(stack[stack.size() - 1])
-		var top_bank: GFAudioBank = _get_audio_bank_value(GFVariantData.get_option_value(top_entry, "bank"))
-		if top_bank != null:
-			_audio_banks[bank_id] = top_bank
-			return
-	if _audio_bank_base_values.has(bank_id):
-		var base_bank: GFAudioBank = _get_audio_bank_value(_audio_bank_base_values[bank_id])
-		if base_bank != null:
-			_audio_banks[bank_id] = base_bank
-			return
-	_erase_dictionary_key(_audio_banks, bank_id)
-
-
 ## 尝试将 BGM 路径播放请求派发给当前 backend。
 ## [br]
 ## @api private
@@ -7843,25 +7650,25 @@ func _try_backend_play_sfx_path(path: String, options: Dictionary) -> GFAudioEmi
 func _try_backend_play_sfx_clip(
 	clip: GFAudioClip,
 	options: Dictionary,
-	rejection_channel: StringName = &"sfx"
-) -> Dictionary:
-	var outcome: Dictionary = { "handle": null, "rejected": false, }
+	rejection_channel: StringName,
+	handle: GFAudioEmitterHandle
+) -> GFAudioEmitterHandle:
 	var expected_backend: GFAudioBackend = _audio_backend
 	var expected_lifecycle_serial: int = _sfx_lifecycle_serial
 	if expected_backend == null:
-		return outcome
+		return null
 	var probe_clip: GFAudioClip = _snapshot_audio_clip(
 		clip,
 		clip.playback_region,
 		true
 	)
 	if probe_clip == null:
-		outcome["rejected"] = true
-		return outcome
+		handle.reject_start(&"backend_snapshot_unavailable")
+		return handle
 	var probe_options_result: Dictionary = _try_snapshot_audio_options(options)
 	if not _backend_request_snapshot_succeeded(probe_options_result):
-		outcome["rejected"] = true
-		return outcome
+		handle.reject_start(&"backend_snapshot_unavailable")
+		return handle
 	var can_handle_result: Dictionary = _dispatch_backend_call(
 		&"can_handle_clip",
 		[
@@ -7876,7 +7683,7 @@ func _try_backend_play_sfx_clip(
 		or _audio_backend != expected_backend
 		or _sfx_lifecycle_serial != expected_lifecycle_serial
 	):
-		return outcome
+		return null
 	var region_result: GFAudioPlaybackRegionResult = _evaluate_backend_playback_region(
 		expected_backend,
 		clip,
@@ -7884,35 +7691,37 @@ func _try_backend_play_sfx_clip(
 		options
 	)
 	if _audio_backend != expected_backend or _sfx_lifecycle_serial != expected_lifecycle_serial:
-		return outcome
+		return null
 	if region_result != null:
 		if region_result.status == GFAudioPlaybackRegionResult.Status.INVALID:
-			_reject_playback_region(rejection_channel, region_result)
-			outcome["rejected"] = true
-			return outcome
+			_reject_playback_region(
+				rejection_channel,
+				region_result,
+				handle
+			)
+			return handle
 		if not region_result.is_success():
-			return outcome
+			return null
 	var execution_clip: GFAudioClip = _snapshot_audio_clip(
 		clip,
 		clip.playback_region,
 		true
 	)
 	if execution_clip == null:
-		outcome["rejected"] = true
-		return outcome
+		handle.reject_start(&"backend_snapshot_unavailable")
+		return handle
 	var execution_options_result: Dictionary = _try_snapshot_audio_options(options)
 	if not _backend_request_snapshot_succeeded(execution_options_result):
-		outcome["rejected"] = true
-		return outcome
+		handle.reject_start(&"backend_snapshot_unavailable")
+		return handle
 	var play_result: Dictionary = _dispatch_backend_call(
 		&"play_sfx_clip",
 		[execution_clip, _get_backend_request_snapshot_dictionary(execution_options_result),],
 		expected_backend
 	)
 	if (_audio_backend != expected_backend or _sfx_lifecycle_serial != expected_lifecycle_serial):
-		return outcome
-	outcome["handle"] = _backend_dispatch_handle(play_result)
-	return outcome
+		return null
+	return _backend_dispatch_handle(play_result)
 
 
 ## 尝试将空间 SFX 片段请求派发给当前 backend。
@@ -8152,25 +7961,15 @@ func _get_node_option(options: Dictionary, key: Variant) -> Node:
 ## @api private
 ## [br]
 func _get_registered_clip(event_id: StringName, bank_id: StringName = &"") -> GFAudioClip:
-	if not _is_audio_bank_identifier_valid(event_id):
+	if not GFAudioBankRegistry.is_valid_identifier(event_id):
 		return null
 	if bank_id != &"":
-		if not _is_audio_bank_identifier_valid(bank_id):
+		if not GFAudioBankRegistry.is_valid_identifier(bank_id):
 			return null
 		var bank: GFAudioBank = get_audio_bank(bank_id)
 		return (_resolve_bounded_audio_bank_clip(bank, event_id) if bank != null else null)
-	if _audio_banks.size() > _AUDIO_BANK_MAX_REGISTERED_COUNT:
-		return null
-
-	var bank_ids: PackedStringArray = PackedStringArray()
-	for key: Variant in _audio_banks.keys():
-		var key_text: String = GFVariantData.to_text(key)
-		if not _is_audio_bank_identifier_text_valid(key_text):
-			return null
-		_append_packed_string(bank_ids, key_text)
-	bank_ids.sort()
-	for key_text: String in bank_ids:
-		var bank: GFAudioBank = _get_audio_bank_by_id(StringName(key_text))
+	for key_text: String in _bank_registry.get_sorted_ids():
+		var bank: GFAudioBank = _bank_registry.get_bank(StringName(key_text))
 		if bank == null:
 			continue
 		var clip: GFAudioClip = _resolve_bounded_audio_bank_clip(bank, event_id)
@@ -8184,7 +7983,7 @@ func _get_registered_clip(event_id: StringName, bank_id: StringName = &"") -> GF
 ## @api private
 ## [br]
 func _resolve_bounded_audio_bank_clip(bank: GFAudioBank, clip_id: StringName) -> GFAudioClip:
-	if bank == null or not _is_audio_bank_identifier_valid(clip_id):
+	if bank == null or not GFAudioBankRegistry.is_valid_identifier(clip_id):
 		return null
 	var separator: String = bank.fallback_separator
 	if separator.length() > _AUDIO_BANK_MAX_SEPARATOR_CHARACTERS:
@@ -8197,7 +7996,7 @@ func _resolve_bounded_audio_bank_clip(bank: GFAudioBank, clip_id: StringName) ->
 		return null
 
 	var fallback_components: PackedStringArray = current_id.split(separator, false)
-	if (fallback_components.size() <= 1 or fallback_components.size() > _AUDIO_BANK_MAX_IDENTIFIER_CHARACTERS):
+	if (fallback_components.size() <= 1 or fallback_components.size() > GFAudioBankRegistry.MAX_IDENTIFIER_CHARACTERS):
 		return null
 	var fallback_step_count: int = mini(
 		fallback_components.size() - 1,
@@ -8257,22 +8056,6 @@ func _select_bounded_audio_bank_clip(bank: GFAudioBank, clip_id: StringName) -> 
 			return candidate
 		cursor -= weight
 	return last_positive_candidate
-
-
-## 检查音频库标识是否符合当前接受规则。
-## [br]
-## @api private
-## [br]
-func _is_audio_bank_identifier_valid(value: StringName) -> bool:
-	return _is_audio_bank_identifier_text_valid(String(value))
-
-
-## 检查音频库标识文本是否为可接受的非空文本。
-## [br]
-## @api private
-## [br]
-func _is_audio_bank_identifier_text_valid(value: String) -> bool:
-	return (not value.is_empty() and value.length() <= _AUDIO_BANK_MAX_IDENTIFIER_CHARACTERS)
 
 
 ## 创建空间 SFX 播放节点并启动片段播放。
@@ -11826,6 +11609,8 @@ func _commit_local_ambient_execution_plan(
 			_restore_ambient_state_after_failed_request(channel, request_serial)
 			return
 	var player: AudioStreamPlayer = _get_or_create_ambient_player(channel)
+	if not _is_initialized or request_serial != _get_ambient_request_serial(channel):
+		return
 	if player == null:
 		_set_ambient_session(
 			channel,
@@ -12351,7 +12136,7 @@ func _trim_idle_ambient_players() -> void:
 			var _serial_erased: bool = _ambient_request_serials.erase(channel)
 
 
-## 复用指定通道的环境音播放器；不存在时创建。
+## 复用或创建环境音播放器；挂载前登记所有权，挂载回调改变生命周期时只清理旧候选。
 ## [br]
 ## @api private
 ## [br]
@@ -12364,10 +12149,26 @@ func _get_or_create_ambient_player(channel: StringName) -> AudioStreamPlayer:
 		return null
 
 	var player: AudioStreamPlayer = AudioStreamPlayer.new()
+	var lifecycle_serial: int = _sfx_lifecycle_serial
+	var playback_root: Node = _root
 	player.name = "GFAmbientPlayer_%s" % String(channel)
 	player.bus = _resolve_bus_name(BGM_BUS_NAME)
-	_root.add_child(player)
 	_ambient_players[channel] = player
+	playback_root.add_child(player)
+	if (
+		lifecycle_serial != _sfx_lifecycle_serial
+		or not _is_initialized
+		or not is_instance_valid(player)
+		or player.is_queued_for_deletion()
+		or player.get_parent() != playback_root
+		or _get_ambient_player(channel) != player
+	):
+		if _get_ambient_player(channel) == player:
+			var _candidate_erased: bool = _ambient_players.erase(channel)
+		if is_instance_valid(player) and not player.is_queued_for_deletion():
+			player.stop()
+			player.queue_free()
+		return null
 	_remove_ambient_idle_channel(channel)
 	return player
 
@@ -12555,19 +12356,19 @@ func _apply_sfx_request(
 ) -> void:
 	if request_serial != _sfx_lifecycle_serial:
 		if handle != null:
-			handle.stop(0.0)
+			handle.reject_start(&"playback_superseded")
 		return
 	if handle != null and handle.is_stop_requested():
 		return
 	if stream == null:
 		if handle != null:
-			handle.stop(0.0)
+			handle.reject_start(&"stream_unavailable")
 		return
 
 	var player: AudioStreamPlayer = _play_sfx_stream(stream)
 	if handle != null:
 		if player == null:
-			handle.stop(0.0)
+			handle.reject_start(&"player_unavailable")
 		else:
 			_attach_handle_to_playback_session(
 				handle,
@@ -12592,13 +12393,13 @@ func _apply_sfx_request_with_settings(
 ) -> void:
 	if request_serial != _sfx_lifecycle_serial:
 		if handle != null:
-			handle.stop(0.0)
+			handle.reject_start(&"playback_superseded")
 		return
 	if handle != null and handle.is_stop_requested():
 		return
 	if stream == null:
 		if handle != null:
-			handle.stop(0.0)
+			handle.reject_start(&"stream_unavailable")
 		return
 	var prepared_stream: AudioStream = stream
 	var start_seconds: float = 0.0
@@ -12606,11 +12407,10 @@ func _apply_sfx_request_with_settings(
 		var region_result: GFAudioPlaybackRegionResult = _prepare_playback_region_stream(
 			stream,
 			playback_region,
-			rejection_channel
+			rejection_channel,
+			handle
 		)
 		if region_result == null or not region_result.is_success():
-			if handle != null:
-				handle.stop(0.0)
 			return
 		prepared_stream = region_result.prepared_stream
 		start_seconds = region_result.start_seconds
@@ -12624,7 +12424,7 @@ func _apply_sfx_request_with_settings(
 	)
 	if handle != null:
 		if player == null:
-			handle.stop(0.0)
+			handle.reject_start(&"player_unavailable")
 		else:
 			_attach_handle_to_playback_session(
 				handle,
@@ -12939,7 +12739,7 @@ func _attach_handle_to_playback_session(
 		return
 	var playback_session_id: int = _get_playback_session_id(player)
 	if playback_session_id <= 0:
-		handle.stop(0.0)
+		handle.reject_start(&"playback_session_unavailable")
 		return
 	handle.set_release_callback(release_callback.bind(playback_session_id))
 	handle._set_playback_session(

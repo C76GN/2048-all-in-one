@@ -5,7 +5,7 @@ extends GameSaveSectionData
 
 # --- 常量 ---
 
-const SCHEMA_VERSION: int = 5
+const SCHEMA_VERSION: int = 6
 const MAX_RECENT_RESULTS: int = 128
 const MAX_LEADERBOARD_ENTRIES: int = 50
 const MAX_LEADERBOARD_GROUPS: int = 256
@@ -479,11 +479,7 @@ class _GameStatsSnapshotOperation extends GFSaveSectionSnapshotOperation:
 					if _source_index >= _source_results.size():
 						_advance_phase(_PHASE_LEADERBOARDS)
 						continue
-					var result_value: Variant = GFVariantData.duplicate_variant(
-						_source_results[_source_index],
-						true,
-						false
-					)
+					var result_value: Variant = GFVariantData.duplicate_variant(_source_results[_source_index])
 					if not result_value is Dictionary:
 						var _failed_result: bool = _fail_snapshot(
 							ERR_INVALID_DATA,
@@ -503,11 +499,7 @@ class _GameStatsSnapshotOperation extends GFSaveSectionSnapshotOperation:
 					)
 					_source_index += 1
 					var leaderboard_value: Variant = (
-						GFVariantData.duplicate_variant(
-							_source_leaderboards[group_key],
-							true,
-							false
-						)
+						GFVariantData.duplicate_variant(_source_leaderboards[group_key])
 					)
 					if not leaderboard_value is Dictionary:
 						var _failed_leaderboard: bool = _fail_snapshot(
@@ -571,6 +563,5 @@ class _GameStatsSnapshotOperation extends GFSaveSectionSnapshotOperation:
 		_snapshot_leaderboards = {}
 
 	func _duplicate_persisted_value(value: Variant) -> Variant:
-		# GF 的 Variant 边界会同时复制嵌套集合和 PackedArray；历史标量叶
-		# 保持原值，Resource 则继续沿用明确的引用语义。
-		return GFVariantData.duplicate_variant(value, true, false)
+		# 持久化值只包含纯数据，嵌套集合与 PackedArray 均按值隔离。
+		return GFVariantData.duplicate_variant(value)

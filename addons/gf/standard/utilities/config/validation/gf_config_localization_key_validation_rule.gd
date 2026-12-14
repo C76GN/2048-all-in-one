@@ -118,7 +118,7 @@ func _validate_value(
 				"String or StringName"
 			),
 			"localization_key_invalid_type",
-			"文本 key 校验只支持 String 或 StringName。"
+			GFDiagnosticMessage.create("config_pipeline.text_key_validation_requires_a_string_or_stringname", "文本 key 校验只支持 String 或 StringName。")
 		)
 		return
 
@@ -137,7 +137,7 @@ func _validate_value(
 					"known key source"
 				),
 				"localization_key_source_missing",
-				"文本 key 严格校验需要显式 key 来源。"
+				GFDiagnosticMessage.create("config_pipeline.strict_text_key_validation_requires_an_explicit_key", "文本 key 严格校验需要显式 key 来源。")
 			)
 			return
 		_add_issue(
@@ -148,7 +148,11 @@ func _validate_value(
 				"known localization key"
 			),
 			"localization_key_missing",
-			"文本 key 不存在：%s。" % key
+			GFDiagnosticMessage.create(
+				"config_pipeline.the_text_key_does_not_exist",
+				"文本 key 不存在：%s。",
+				[key]
+			)
 		)
 		return
 	if use_translation_server:
@@ -164,7 +168,7 @@ func _validate_value(
 				"known key source"
 			),
 			"localization_key_source_missing",
-			"文本 key 校验缺少 key 来源。"
+			GFDiagnosticMessage.create("config_pipeline.text_key_validation_is_missing_its_key_source", "文本 key 校验缺少 key 来源。")
 		)
 		return
 	_add_issue(
@@ -175,7 +179,11 @@ func _validate_value(
 			"known localization key"
 		),
 		"localization_key_missing",
-		"文本 key 不存在：%s。" % key
+		GFDiagnosticMessage.create(
+			"config_pipeline.the_text_key_does_not_exist",
+			"文本 key 不存在：%s。",
+			[key]
+		)
 	)
 
 
@@ -211,9 +219,9 @@ func _make_issue_context(
 	expected_value: Variant
 ) -> Dictionary:
 	var issue_context: Dictionary = context.duplicate(true)
-	issue_context["value"] = GFVariantData.duplicate_variant(value)
-	issue_context["actual_value"] = GFVariantData.duplicate_variant(value)
-	issue_context["expected_value"] = GFVariantData.duplicate_variant(expected_value)
+	issue_context["value"] = GFVariantData.duplicate_graph(value)
+	issue_context["actual_value"] = GFVariantData.duplicate_graph(value)
+	issue_context["expected_value"] = GFVariantData.duplicate_graph(expected_value)
 	var supported_keys: PackedStringArray = _get_supported_keys()
 	if supported_keys.size() <= _SUPPORTED_VALUES_INLINE_LIMIT:
 		issue_context["supported_values"] = supported_keys

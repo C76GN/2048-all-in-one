@@ -633,101 +633,15 @@ func describe_graph() -> Dictionary:
 	}
 
 
-## 创建可运行的流程图副本。
+## 复制可编辑的流程定义。每轮运行的数据由 Runner 独立管理。
 ## [br]
 ## @api public
 ## [br]
 ## @since 3.17.0
 ## [br]
-## @param options: 可选参数，支持 clear_runtime_state。
-## [br]
-## @return: 流程图副本；复制失败时返回 null。
-## [br]
-## @schema options: 可选项 Dictionary；支持 clear_runtime_state: bool。
-func instantiate_graph(options: Dictionary = {}) -> GFFlowGraph:
-	var graph: GFFlowGraph = _get_flow_graph_value(duplicate(true))
-	if graph != null and GFVariantData.get_option_bool(
-		options,
-		"clear_runtime_state",
-		true
-	):
-		graph.clear_runtime_state()
-	return graph
-
-
-## 序列化图内节点运行态。
-## [br]
-## @api public
-## [br]
-## @since 3.17.0
-## [br]
-## @param json_compatible: 为 true 时输出 JSON-safe 报告值；默认为 false，保留运行时原始 Variant。
-## [br]
-## @return: 运行态快照。
-## [br]
-## @schema return: 包含 nodes 字段的 Dictionary；nodes 按 node_id 保存节点运行态 Dictionary。
-func serialize_runtime_state(json_compatible: bool = false) -> Dictionary:
-	var node_states: Dictionary = {}
-	for node: GFFlowNode in nodes:
-		if node == null or node.node_id == &"":
-			continue
-		var state: Dictionary = node.serialize_runtime_state(json_compatible)
-		if not state.is_empty():
-			var state_key: Variant = node.node_id
-			if json_compatible:
-				state_key = String(node.node_id)
-			node_states[state_key] = state
-	var snapshot: Dictionary = { "nodes": node_states, }
-	return snapshot
-
-
-## 反序列化图内节点运行态。
-## [br]
-## @api public
-## [br]
-## @since 3.17.0
-## [br]
-## @param data: 运行态快照。
-## [br]
-## @schema data: serialize_runtime_state() 返回的运行态快照 Dictionary。
-func deserialize_runtime_state(data: Dictionary) -> void:
-	if not data.has("nodes"):
-		push_error("[GFFlowGraph][flow_graph.missing_runtime_nodes] deserialize_runtime_state failed: the nodes field is missing.")
-		return
-	var node_states_value: Variant = data["nodes"]
-	if not (node_states_value is Dictionary):
-		push_error("[GFFlowGraph][flow_graph.invalid_runtime_nodes] deserialize_runtime_state failed: nodes must be a Dictionary.")
-		return
-
-	var node_states: Dictionary = node_states_value
-	for state_value: Variant in node_states.values():
-		if not (state_value is Dictionary):
-			push_error("[GFFlowGraph][flow_graph.invalid_node_runtime_state] deserialize_runtime_state failed: each node state must be a Dictionary.")
-			return
-	var leased_node_id: StringName = _get_leased_runtime_state_node_id()
-	if leased_node_id != &"":
-		push_error("[GFFlowGraph][flow_graph.deserialize_runtime_lease_active] deserialize_runtime_state failed: node runtime state is held by an execution lease: %s." % String(leased_node_id))
-		return
-	_clear_runtime_state_unchecked()
-	for node_id_variant: Variant in node_states.keys():
-		var node: GFFlowNode = get_node(_get_string_name_value(node_id_variant))
-		var state_value: Variant = node_states[node_id_variant]
-		var state: Dictionary = state_value
-		if node != null:
-			node.deserialize_runtime_state(state)
-
-
-## 清空图内所有节点运行态。
-## [br]
-## @api public
-## [br]
-## @since 3.17.0
-func clear_runtime_state() -> void:
-	var leased_node_id: StringName = _get_leased_runtime_state_node_id()
-	if leased_node_id != &"":
-		push_error("[GFFlowGraph][flow_graph.clear_runtime_lease_active] clear_runtime_state failed: node runtime state is held by an execution lease: %s." % String(leased_node_id))
-		return
-	_clear_runtime_state_unchecked()
+## @return: 图资源副本，复制失败时返回 null。
+func instantiate_graph() -> GFFlowGraph:
+	return _get_flow_graph_value(duplicate(true))
 
 
 ## 校验元数据是否符合轻量 Schema。
@@ -816,7 +730,11 @@ func validate_graph() -> Dictionary:
 				"warning",
 				"null_node",
 				"",
-				"Node at index %d is null." % index
+				GFDiagnosticMessage.create(
+					"flow.node_at_index_is_null",
+					"Node at index %d is null.",
+					[index]
+				)
 			)
 			continue
 
@@ -862,7 +780,11 @@ func validate_graph() -> Dictionary:
 					"error",
 					"missing_next_node",
 					String(node.node_id),
-					"Next node does not exist: %s" % next_id
+					GFDiagnosticMessage.create(
+						"flow.next_node_does_not_exist",
+						"Next node does not exist: %s",
+						[next_id]
+					)
 				)
 
 	_validate_connections(report, node_ids)
@@ -903,6 +825,7 @@ func build_editor_report() -> Dictionary:
 			"healthy",
 			false
 		),
+		"summary_diagnostic": GFVariantData.get_option_dictionary(validation, "summary_diagnostic"),
 		"summary": GFVariantData.get_option_string(
 			validation,
 			"summary",
@@ -1397,7 +1320,11 @@ func _validate_ports(
 				"warning",
 				"null_%s_port" % label,
 				String(node_id),
-				"Flow node contains a null %s port." % label
+				GFDiagnosticMessage.create(
+					"flow.flow_node_contains_a_null_port",
+					"Flow node contains a null %s port.",
+					[label]
+				)
 			)
 			continue
 
@@ -1408,7 +1335,11 @@ func _validate_ports(
 				"error",
 				"empty_%s_port_id" % label,
 				String(node_id),
-				"Flow node contains an empty %s port id." % label
+				GFDiagnosticMessage.create(
+					"flow.flow_node_contains_an_empty_port_id",
+					"Flow node contains an empty %s port id.",
+					[label]
+				)
 			)
 			continue
 		if port_ids.has(port_id):
@@ -1417,8 +1348,11 @@ func _validate_ports(
 				"error",
 				"duplicate_%s_port_id" % label,
 				String(node_id),
-				"Duplicate %s port id: %s"
-				% [label, String(port_id)]
+				GFDiagnosticMessage.create(
+					"flow.duplicate_port_id",
+					"Duplicate %s port id: %s",
+					[label, String(port_id)]
+				)
 			)
 		port_ids[port_id] = true
 
@@ -1571,7 +1505,11 @@ func _validate_unreachable_nodes(report: Dictionary, node_ids: Dictionary) -> vo
 				"warning",
 				"unreachable_node",
 				String(node_id),
-				"Node is not reachable from start_node_id: %s" % String(node_id)
+				GFDiagnosticMessage.create(
+					"flow.node_is_not_reachable_from_start_node_id",
+					"Node is not reachable from start_node_id: %s",
+					[String(node_id)]
+				)
 			)
 
 
@@ -1639,7 +1577,11 @@ func _visit_node_for_cycles_iterative(
 					"warning",
 					"cycle_detected",
 					cycle_key,
-					"Flow graph contains a cycle: %s" % cycle_key
+					GFDiagnosticMessage.create(
+						"flow.flow_graph_contains_a_cycle",
+						"Flow graph contains a cycle: %s",
+						[cycle_key]
+					)
 				)
 			continue
 		if successor_state == 0:
@@ -1660,7 +1602,11 @@ func _validate_terminal_nodes(report: Dictionary, node_ids: Dictionary) -> void:
 				"warning",
 				"terminal_node",
 				String(node_id),
-				"Node has no outgoing successor: %s" % String(node_id)
+				GFDiagnosticMessage.create(
+					"flow.node_has_no_outgoing_successor",
+					"Node has no outgoing successor: %s",
+					[String(node_id)]
+				)
 			)
 
 
@@ -1682,8 +1628,11 @@ func _validate_metadata_against_schema(
 				"warning",
 				"metadata_invalid_rule",
 				String(key),
-				"%s schema rule must be a Dictionary: %s"
-				% [label, String(key)]
+				GFDiagnosticMessage.create(
+					"flow.metadata.invalid_rule",
+					"%s schema rule must be a Dictionary: %s",
+					[label, String(key)]
+				)
 			)
 			continue
 
@@ -1710,8 +1659,11 @@ func _validate_metadata_against_schema(
 				"error",
 				"metadata_missing_required",
 				String(key),
-				"%s is missing required metadata: %s"
-				% [label, String(key)]
+				GFDiagnosticMessage.create(
+					"flow.metadata.missing_required",
+					"%s is missing required metadata: %s",
+					[label, String(key)]
+				)
 			)
 			continue
 		if not has_key:
@@ -1724,8 +1676,11 @@ func _validate_metadata_against_schema(
 				"error",
 				"metadata_invalid_object",
 				String(key),
-				"%s metadata references a freed object: %s"
-				% [label, String(key)]
+				GFDiagnosticMessage.create(
+					"flow.metadata.invalid_object",
+					"%s metadata references a freed object: %s",
+					[label, String(key)]
+				)
 			)
 			continue
 		if value == null:
@@ -1739,8 +1694,11 @@ func _validate_metadata_against_schema(
 					"error",
 					"metadata_null_not_allowed",
 					String(key),
-					"%s metadata does not allow null: %s"
-					% [label, String(key)]
+					GFDiagnosticMessage.create(
+						"flow.metadata.null_not_allowed",
+						"%s metadata does not allow null: %s",
+						[label, String(key)]
+					)
 				)
 			continue
 
@@ -1756,8 +1714,11 @@ func _validate_metadata_against_schema(
 					"error",
 					"metadata_type_mismatch",
 					String(key),
-					"%s metadata type does not match schema: %s"
-					% [label, String(key)]
+					GFDiagnosticMessage.create(
+						"flow.metadata.type_mismatch",
+						"%s metadata type does not match schema: %s",
+						[label, String(key)]
+					)
 				)
 
 		var expected_class: String = GFVariantData.get_option_string(
@@ -1772,8 +1733,11 @@ func _validate_metadata_against_schema(
 				"error",
 				"metadata_class_mismatch",
 				String(key),
-				"%s metadata class does not match schema: %s"
-				% [label, String(key)]
+				GFDiagnosticMessage.create(
+					"flow.metadata.class_mismatch",
+					"%s metadata class does not match schema: %s",
+					[label, String(key)]
+				)
 			)
 
 		var allowed_values: Array = GFVariantData.get_option_array(rule, "allowed_values")
@@ -1783,8 +1747,11 @@ func _validate_metadata_against_schema(
 				"error",
 				"metadata_value_not_allowed",
 				String(key),
-				"%s metadata value is not allowed: %s"
-				% [label, String(key)]
+				GFDiagnosticMessage.create(
+					"flow.metadata.value_not_allowed",
+					"%s metadata value is not allowed: %s",
+					[label, String(key)]
+				)
 			)
 
 
@@ -1929,8 +1896,11 @@ func _validate_connection_port(
 			"error",
 			kind,
 			String(node.node_id),
-			"Connection %s port does not exist: %s"
-			% [label, String(port_id)]
+			GFDiagnosticMessage.create(
+				"flow.connection_port_does_not_exist",
+				"Connection %s port does not exist: %s",
+				[label, String(port_id)]
+			)
 		)
 	return port
 
@@ -1968,7 +1938,11 @@ func _count_connection_port(
 		"error",
 		kind,
 		String(node_id),
-		"Flow port allows only one connection: %s" % String(port_id)
+		GFDiagnosticMessage.create(
+			"flow.flow_port_allows_only_one_connection",
+			"Flow port allows only one connection: %s",
+			[String(port_id)]
+		)
 	)
 
 
@@ -2131,25 +2105,6 @@ func _get_identity_key(parts: PackedStringArray) -> String:
 	return result
 
 
-## 查找当前持有运行时状态租约的节点 ID。
-## [br]
-## @api private
-func _get_leased_runtime_state_node_id() -> StringName:
-	for node: GFFlowNode in nodes:
-		if node != null and node.is_runtime_state_leased():
-			return node.node_id
-	return &""
-
-
-## 清除图中各节点的运行时状态。
-## [br]
-## @api private
-func _clear_runtime_state_unchecked() -> void:
-	for node: GFFlowNode in nodes:
-		if node != null:
-			node.clear_runtime_state()
-
-
 ## 复制连接列表用于报告或目录描述。
 ## [br]
 ## @api private
@@ -2168,7 +2123,7 @@ func _append_validation_issue(
 	severity: String,
 	kind: String,
 	key: String,
-	message: String
+	message: Variant
 ) -> void:
 	var issue: Dictionary = GFVariantData.as_dictionary(
 		_GF_VALIDATION_REPORT_DICTIONARY_SCRIPT.call(

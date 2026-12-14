@@ -1912,87 +1912,9 @@ func test_late_provider_failure_rolls_back_earlier_sections() -> void:
 	_dispose_setup(setup)
 
 
-func test_profile_schema_v10_is_backed_up_then_reset_to_v13() -> void:
-	var save_dir_name: String = (
-		"gut_save_profile_v10_%s"
-		% GFUuid.generate_v4().replace("-", "")
-	)
-	var setup: Dictionary = await _create_persistence_architecture(
-		save_dir_name
-	)
-	var save_graph: GameSaveGraphUtility = _get_save_graph(setup)
-	var storage: GFStorageUtility = _get_storage(setup)
-	var current: GFSaveDocument = GFSaveDocument.from_dict(
-		save_graph.preview_profile_payload()
-	)
-	assert_not_null(current)
-	if current == null:
-		_dispose_setup(setup)
-		return
-	var legacy: GFSaveDocument = GFSaveDocument.new().configure(
-		GameSaveGraphUtility.PROFILE_SCHEMA_ID,
-		10,
-		current.get_sections(),
-		{&"app_version": "pre-profile-v13"}
-	)
-	var legacy_payload: Dictionary = legacy.to_dict()
-	assert_true(
-		storage.save_data(
-			save_graph.get_profile_file_name(),
-			legacy_payload
-		) == OK,
-		"v10 reset 夹具应成功写入。"
-	)
-	_dispose_setup(setup, false)
-	storage.dispose()
-
-	var reloaded: Dictionary = await _create_persistence_architecture(
-		save_dir_name
-	)
-	var reloaded_graph: GameSaveGraphUtility = _get_save_graph(reloaded)
-	var reloaded_storage: GFStorageUtility = _get_storage(reloaded)
-	var load_result: Dictionary = GFVariantData.get_option_dictionary(
-		reloaded_graph.get_debug_snapshot(),
-		"last_load"
-	)
-	var recovery_file: String = GFVariantData.get_option_string(
-		load_result,
-		"recovery_file"
-	)
-	assert_true(
-		GFVariantData.get_option_bool(
-			load_result,
-			"recovered_obsolete_profile"
-		)
-		and recovery_file.ends_with(".schema-10.save"),
-		"Profile schema 迁移必须显式备份 v10，再重建 v13。"
-	)
-	var backup: GFStorageReadResult = reloaded_storage.load_data(
-		recovery_file
-	)
-	assert_true(
-		backup.ok and backup.payload == legacy_payload,
-		"恢复备份必须逐字段保留旧文档。"
-	)
-	var current_result: GFStorageReadResult = reloaded_storage.load_data(
-		reloaded_graph.get_profile_file_name()
-	)
-	var current_document: GFSaveDocument = (
-		GFSaveDocument.from_dict(current_result.payload)
-		if current_result.ok
-		else null
-	)
-	assert_true(
-		current_document != null
-		and current_document.get_schema_version()
-		== GameSaveGraphUtility.PROFILE_SCHEMA_VERSION,
-		"活动 Profile 必须只写当前 v13 schema。"
-	)
-	assert_true(
-		reloaded_storage.delete_file(recovery_file) == OK,
-		"恢复备份测试文件应可清理。"
-	)
-	_dispose_setup(reloaded, false)
+func test_obsolete_profile_is_backed_up_then_reset_to_current_schema() -> void:
+	for old_version: int in [10, 13]:
+		await _assert_obsolete_profile_recovery(old_version)
 
 
 func test_future_profile_schema_is_rejected_without_reset() -> void:
@@ -3378,7 +3300,7 @@ func test_new_bookmark_candidate_rejects_malformed_history_root() -> void:
 		)
 
 
-func test_v6_bookmark_history_rejects_more_than_64_commands_before_apply() -> void:
+func test_v7_bookmark_history_rejects_more_than_64_commands_before_apply() -> void:
 	var bookmark: BookmarkData = _make_bookmark(897, 1024)
 	bookmark.bookmark_id = GFUuid.generate_v7(897000)
 	bookmark.game_state_history = _make_bookmark_history(
@@ -3386,7 +3308,7 @@ func test_v6_bookmark_history_rejects_more_than_64_commands_before_apply() -> vo
 		BookmarkData.PERSISTED_HISTORY_TOTAL_LIMIT + 1
 	)
 
-	# 恶意 v6 二进制载荷可在 2 MiB 内容纳超过 64 条合法命令；完整解码后
+	# 恶意 v7 二进制载荷可在 2 MiB 内容纳超过 64 条合法命令；完整解码后
 	# 必须在逐命令语义遍历前拒绝，而不是把超额历史带入权威状态。
 	var current_payload: Dictionary = bookmark.to_dict()
 	var provider: BookmarkCatalogSaveData = BookmarkCatalogSaveData.new()
@@ -3396,12 +3318,12 @@ func test_v6_bookmark_history_rejects_more_than_64_commands_before_apply() -> vo
 	)
 	assert_null(
 		BookmarkData.from_dict(current_payload),
-		"当前 v6 历史的 undo+redo 合计超过 64 条时必须拒绝。"
+		"当前 v7 历史的 undo+redo 合计超过 64 条时必须拒绝。"
 	)
 	assert_true(
 		provider.replace_section_data({&"items": [current_payload]})
 		== ERR_INVALID_DATA,
-		"provider 完整应用不得接纳超额 v6 历史。"
+		"provider 完整应用不得接纳超额 v7 历史。"
 	)
 
 	var legacy_payload: Dictionary = current_payload.duplicate(false)
@@ -3453,7 +3375,7 @@ func test_bookmark_history_rejects_single_command_board_over_256_cells() -> void
 	}
 	assert_null(
 		BookmarkData.from_dict(current_payload),
-		"v6 单命令快照的 active_cells 超过 256 时必须拒绝。"
+		"v7 单命令快照的 active_cells 超过 256 时必须拒绝。"
 	)
 
 	var legacy_payload: Dictionary = current_payload.duplicate(false)
@@ -3684,20 +3606,20 @@ func test_bookmark_schema_migrates_v5_dictionary_history_without_profile_reset()
 		"provider 应把 v5 envelope 在内存中规范化，供下一次持久化升级。"
 	)
 	if provider_items.size() == 1 and provider_items[0] is Dictionary:
-		var migrated_v6: BookmarkData = BookmarkData.from_dict(
+		var migrated_v7: BookmarkData = BookmarkData.from_dict(
 			GFVariantData.as_dictionary(provider_items[0])
 		)
 		assert_not_null(
-			migrated_v6,
-			"v5 provider 迁移产物必须能被当前 v6 自身重新读取。"
+			migrated_v7,
+			"v5 provider 迁移产物必须能被当前 v7 自身重新读取。"
 		)
-		if migrated_v6 != null:
+		if migrated_v7 != null:
 			assert_true(
 				GFVariantData.get_option_array(
-					migrated_v6.game_state_history,
+					migrated_v7.game_state_history,
 					"undo"
 				).size() == BookmarkData.PERSISTED_HISTORY_TOTAL_LIMIT,
-				"v5 超额历史升级为 v6 时必须只保留最近 64 条。"
+				"v5 超额历史升级为 v7 时必须只保留最近 64 条。"
 			)
 
 
@@ -3886,6 +3808,89 @@ func test_replay_schema_rejects_non_cardinal_action() -> void:
 
 
 # --- 私有/辅助方法 ---
+
+func _assert_obsolete_profile_recovery(old_version: int) -> void:
+	var save_dir_name: String = (
+		"gut_save_profile_old_%s"
+		% GFUuid.generate_v4().replace("-", "")
+	)
+	var setup: Dictionary = await _create_persistence_architecture(
+		save_dir_name
+	)
+	var save_graph: GameSaveGraphUtility = _get_save_graph(setup)
+	var storage: GFStorageUtility = _get_storage(setup)
+	var current: GFSaveDocument = GFSaveDocument.from_dict(
+		save_graph.preview_profile_payload()
+	)
+	assert_not_null(current)
+	if current == null:
+		_dispose_setup(setup)
+		return
+	var legacy: GFSaveDocument = GFSaveDocument.new().configure(
+		GameSaveGraphUtility.PROFILE_SCHEMA_ID,
+		old_version,
+		current.get_sections(),
+		{&"app_version": "pre-canonical-v2"}
+	)
+	var legacy_payload: Dictionary = legacy.to_dict()
+	assert_true(
+		storage.save_data(
+			save_graph.get_profile_file_name(),
+			legacy_payload
+		) == OK,
+		"旧版本 reset 夹具应成功写入。"
+	)
+	_dispose_setup(setup, false)
+	storage.dispose()
+
+	var reloaded: Dictionary = await _create_persistence_architecture(
+		save_dir_name
+	)
+	var reloaded_graph: GameSaveGraphUtility = _get_save_graph(reloaded)
+	var reloaded_storage: GFStorageUtility = _get_storage(reloaded)
+	var load_result: Dictionary = GFVariantData.get_option_dictionary(
+		reloaded_graph.get_debug_snapshot(),
+		"last_load"
+	)
+	var recovery_file: String = GFVariantData.get_option_string(
+		load_result,
+		"recovery_file"
+	)
+	assert_true(
+		GFVariantData.get_option_bool(
+			load_result,
+			"recovered_obsolete_profile"
+		)
+		and recovery_file.ends_with(".schema-%d.save" % old_version),
+		"Profile schema 迁移必须先备份旧版本，再重建当前版本。"
+	)
+	var backup: GFStorageReadResult = reloaded_storage.load_data(
+		recovery_file
+	)
+	assert_true(
+		backup.ok and backup.payload == legacy_payload,
+		"恢复备份必须逐字段保留旧文档。"
+	)
+	var current_result: GFStorageReadResult = reloaded_storage.load_data(
+		reloaded_graph.get_profile_file_name()
+	)
+	var current_document: GFSaveDocument = (
+		GFSaveDocument.from_dict(current_result.payload)
+		if current_result.ok
+		else null
+	)
+	assert_true(
+		current_document != null
+		and current_document.get_schema_version()
+		== GameSaveGraphUtility.PROFILE_SCHEMA_VERSION,
+		"活动 Profile 必须只写当前 schema。"
+	)
+	assert_true(
+		reloaded_storage.delete_file(recovery_file) == OK,
+		"恢复备份测试文件应可清理。"
+	)
+	_dispose_setup(reloaded, false)
+
 
 func _begin_inactive_profile_cleanup(
 	save_graph: GameSaveGraphUtility,
@@ -4171,6 +4176,7 @@ func _create_persistence_architecture(
 		assert_true(fixture_error == OK, "无法写入不可读 Profile 回归夹具。")
 
 	await architecture.register_utility(GFStorageUtility, storage)
+	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
 	await architecture.register_utility(GFTimeUtility, time_utility)
 	await architecture.register_utility(GFLogUtility, GFLogUtility.new())
 	await architecture.register_utility(GFSignalUtility, GFSignalUtility.new())

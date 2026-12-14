@@ -10,11 +10,7 @@ extends GFSaveSectionProvider
 
 ## 获取业务数据副本，不暴露内部可变引用。
 func get_section_data() -> Dictionary:
-	var isolated_value: Variant = GFVariantData.duplicate_variant(
-		_gather_section_data(),
-		true,
-		false
-	)
+	var isolated_value: Variant = GFVariantData.duplicate_variant(_gather_section_data())
 	if not isolated_value is Dictionary:
 		return {}
 	return GFVariantData.as_dictionary(isolated_value)
@@ -56,11 +52,7 @@ func replace_section_data(data: Dictionary) -> Error:
 	var boundary_error: Error = _validate_section_data_boundary(data)
 	if boundary_error != OK:
 		return boundary_error
-	var isolated_value: Variant = GFVariantData.duplicate_variant(
-		data,
-		true,
-		false
-	)
+	var isolated_value: Variant = GFVariantData.duplicate_variant(data)
 	if not isolated_value is Dictionary:
 		return ERR_INVALID_DATA
 	return _replace_section_data(

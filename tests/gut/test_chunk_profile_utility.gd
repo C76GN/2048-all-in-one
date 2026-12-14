@@ -639,6 +639,7 @@ func _create_setup(
 	)
 	var chunk_utility: ChunkProfileUtility = ChunkProfileUtility.new()
 	await architecture.register_utility(GFStorageUtility, storage)
+	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
 	await architecture.register_utility(
 		GFSaveProfileUtility,
 		profile_utility

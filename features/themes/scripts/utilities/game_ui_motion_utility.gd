@@ -202,169 +202,20 @@ func play_panel_intro(panel: Control) -> Tween:
 	)
 
 
-## 分层播放弹层遮罩与任务表面的入场动画。
-## @param backdrop: 全屏遮罩；可以为空。
+## 使用同一组轨道控制弹层遮罩与任务表面，中断后从当前画面接续。
+## @param backdrop: 全屏遮罩，可以为空。
 ## @param surface: 弹层任务表面。
-## @return: 创建成功时返回统一 Tween，否则返回 null。
-func play_modal_intro(backdrop: Control, surface: Control) -> Tween:
-	if not is_instance_valid(surface):
-		return null
-	var profile: GameUiMotionProfile = _get_motion_profile()
-	_store_control_base_state(surface, false)
-	if is_instance_valid(backdrop):
-		_store_control_base_state(backdrop, false)
-	var was_interrupted: bool = _has_running_control_tween(surface)
-	if is_instance_valid(backdrop):
-		was_interrupted = (
-			_has_running_control_tween(backdrop)
-			or was_interrupted
-		)
-		_kill_control_tween(backdrop)
-	_kill_control_tween(surface)
-
-	var surface_scale: Vector2 = _get_control_vector2_meta(
-		surface,
-		_CONTROL_BASE_SCALE_META,
-		surface.scale
-	)
-	var surface_modulate: Color = _get_control_color_meta(
-		surface,
-		_CONTROL_BASE_MODULATE_META,
-		surface.modulate
-	)
-	var backdrop_modulate: Color = Color.WHITE
-	if is_instance_valid(backdrop):
-		backdrop_modulate = _get_control_color_meta(
-			backdrop,
-			_CONTROL_BASE_MODULATE_META,
-			backdrop.modulate
-		)
-	if _is_reduced_motion() or not surface.is_inside_tree():
-		surface.scale = surface_scale
-		surface.modulate = surface_modulate
-		if is_instance_valid(backdrop):
-			backdrop.modulate = backdrop_modulate
-		return null
-
-	surface.pivot_offset = surface.size * 0.5
-	if not was_interrupted:
-		surface.scale = surface_scale * profile.modal_enter_start_scale
-		var surface_start_modulate: Color = surface_modulate
-		surface_start_modulate.a = 0.0
-		surface.modulate = surface_start_modulate
-		if is_instance_valid(backdrop):
-			var backdrop_start_modulate: Color = backdrop_modulate
-			backdrop_start_modulate.a = 0.0
-			backdrop.modulate = backdrop_start_modulate
-
-	var tween: Tween = surface.create_tween()
-	var _pause_mode_result: Tween = tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	var _parallel_result: Tween = tween.set_parallel(true)
-	var scale_tweener: PropertyTweener = tween.tween_property(
-		surface,
-		"scale",
-		surface_scale,
-		profile.modal_enter_scale_duration
-	)
-	var _scale_curve: Tweener = scale_tweener.set_trans(Tween.TRANS_BACK).set_ease(
-		Tween.EASE_OUT
-	)
-	var surface_modulate_tweener: PropertyTweener = tween.tween_property(
-		surface,
-		"modulate",
-		surface_modulate,
-		profile.modal_enter_fade_duration
-	)
-	var _surface_modulate_curve: Tweener = surface_modulate_tweener.set_trans(
-		Tween.TRANS_CUBIC
-	)
-	var _surface_modulate_ease: Tweener = surface_modulate_tweener.set_ease(
-		Tween.EASE_OUT
-	)
-	if is_instance_valid(backdrop):
-		var backdrop_tweener: PropertyTweener = tween.tween_property(
-			backdrop,
-			"modulate",
-			backdrop_modulate,
-			profile.modal_enter_fade_duration
-		)
-		var _backdrop_curve: Tweener = backdrop_tweener.set_trans(
-			Tween.TRANS_CUBIC
-		)
-		var _backdrop_ease: Tweener = backdrop_tweener.set_ease(
-			Tween.EASE_OUT
-		)
-		backdrop.set_meta(_CONTROL_TWEEN_META, tween)
-	surface.set_meta(_CONTROL_TWEEN_META, tween)
-	return tween
+## @return: 表面拥有的播放器，立即完成时为 null。
+func play_modal_intro(backdrop: Control, surface: Control) -> GFUIMotionPlayer:
+	return _play_modal_motion(backdrop, surface, true)
 
 
-## 分层播放弹层遮罩与任务表面的退出动画。
-## @param backdrop: 全屏遮罩；可以为空。
+## 从当前姿态退出弹层，调用方按播放终态决定是否关闭路由。
+## @param backdrop: 全屏遮罩，可以为空。
 ## @param surface: 弹层任务表面。
-## @return: 创建成功时返回统一 Tween；减少动态时返回 null。
-func play_modal_outro(backdrop: Control, surface: Control) -> Tween:
-	if not is_instance_valid(surface):
-		return null
-	var profile: GameUiMotionProfile = _get_motion_profile()
-	_store_control_base_state(surface, false)
-	if is_instance_valid(backdrop):
-		_store_control_base_state(backdrop, false)
-		_kill_control_tween(backdrop)
-	_kill_control_tween(surface)
-	var base_scale: Vector2 = _get_control_vector2_meta(
-		surface,
-		_CONTROL_BASE_SCALE_META,
-		surface.scale
-	)
-	if _is_reduced_motion() or not surface.is_inside_tree():
-		surface.scale = base_scale * profile.modal_exit_end_scale
-		surface.modulate.a = 0.0
-		if is_instance_valid(backdrop):
-			backdrop.modulate.a = 0.0
-		return null
-
-	surface.pivot_offset = surface.size * 0.5
-	var tween: Tween = surface.create_tween()
-	var _pause_mode_result: Tween = tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	var _parallel_result: Tween = tween.set_parallel(true)
-	var scale_tweener: PropertyTweener = tween.tween_property(
-		surface,
-		"scale",
-		base_scale * profile.modal_exit_end_scale,
-		profile.modal_exit_scale_duration
-	)
-	var _scale_curve: Tweener = scale_tweener.set_trans(Tween.TRANS_CUBIC).set_ease(
-		Tween.EASE_IN
-	)
-	var surface_fade: PropertyTweener = tween.tween_property(
-		surface,
-		"modulate:a",
-		0.0,
-		profile.modal_exit_surface_fade_duration
-	)
-	var _surface_fade_curve: Tweener = surface_fade.set_trans(
-		Tween.TRANS_CUBIC
-	)
-	var _surface_fade_ease: Tweener = surface_fade.set_ease(
-		Tween.EASE_IN
-	)
-	if is_instance_valid(backdrop):
-		var backdrop_fade: PropertyTweener = tween.tween_property(
-			backdrop,
-			"modulate:a",
-			0.0,
-			profile.modal_exit_backdrop_fade_duration
-		)
-		var _backdrop_fade_curve: Tweener = backdrop_fade.set_trans(
-			Tween.TRANS_CUBIC
-		)
-		var _backdrop_fade_ease: Tweener = backdrop_fade.set_ease(
-			Tween.EASE_IN
-		)
-		backdrop.set_meta(_CONTROL_TWEEN_META, tween)
-	surface.set_meta(_CONTROL_TWEEN_META, tween)
-	return tween
+## @return: 表面拥有的播放器，立即完成时为 null。
+func play_modal_outro(backdrop: Control, surface: Control) -> GFUIMotionPlayer:
+	return _play_modal_motion(backdrop, surface, false)
 
 
 ## 播放单个控件的出现动画。
@@ -980,6 +831,10 @@ func show_scroll_activity(scroll_bar: ScrollBar) -> void:
 func complete_control_motion(control: Control) -> void:
 	if not is_instance_valid(control):
 		return
+	var player: GFUIMotionPlayer = _find_modal_player(control)
+	if is_instance_valid(player) and player.is_active():
+		player.finish()
+		return
 	_kill_control_tween(control)
 	if control is Label and control.has_meta(_NUMERIC_TARGET_VALUE_META):
 		var value_label: Label = control
@@ -1051,6 +906,118 @@ func complete_children_motion(container: Node) -> void:
 
 
 # --- 私有/辅助方法 ---
+
+func _play_modal_motion(
+	backdrop: Control,
+	surface: Control,
+	entering: bool
+) -> GFUIMotionPlayer:
+	if not is_instance_valid(surface):
+		return null
+	var profile: GameUiMotionProfile = _get_motion_profile()
+	var player: GFUIMotionPlayer = _find_modal_player(surface)
+	var interrupted: bool = (
+		(is_instance_valid(player) and player.is_active())
+		or _has_running_control_tween(surface)
+	)
+	_store_control_base_state(surface, false)
+	_kill_control_tween(surface)
+	var base_scale: Vector2 = _get_control_vector2_meta(
+		surface, _CONTROL_BASE_SCALE_META, surface.scale
+	)
+	var base_color: Color = _get_control_color_meta(
+		surface, _CONTROL_BASE_MODULATE_META, surface.modulate
+	)
+	var end_scale: Vector2 = base_scale if entering else base_scale * profile.modal_exit_end_scale
+	var end_alpha: float = base_color.a if entering else 0.0
+	var backdrop_alpha: float = 0.0
+	var has_backdrop: bool = is_instance_valid(backdrop)
+	if has_backdrop:
+		_store_control_base_state(backdrop, false)
+		interrupted = interrupted or _has_running_control_tween(backdrop)
+		_kill_control_tween(backdrop)
+		if entering:
+			backdrop_alpha = _get_control_color_meta(
+				backdrop, _CONTROL_BASE_MODULATE_META, backdrop.modulate
+			).a
+
+	if not _is_reduced_motion() and surface.is_inside_tree():
+		surface.pivot_offset = surface.size * 0.5
+		if not is_instance_valid(player):
+			player = GFUIMotionPlayer.new()
+			player.name = "ModalMotionPlayer"
+			player.process_mode = Node.PROCESS_MODE_ALWAYS
+			surface.add_child(player, false, Node.INTERNAL_MODE_BACK)
+		# 在 play() 归还上一轮的基线前冻结当前画面，避免反向播放跳变。
+		var fresh_intro: bool = entering and not interrupted
+		var recipe: GFUIMotionRecipe = GFUIMotionRecipe.new()
+		recipe.enter_seconds = 0.0
+		recipe.exit_seconds = 0.0
+		var targets: Dictionary = {&"surface": surface}
+		var easing: Tween.EaseType = Tween.EASE_OUT if entering else Tween.EASE_IN
+		recipe.tracks.append(_modal_track(
+			&"surface", ^"scale",
+			base_scale * profile.modal_enter_start_scale if fresh_intro else surface.scale,
+			end_scale,
+			profile.modal_enter_scale_duration if entering else profile.modal_exit_scale_duration,
+			easing, Tween.TRANS_BACK if entering else Tween.TRANS_CUBIC
+		))
+		recipe.tracks.append(_modal_track(
+			&"surface", ^"modulate:a",
+			0.0 if fresh_intro else surface.modulate.a, end_alpha,
+			profile.modal_enter_fade_duration if entering else profile.modal_exit_surface_fade_duration,
+			easing
+		))
+		if has_backdrop:
+			targets[&"backdrop"] = backdrop
+			recipe.tracks.append(_modal_track(
+				&"backdrop", ^"modulate:a",
+				0.0 if fresh_intro else backdrop.modulate.a, backdrop_alpha,
+				profile.modal_enter_fade_duration if entering else profile.modal_exit_backdrop_fade_duration,
+				easing
+			))
+		if player.play(recipe, targets) == OK:
+			return player
+		push_warning("[GameUiMotionUtility] 弹层动效无法启动：%s" % player.get_diagnostic())
+
+	if is_instance_valid(player):
+		player.cancel()
+	surface.scale = end_scale
+	surface.modulate.a = end_alpha
+	if has_backdrop:
+		backdrop.modulate.a = backdrop_alpha
+	return null
+
+
+func _find_modal_player(surface: Control) -> GFUIMotionPlayer:
+	var child: Node = surface.get_node_or_null(^"ModalMotionPlayer")
+	if child is GFUIMotionPlayer:
+		return child
+	return null
+
+
+func _modal_track(
+	role: StringName,
+	path: NodePath,
+	start: Variant,
+	end: Variant,
+	seconds: float,
+	easing: Tween.EaseType,
+	transition: Tween.TransitionType = Tween.TRANS_CUBIC
+) -> GFUIMotionTrack:
+	var effect: GFUIPropertyMotion = GFUIPropertyMotion.new()
+	effect.property = path
+	effect.start_value = start
+	effect.end_value = end
+	var track: GFUIMotionTrack = GFUIMotionTrack.new()
+	track.clock = GFUIMotionTrack.Clock.SESSION
+	track.target = role
+	track.effect = effect
+	track.duration = seconds
+	track.easing = easing
+	track.transition = transition
+	return track
+
 
 func _bind_supporting_control_motion(control: Control) -> void:
 	if not is_instance_valid(control):

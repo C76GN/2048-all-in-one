@@ -336,44 +336,27 @@ func _get_page_focus_owner() -> Control:
 func _get_layout_reference_size() -> Vector2:
 	if not is_instance_valid(_viewport_utility):
 		return size
-	var display_report: Dictionary = _viewport_utility.get_display_safe_area_margins(
-		get_viewport()
+	var window: Window = get_window()
+	return _resolve_physical_layout_size(
+		size,
+		_viewport_utility.get_window_safe_areas(window),
+		GFWindowLayout.measure(window)
 	)
-	return _resolve_physical_layout_size(size, display_report)
 
 
-## 从 GF 的物理窗口/安全区报告中解析响应式断点尺寸。
-## 视觉几何仍使用逻辑 Control 尺寸；只有断点与首屏预算使用物理可用尺寸。
+## 布局断点按可见区域的物理像素计算，控件几何仍用逻辑坐标。
 static func _resolve_physical_layout_size(
 	logical_size: Vector2,
-	display_report: Dictionary
+	safe_areas: Dictionary,
+	mapping: Dictionary
 ) -> Vector2:
-	var window_value: Variant = GFVariantData.get_option_value(
-		display_report,
-		&"window_size"
-	)
-	if not window_value is Vector2i:
+	if not GFVariantData.get_option_bool(mapping, "ok"):
 		return logical_size
-	var window_size: Vector2i = window_value
-	if window_size.x <= 0 or window_size.y <= 0:
-		return logical_size
-
-	var safe_area_value: Variant = GFVariantData.get_option_value(
-		display_report,
-		&"safe_area"
-	)
-	if safe_area_value is Rect2i:
-		var safe_area: Rect2i = safe_area_value
-		if (
-			safe_area.size.x > 0
-			and safe_area.size.y > 0
-			and safe_area.position.x >= 0
-			and safe_area.position.y >= 0
-			and safe_area.end.x <= window_size.x
-			and safe_area.end.y <= window_size.y
-		):
-			return Vector2(safe_area.size)
-	return Vector2(window_size)
+	var visible_rect: Rect2 = safe_areas.get("visible", mapping["logical"])
+	if not visible_rect.has_area():
+		visible_rect = mapping["logical"]
+	var pixels_per_unit: Vector2 = mapping["pixels_per_unit"]
+	return (visible_rect.size * pixels_per_unit).round()
 
 
 func _restore_focus_after_responsive_layout(focused_control: Control) -> void:
@@ -554,7 +537,6 @@ func _apply_safe_area_margins(extra_margins: Dictionary) -> void:
 		GameTaskPageLayoutUtility.apply_required_safe_area_margins(
 			_viewport_utility,
 			_margin_container,
-			get_viewport(),
 			extra_margins
 		)
 	)

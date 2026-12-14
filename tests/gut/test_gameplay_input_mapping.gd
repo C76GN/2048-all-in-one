@@ -494,7 +494,7 @@ func test_board_animation_utility_reacquires_queue_after_level_cleanup() -> void
 	assert_true(animation_utility.bind_board(board))
 	var stale_queue: GFActionQueueSystem = animation_utility._board_queue
 
-	queue_root.clear_all_named_queues(true)
+	queue_root.clear_all_named_queues()
 	assert_true(
 		animation_utility.enqueue(GFVisualAction.new()),
 		"关卡清理后第一次棋盘动画必须自动取得新的 GF 命名队列。"

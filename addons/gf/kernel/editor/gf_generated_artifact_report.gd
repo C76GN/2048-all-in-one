@@ -18,6 +18,11 @@ extends RefCounted
 
 # --- 常量 ---
 
+## 直接读取内核诊断协议，支持工作区启动时生成报告。
+## [br]
+## @api private
+const _DIAGNOSTIC_MESSAGE_SCRIPT = preload("res://addons/gf/kernel/core/gf_diagnostic_message.gd")
+
 ## 目标文件不存在，本次产物是新增内容。
 ## [br]
 ## @api public
@@ -160,12 +165,14 @@ static var _test_temp_path_override: String = ""
 ## [br]
 ## @return: 生成产物报告。success 只表示产物状态不是 failed；written 独立表示物理提交是否已经发生；skipped 可保留非 OK error_code 供调用方决定是否阻断。
 ## [br]
-## @schema return: JSON-safe Dictionary，包含 success、path、status、error_code、error、written、changed、dry_run、conflict、size_bytes、artifact_owner、generator_id、source_id、content_sha256、previous_sha256、expected_previous_sha256、encoding 和 metadata。
+## @schema return: JSON-safe Dictionary，包含 success、path、status、error_code、error、written、changed、dry_run、conflict、size_bytes、artifact_owner、generator_id、source_id、content_sha256、previous_sha256、expected_previous_sha256、encoding 和 metadata。error 保存原文；传入诊断时，error_diagnostic 保存对应的 GFDiagnosticMessage 记录。
+## [br]
+## @schema message: String or GFDiagnosticMessage record.
 static func make_report(
 	output_path: String,
 	status: StringName,
 	error_code: Error = OK,
-	message: String = "",
+	message: Variant = "",
 	options: Dictionary = {}
 ) -> Dictionary:
 	var report: Dictionary = {
@@ -179,7 +186,7 @@ static func make_report(
 		"path": output_path,
 		"status": status,
 		"error_code": error_code,
-		"error": message,
+		"error": _DIAGNOSTIC_MESSAGE_SCRIPT.raw_text(message),
 		"written": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
 			options,
 			"written",
@@ -222,6 +229,8 @@ static func make_report(
 			{}
 		).duplicate(true),
 	}
+	if _DIAGNOSTIC_MESSAGE_SCRIPT.is_record(message):
+		report["error_diagnostic"] = message
 	return _to_artifact_report_boundary(report)
 
 
@@ -246,7 +255,7 @@ static func make_report(
 ## [br]
 ## @return: 批量产物报告摘要。
 ## [br]
-## @schema return: JSON-safe Dictionary，包含 success、subject、artifact_count、status_counts、owner_counts、written_count、changed_count、dry_run_count、failed_count、skipped_count、paths、errors、metadata 和可选 reports。
+## @schema return: JSON-safe Dictionary，包含 success、subject、artifact_count、status_counts、owner_counts、written_count、changed_count、dry_run_count、failed_count、skipped_count、paths、errors、metadata 和可选 reports。errors 和 reports 中的条目均保留 error 原文，并独立复制与原文匹配的可选 error_diagnostic。
 static func summarize_reports(
 	reports: Array[Dictionary],
 	subject: String = "",
@@ -322,14 +331,14 @@ static func summarize_reports(
 			OK
 		)
 		if not error_text.is_empty() or error_code != OK:
-			errors.append(
-				{
-					"path": output_path,
-					"status": status_key,
-					"error_code": error_code,
-					"error": error_text,
-				}
-			)
+			var entry: Dictionary = {
+				"path": output_path,
+				"status": status_key,
+				"error_code": error_code,
+				"error": error_text,
+			}
+			_copy_error_diagnostic(report, entry)
+			errors.append(entry)
 
 	var result: Dictionary = {
 		"success": failed_count == 0,
@@ -607,13 +616,18 @@ static func save_text(
 	var previous_sha256: String = _sha256_text(existing_text) if exists else ""
 	var has_expected_previous_sha256: bool = options.has("expected_previous_sha256")
 	var expected_previous_sha256: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "expected_previous_sha256")
+	var encoded: PackedByteArray = text.to_utf8_buffer()
+	var existing_bytes: PackedByteArray = existing_read.get(
+		"bytes",
+		PackedByteArray()
+	)
 	var status: StringName = _resolve_text_status(
 		exists,
-		existing_text,
-		text
+		existing_bytes,
+		encoded
 	)
 	var changed: bool = status != STATUS_UNCHANGED
-	var size_bytes: int = text.to_utf8_buffer().size()
+	var size_bytes: int = encoded.size()
 	var report_options: Dictionary = {
 		"changed": changed,
 		"dry_run": dry_run,
@@ -1088,6 +1102,35 @@ static func get_error_code(report: Dictionary) -> Error:
 	return error_value as Error
 
 
+# --- 框架内部方法 ---
+
+## 在宿主安装已生成的文件之前复用文本写入器的目录限制及可选的原文读取基线。
+## [br]
+## @api framework_internal
+## [br]
+## @param output_path: 要复核的最终文件路径。
+## [br]
+## @param options: 最终文件的目的地约束。
+## [br]
+## @schema options: 可含 allowed_roots 与 expected_previous_sha256。空摘要要求目标尚不存在。
+## [br]
+## @return: 当前目的地是否满足显式约束。
+static func destination_matches(output_path: String, options: Dictionary) -> bool:
+	var checked: Dictionary = _validate_output_path(output_path, options)
+	if not _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(checked, "ok"):
+		return false
+	if not options.has("expected_previous_sha256"):
+		return true
+	var expected: String = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(options, "expected_previous_sha256")
+	var baseline: Dictionary = _check_target_baseline(
+		output_path,
+		not expected.is_empty(),
+		expected,
+		_GF_VARIANT_ACCESS_SCRIPT.get_option_bool(checked, "enforce_physical_ownership")
+	)
+	return _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(baseline, "ok")
+
+
 # --- 私有/辅助方法 ---
 
 ## 将报告投影到固定字段集合，补齐空状态/owner 默认值并收束 metadata。
@@ -1104,7 +1147,7 @@ static func _to_artifact_report_boundary(report: Dictionary) -> Dictionary:
 	)
 	if artifact_owner.is_empty():
 		artifact_owner = String(OWNER_GENERATED)
-	return {
+	var result: Dictionary = {
 		"success": _GF_VARIANT_ACCESS_SCRIPT.get_option_bool(
 			report,
 			"success",
@@ -1162,6 +1205,23 @@ static func _to_artifact_report_boundary(report: Dictionary) -> Dictionary:
 			)
 		),
 	}
+	_copy_error_diagnostic(report, result)
+	return result
+
+
+## 仅复制属于当前原文的诊断。JSON 值转换保留路径参数和精确数值绑定，并隔离嵌套容器。
+## [br]
+## @api private
+static func _copy_error_diagnostic(source: Dictionary, target: Dictionary) -> void:
+	var binding: Variant = source.get("error_diagnostic")
+	if not _DIAGNOSTIC_MESSAGE_SCRIPT.is_record(binding):
+		return
+	var record: Dictionary = binding
+	if record["message"] != target["error"]:
+		return
+	var normalized: Variant = _GF_VARIANT_ACCESS_SCRIPT.to_json_compatible(record)
+	if _DIAGNOSTIC_MESSAGE_SCRIPT.is_record(normalized):
+		target["error_diagnostic"] = normalized
 
 
 ## 将报告数组中的每项转换到统一产物报告边界结构。
@@ -1199,12 +1259,12 @@ static func _make_report_codec_options() -> Dictionary:
 ## @api private
 static func _resolve_text_status(
 	exists: bool,
-	existing_text: String,
-	text: String
+	existing_bytes: PackedByteArray,
+	next_bytes: PackedByteArray
 ) -> StringName:
 	if not exists:
 		return STATUS_NEW
-	if existing_text == text:
+	if existing_bytes == next_bytes:
 		return STATUS_UNCHANGED
 	return STATUS_CHANGED
 
@@ -1223,7 +1283,7 @@ static func _read_text_if_exists(output_path: String) -> Dictionary:
 			"error": "Could not read the existing text artifact: %s (%s)."
 			% [output_path, error_string(open_error)],
 		}
-	var text: String = file.get_as_text()
+	var bytes: PackedByteArray = file.get_buffer(file.get_length())
 	var read_error: Error = file.get_error()
 	file.close()
 	if read_error != OK:
@@ -1236,7 +1296,8 @@ static func _read_text_if_exists(output_path: String) -> Dictionary:
 		}
 	return {
 		"ok": true,
-		"text": text,
+		"text": bytes.get_string_from_utf8(),
+		"bytes": bytes,
 		"error_code": OK,
 		"error": "",
 	}
@@ -2704,7 +2765,7 @@ static func _sort_dictionary_by_key(data: Dictionary) -> Dictionary:
 	keys.sort()
 	var result: Dictionary = {}
 	for key: String in keys:
-		result[key] = _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
+		result[key] = _GF_VARIANT_ACCESS_SCRIPT.duplicate_graph(
 			data.get(key),
 			true
 		)

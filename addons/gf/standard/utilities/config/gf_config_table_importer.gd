@@ -50,13 +50,22 @@ static func parse_json_table(text: String, options: Dictionary = {}) -> Dictiona
 	var json: JSON = JSON.new()
 	var error: Error = json.parse(text)
 	if error != OK:
-		return {
+		var failure: Dictionary = {
 			"success": false,
 			"data": null,
-			"error": "JSON parse failed: %s" % json.get_error_message(),
 			"error_line": json.get_error_line(),
 			"source": source,
 		}
+		GFDiagnosticMessage.set_field(
+			failure,
+			"error",
+			GFDiagnosticMessage.create(
+				"config_pipeline.validation.parse_json",
+				"JSON parse failed: %s",
+				[json.get_error_message()]
+			)
+		)
+		return failure
 	if not budget.admit_value(json.data, "JSON parsed value"):
 		return _make_budget_parse_failure(budget, source)
 	return {
@@ -84,7 +93,7 @@ static func parse_json_table(text: String, options: Dictionary = {}) -> Dictiona
 ## [br]
 ## @param options: 可选参数，支持 source、row_numbers、header_row、trim_cells、skip_empty_lines、reject_duplicate_headers、reject_empty_header、require_header、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 error_prefix；另支持互斥的 work_limits 或 work_budget。
 ## [br]
-## @schema options: Dictionary，可包含 source、row_numbers、header_row、trim_cells、skip_empty_lines、reject_duplicate_headers、reject_empty_header、require_header、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 error_prefix；work_limits 为 GFConfigWorkBudget 限制字典，work_budget 为共享操作句柄，两者互斥。
+## @schema options: Dictionary，可包含 source、row_numbers、header_row、trim_cells、strict_row_width、skip_empty_lines、reject_duplicate_headers、reject_empty_header、require_header、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 error_prefix；work_limits 为 GFConfigWorkBudget 限制字典，work_budget 为共享操作句柄，两者互斥。
 ## [br]
 ## @return 结果字典，包含 success、data、header、row_locations 与 error。
 ## [br]
@@ -119,7 +128,7 @@ static func parse_rows_table(rows: Array[PackedStringArray], options: Dictionary
 ## [br]
 ## @param options: 可选参数，支持 delimiter、trim_cells、skip_empty_lines、reject_duplicate_headers、header_row、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix、source；另支持互斥的 work_limits 或 work_budget。
 ## [br]
-## @schema options: Dictionary，可包含 delimiter、trim_cells、skip_empty_lines、reject_duplicate_headers、header_row、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 source；work_limits 为 GFConfigWorkBudget 限制字典，work_budget 为共享操作句柄，两者互斥。
+## @schema options: Dictionary，可包含 delimiter、trim_cells、strict_row_width、skip_empty_lines、reject_duplicate_headers、header_row、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 source；work_limits 为 GFConfigWorkBudget 限制字典，work_budget 为共享操作句柄，两者互斥。
 ## [br]
 ## @return 结果字典，包含 success、data、header、row_locations 与 error。
 ## [br]
@@ -154,16 +163,21 @@ static func parse_csv_table(text: String, options: Dictionary = {}) -> Dictionar
 	if not budget.is_ok():
 		return _make_budget_parse_failure(budget, source)
 	if not GFVariantData.get_option_bool(parse_result, "success"):
-		return {
+		var failure: Dictionary = {
 			"success": false,
 			"data": null,
 			"header": PackedStringArray(),
 			"row_locations": [],
-			"error": GFVariantData.get_option_string(parse_result, "error"),
 			"error_line": GFVariantData.get_option_int(parse_result, "error_line"),
 			"error_column": GFVariantData.get_option_int(parse_result, "error_column"),
 			"source": source,
 		}
+		GFDiagnosticMessage.set_field(
+			failure,
+			"error",
+			GFDiagnosticMessage.get_field(parse_result, "error")
+		)
+		return failure
 
 	var rows: Array[PackedStringArray] = _get_parse_rows(parse_result)
 	var row_options: Dictionary = _make_budget_options(options, budget)
@@ -206,16 +220,25 @@ static func parse_config_file_table(text: String, options: Dictionary = {}) -> D
 	var config_file: ConfigFile = ConfigFile.new()
 	var parse_error: Error = config_file.parse(_normalize_config_file_text(text))
 	if parse_error != OK:
-		return {
+		var failure: Dictionary = {
 			"success": false,
 			"data": null,
 			"sections": PackedStringArray(),
 			"row_locations": [],
-			"error": "ConfigFile parse failed: %s" % error_string(parse_error),
 			"error_line": 0,
 			"error_column": 0,
 			"source": source,
 		}
+		GFDiagnosticMessage.set_field(
+			failure,
+			"error",
+			GFDiagnosticMessage.create(
+				"config_pipeline.validation.parse_config_file",
+				"ConfigFile parse failed: %s",
+				[error_string(parse_error)]
+			)
+		)
+		return failure
 
 	var section_field: StringName = GFVariantData.get_option_string_name(
 		options,
@@ -309,7 +332,7 @@ static func validate_json_table(
 		return _make_error_report(
 			&"",
 			"missing_schema",
-			"schema 为空。"
+			GFDiagnosticMessage.create("config_pipeline.validation.missing_schema", "schema 为空。")
 		)
 
 	var parsed: Dictionary = parse_json_table(text, shared_options)
@@ -369,7 +392,7 @@ static func validate_json_record(
 		return _make_error_report(
 			&"",
 			"missing_schema",
-			"schema 为空。"
+			GFDiagnosticMessage.create("config_pipeline.validation.missing_schema", "schema 为空。")
 		)
 
 	var parsed: Dictionary = parse_json_table(text, shared_options)
@@ -388,10 +411,10 @@ static func validate_json_record(
 		return _make_error_report(
 			schema.get_table_key(),
 			"invalid_json_record",
-			"JSON 记录根节点必须是 Dictionary。",
+			GFDiagnosticMessage.create("config_pipeline.validation.json_record_root", "JSON 记录根节点必须是 Dictionary。"),
 			{
 				"source": _get_parse_source(parsed),
-				"value": GFVariantData.duplicate_variant(data),
+				"value": GFVariantData.duplicate_graph(data),
 				"actual_value": type_string(typeof(data)),
 				"expected_value": "Dictionary",
 				"supported_formats": ["JSON object"],
@@ -435,7 +458,7 @@ static func validate_json_record(
 ## [br]
 ## @param options: 可选参数，支持 delimiter、trim_cells、skip_empty_lines、reject_duplicate_headers、header_row、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 source；另支持互斥的 work_limits 或 work_budget。
 ## [br]
-## @schema options: Dictionary，可包含 delimiter、trim_cells、skip_empty_lines、reject_duplicate_headers、header_row、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 source；work_limits 为 GFConfigWorkBudget 限制字典，work_budget 为共享操作句柄，两者互斥。
+## @schema options: Dictionary，可包含 delimiter、trim_cells、strict_row_width、skip_empty_lines、reject_duplicate_headers、header_row、comment_prefixes、comment_row_prefixes、comment_column_prefixes、comment_prefix_case_sensitive、enable_condition_directives、condition_symbols、condition_directive_prefix 和 source；work_limits 为 GFConfigWorkBudget 限制字典，work_budget 为共享操作句柄，两者互斥。
 ## [br]
 ## @return 校验报告；解析失败时返回失败报告。
 ## [br]
@@ -453,7 +476,7 @@ static func validate_csv_table(
 		return _make_error_report(
 			&"",
 			"missing_schema",
-			"schema 为空。"
+			GFDiagnosticMessage.create("config_pipeline.validation.missing_schema", "schema 为空。")
 		)
 
 	var parsed: Dictionary = parse_csv_table(text, shared_options)
@@ -512,7 +535,7 @@ static func validate_config_file_table(
 		return _make_error_report(
 			&"",
 			"missing_schema",
-			"schema 为空。"
+			GFDiagnosticMessage.create("config_pipeline.validation.missing_schema", "schema 为空。")
 		)
 
 	var parsed: Dictionary = parse_config_file_table(text, shared_options)
@@ -559,7 +582,7 @@ static func validate_config_file_table(
 ## [br]
 ## @return 结果字典，包含 success、text 与 error。
 ## [br]
-## @schema return: Dictionary，包含 success、text 和 error；预算失败另含 error_kind 和 budget_report，且不返回部分 data 或 text。
+## @schema return: Dictionary，包含 success、text 和 error；预算失败另含 error_kind 和 budget_report；转换失败另含 error_kind=record_conversion_failed、row_index 与 validation_report，且不返回部分 data 或 text。
 static func export_csv_table(
 	table_data: Variant,
 	schema: GFConfigTableSchema = null,
@@ -570,11 +593,13 @@ static func export_csv_table(
 		return _make_budget_export_failure(budget)
 	var normalized_rows: Dictionary = _normalize_table_rows(table_data)
 	if not GFVariantData.get_option_bool(normalized_rows, "success"):
-		return {
-			"success": false,
-			"text": "",
-			"error": "table_data must be Array[Dictionary] or Dictionary.",
-		}
+		var failure: Dictionary = { "success": false, "text": "", }
+		GFDiagnosticMessage.set_field(
+			failure,
+			"error",
+			GFDiagnosticMessage.create("config_pipeline.validation.export_table_type", "table_data must be Array[Dictionary] or Dictionary.")
+		)
+		return failure
 	var rows: Array[Dictionary] = _copy_dictionary_rows(
 		GFVariantData.get_option_value(
 			normalized_rows,
@@ -616,7 +641,9 @@ static func export_csv_table(
 		"coerce_values",
 		schema != null and schema.coerce_values
 	)
+	var row_index: int = -1
 	for row: Dictionary in rows:
+		row_index += 1
 		if not budget.consume_work(
 			columns.size() + 1,
 			"CSV export record"
@@ -633,7 +660,32 @@ static func export_csv_table(
 			)
 		):
 			return _make_budget_export_failure(budget)
-		var record: Dictionary = schema.coerce_record(row) if coerce_values and schema != null else row
+		var record: Dictionary = row
+		if coerce_values and schema != null:
+			var coercion_options: Dictionary = _make_budget_options(options, budget)
+			coercion_options["row_index"] = row_index
+			var coercion: Dictionary = schema.try_coerce_record(row, coercion_options)
+			if not budget.is_ok():
+				return _make_budget_export_failure(budget)
+			if not GFVariantData.get_option_bool(coercion, "ok"):
+				var failure: Dictionary = {
+					"success": false,
+					"text": "",
+					"error_kind": "record_conversion_failed",
+					"row_index": row_index,
+					"validation_report": coercion,
+				}
+				GFDiagnosticMessage.set_field(
+					failure,
+					"error",
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.export_csv_record",
+						"CSV record %d conversion failed.",
+						[row_index]
+					)
+				)
+				return failure
+			record = GFVariantData.as_dictionary(coercion["data"])
 		if not budget.admit_value(record, "CSV export candidate"):
 			return _make_budget_export_failure(budget)
 		if not lines.is_empty() and not budget.consume_output_bytes(1, "CSV newline"):
@@ -776,7 +828,11 @@ static func _parse_rows_table(
 	if rows.is_empty():
 		if require_header:
 			return _make_tabular_parse_failure(
-				"%s header row is missing." % error_prefix,
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.tabular_header_missing",
+					"%s header row is missing.",
+					[error_prefix]
+				),
 				source,
 				header_row_number,
 				1
@@ -827,6 +883,7 @@ static func _parse_rows_table(
 	var condition_stack: Array[Dictionary] = []
 	var header_found: bool = false
 	var source_header_width: int = 0
+	var strict_row_width: bool = GFVariantData.get_option_bool(options, "strict_row_width")
 
 	for row_array_index: int in range(rows.size()):
 		var row_work: int = rows[row_array_index].size() * (2 + comment_column_prefixes.size()) + header.size() * 2 + comment_row_prefixes.size() + condition_stack.size() + condition_symbols.size() + 1
@@ -846,7 +903,7 @@ static func _parse_rows_table(
 				comment_prefix_case_sensitive
 			)
 			header = _filter_tabular_row(row, selected_column_indices)
-			var header_error: String = _validate_tabular_header(
+			var header_error: Dictionary = _validate_tabular_header(
 				header,
 				reject_duplicate_headers,
 				reject_empty_header,
@@ -875,15 +932,18 @@ static func _parse_rows_table(
 			var directive_kind: StringName = GFVariantData.get_option_string_name(directive, "kind")
 			if directive_kind == &"invalid":
 				return _make_tabular_parse_failure(
-					"%s parse failed: %s"
-					% [
-						error_prefix,
-						GFVariantData.get_option_string(
-							directive,
-							"error",
-							"invalid_condition_directive"
-						),
-					],
+					GFDiagnosticMessage.create(
+						"config_pipeline.validation.tabular_error",
+						"%s parse failed: %s",
+						[
+							error_prefix,
+							GFVariantData.get_option_string(
+								directive,
+								"error",
+								"invalid_condition_directive"
+							),
+						]
+					),
 					source,
 					row_number,
 					1
@@ -910,7 +970,11 @@ static func _parse_rows_table(
 			if directive_kind == &"endif":
 				if condition_stack.is_empty():
 					return _make_tabular_parse_failure(
-						"%s parse failed: unexpected_condition_end" % error_prefix,
+						GFDiagnosticMessage.create(
+							"config_pipeline.validation.tabular_condition_end",
+							"%s parse failed: unexpected_condition_end",
+							[error_prefix]
+						),
 						source,
 						row_number,
 						1
@@ -928,9 +992,24 @@ static func _parse_rows_table(
 			comment_prefix_case_sensitive
 		):
 			continue
+		if strict_row_width and row.size() < source_header_width:
+			return _make_tabular_parse_failure(
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.tabular_error",
+					"%s parse failed: %s",
+					[error_prefix, "row_missing_cells"]
+				),
+				source,
+				row_number,
+				row.size() + 1
+			)
 		if row.size() > source_header_width:
 			return _make_tabular_parse_failure(
-				"%s parse failed: row_has_extra_cells" % error_prefix,
+				GFDiagnosticMessage.create(
+					"config_pipeline.validation.tabular_extra_cells",
+					"%s parse failed: row_has_extra_cells",
+					[error_prefix]
+				),
 				source,
 				row_number,
 				source_header_width + 1
@@ -956,7 +1035,11 @@ static func _parse_rows_table(
 
 	if not header_found and require_header:
 		return _make_tabular_parse_failure(
-			"%s header row is missing." % error_prefix,
+			GFDiagnosticMessage.create(
+				"config_pipeline.validation.tabular_header_missing",
+				"%s header row is missing.",
+				[error_prefix]
+			),
 			source,
 			header_row_number,
 			1
@@ -964,7 +1047,11 @@ static func _parse_rows_table(
 	if not condition_stack.is_empty():
 		var condition_info: Dictionary = condition_stack[condition_stack.size() - 1]
 		return _make_tabular_parse_failure(
-			"%s parse failed: missing_condition_end" % error_prefix,
+			GFDiagnosticMessage.create(
+				"config_pipeline.validation.tabular_condition_unclosed",
+				"%s parse failed: missing_condition_end",
+				[error_prefix]
+			),
 			source,
 			GFVariantData.get_option_int(
 				condition_info,
@@ -1001,8 +1088,8 @@ static func _get_parse_data(parsed: Dictionary) -> Variant:
 ## [br]
 ## @api private
 ## [br]
-static func _get_parse_error(parsed: Dictionary) -> String:
-	return GFVariantData.get_option_string(parsed, "error")
+static func _get_parse_error(parsed: Dictionary) -> Variant:
+	return GFDiagnosticMessage.get_field(parsed, "error")
 
 
 ## 从解析结果中读取 source。
@@ -1223,14 +1310,23 @@ static func _make_csv_syntax_failure(
 	line: int,
 	column: int
 ) -> Dictionary:
-	return {
+	var failure: Dictionary = {
 		"success": false,
 		"rows": [],
 		"row_numbers": PackedInt32Array(),
-		"error": "CSV parse failed: %s" % kind,
 		"error_line": line,
 		"error_column": column,
 	}
+	GFDiagnosticMessage.set_field(
+		failure,
+		"error",
+		GFDiagnosticMessage.create(
+			"config_pipeline.validation.parse_csv",
+			"CSV parse failed: %s",
+			[kind]
+		)
+	)
+	return failure
 
 
 ## 移除 CSV 文本开头的 UTF-8 BOM。
@@ -1389,7 +1485,7 @@ static func _validate_tabular_header(
 	reject_duplicate_headers: bool,
 	reject_empty_header: bool,
 	error_prefix: String
-) -> String:
+) -> Dictionary:
 	var has_named_column: bool = false
 	var seen: Dictionary = {}
 	for column_name: String in header:
@@ -1397,14 +1493,19 @@ static func _validate_tabular_header(
 			continue
 		has_named_column = true
 		if reject_duplicate_headers and seen.has(column_name):
-			return (
-				"%s header has duplicate column: %s"
-				% [error_prefix, column_name]
+			return GFDiagnosticMessage.create(
+				"config_pipeline.validation.tabular_duplicate_header",
+				"%s header has duplicate column: %s",
+				[error_prefix, column_name]
 			)
 		seen[column_name] = true
 	if reject_empty_header and not has_named_column:
-		return "%s header row is empty." % error_prefix
-	return ""
+		return GFDiagnosticMessage.create(
+			"config_pipeline.validation.tabular_header_empty",
+			"%s header row is empty.",
+			[error_prefix]
+		)
+	return {}
 
 
 ## 构造带记录、表头、行位置和来源信息的成功解析结果。
@@ -1436,21 +1537,26 @@ static func _make_tabular_parse_success(
 ## @api private
 ## [br]
 static func _make_tabular_parse_failure(
-	error: String,
+	error: Variant,
 	source: String,
 	line_number: int,
 	column_number: int
 ) -> Dictionary:
-	return {
+	var failure: Dictionary = {
 		"success": false,
 		"data": null,
 		"header": PackedStringArray(),
 		"row_locations": [],
-		"error": error,
 		"error_line": line_number,
 		"error_column": column_number,
 		"source": source,
 	}
+	GFDiagnosticMessage.set_field(
+		failure,
+		"error",
+		error
+	)
+	return failure
 
 
 ## 识别单元格中的条件指令并解析其符号信息。
@@ -1680,7 +1786,7 @@ static func _make_config_file_field_location(
 static func _make_error_report(
 	table_name: StringName,
 	kind: String,
-	message: String,
+	message: Variant,
 	context: Dictionary = {}
 ) -> Dictionary:
 	return GFConfigValidationReport.new().make_error_report(
@@ -1842,19 +1948,24 @@ static func _format_csv_cell(
 ## @api private
 static func _make_budget_parse_failure(budget: GFConfigWorkBudget, source: String) -> Dictionary:
 	var report: Dictionary = budget.get_report()
-	return {
+	var failure: Dictionary = {
 		"success": false,
 		"data": null,
 		"header": PackedStringArray(),
 		"sections": PackedStringArray(),
 		"row_locations": [],
 		"error_kind": report["error_kind"],
-		"error": report["error"],
 		"error_line": 0,
 		"error_column": 0,
 		"source": source,
 		"budget_report": report,
 	}
+	GFDiagnosticMessage.set_field(
+		failure,
+		"error",
+		GFDiagnosticMessage.get_field(report, "error")
+	)
+	return failure
 
 
 ## 导出预算失败不泄漏已经构建的前缀文本。
@@ -1862,13 +1973,18 @@ static func _make_budget_parse_failure(budget: GFConfigWorkBudget, source: Strin
 ## @api private
 static func _make_budget_export_failure(budget: GFConfigWorkBudget) -> Dictionary:
 	var report: Dictionary = budget.get_report()
-	return {
+	var failure: Dictionary = {
 		"success": false,
 		"text": "",
 		"error_kind": report["error_kind"],
-		"error": report["error"],
 		"budget_report": report,
 	}
+	GFDiagnosticMessage.set_field(
+		failure,
+		"error",
+		GFDiagnosticMessage.get_field(report, "error")
+	)
+	return failure
 
 
 ## 预算违规使用稳定问题种类，避免被包装成普通格式解析错误。
@@ -1879,7 +1995,7 @@ static func _make_budget_validation_failure(budget: GFConfigWorkBudget, schema: 
 	var report: Dictionary = _make_error_report(
 		schema.get_table_key() if schema != null else &"",
 		str(evidence["error_kind"]),
-		str(evidence["error"])
+		GFDiagnosticMessage.get_field(evidence, "error")
 	)
 	report["budget_report"] = evidence
 	return report

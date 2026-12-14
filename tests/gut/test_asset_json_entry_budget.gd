@@ -126,7 +126,7 @@ func test_gf_reader_owns_byte_budget_and_project_owns_entry_budget() -> void:
 	_remove_fixture(entries_path)
 
 
-func test_gf_reader_clamps_requested_bytes_to_one_mib() -> void:
+func test_asset_policy_clamps_requested_bytes_to_one_mib() -> void:
 	var fixture_path: String = _fixture_path("absolute_limit")
 	_assert_fixture_written(fixture_path, '{"value":1}')
 
@@ -140,11 +140,11 @@ func test_gf_reader_clamps_requested_bytes_to_one_mib() -> void:
 	assert_true(GFVariantData.get_option_bool(report, "ok"))
 	assert_true(
 		GFVariantData.get_option_int(report, "max_bytes")
-		== GFBoundedJsonObjectReader.ABSOLUTE_MAX_BYTES
+		== 1024 * 1024
 	)
 	assert_true(
 		GFVariantData.get_option_int(report, "max_file_bytes")
-		== GFBoundedJsonObjectReader.ABSOLUTE_MAX_BYTES
+		== 1024 * 1024
 	)
 	_remove_fixture(fixture_path)
 
@@ -154,13 +154,13 @@ func test_current_asset_json_inputs_fit_gf_one_mib_boundary() -> void:
 		var path: String = GFVariantData.get_option_string(policy, "path")
 		var report: Dictionary = _read_with_asset_policy(
 			path,
-			GFBoundedJsonObjectReader.ABSOLUTE_MAX_BYTES,
+			1024 * 1024,
 			GFVariantData.get_option_int(policy, "max_depth"),
 			GFVariantData.get_option_int(policy, "max_entries")
 		)
 		assert_true(
 			GFVariantData.get_option_bool(report, "ok"),
-			"当前素材 JSON 必须适配 GF 的 1 MiB 信任边界：%s；%s" % [
+			"当前素材 JSON 必须适配 项目的 1 MiB 信任边界：%s；%s" % [
 				path,
 				GFVariantData.get_option_string(report, "message"),
 			]
@@ -175,10 +175,10 @@ func _read_with_asset_policy(
 	max_depth: int,
 	max_entries: int
 ) -> Dictionary:
-	var read_report: Dictionary = GFBoundedJsonObjectReader.read_object(
+	var read_report: Dictionary = GFJsonDocumentReader.read_file(
 		path,
-		max_bytes,
-		max_depth
+		GFJsonDocumentReader.Root.OBJECT,
+		ENTRY_BUDGET_SCRIPT.reader_options(max_bytes, max_depth)
 	)
 	return ENTRY_BUDGET_SCRIPT.apply_to_read_report(read_report, max_entries)
 

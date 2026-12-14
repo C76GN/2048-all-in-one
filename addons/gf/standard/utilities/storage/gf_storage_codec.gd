@@ -201,7 +201,7 @@ const _METADATA_FIELDS: Array = [
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 @export var max_decode_bytes: int = 64 * 1024 * 1024:
 	set(value):
 		if value <= 0:
@@ -213,6 +213,14 @@ const _METADATA_FIELDS: Array = [
 ## [br]
 ## @api public
 @export var normalize_json_numbers: bool = false
+
+
+# --- 私有变量 ---
+
+## 框架同步读取可为下一次 decode 领取同次 JSON parse 投影；decode 入口先消费，重入调用不会继承。
+## [br]
+## @api private
+var _json_projection_requested: bool = false
 
 
 # --- 公共方法 ---
@@ -247,7 +255,7 @@ func encode(data: Dictionary, options: Dictionary = {}) -> PackedByteArray:
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @param data: 要编码的业务字典。
 ## [br]
@@ -328,6 +336,8 @@ func encode_result(data: Dictionary, options: Dictionary = {}) -> Dictionary:
 ## [br]
 ## @schema options: Dictionary，可包含 format、use_compression、obfuscation_key、use_integrity_checksum、strict_integrity、normalize_json_numbers、require_integrity_checksum 和 max_decode_bytes；字节上限必须是正 int，默认 64 MiB，同时约束解压输出和明文解析。已移除的 max_decompressed_bytes 选项被拒绝，不提供别名。JSON 解码还受 GFVariantJsonCodec 默认遍历预算约束，超限不返回部分载荷。无法区分损坏流与输出预算耗尽的解压失败保守返回 LIMIT_EXCEEDED。
 func decode(bytes: PackedByteArray, options: Dictionary = {}) -> GFStorageReadResult:
+	var preserve_json_projection: bool = _json_projection_requested
+	_json_projection_requested = false
 	var active_format: Format = _get_format(options)
 	var should_compress: bool = GFVariantData.get_option_bool(
 		options,
@@ -430,7 +440,11 @@ func decode(bytes: PackedByteArray, options: Dictionary = {}) -> GFStorageReadRe
 				GFStorageReadResult.IntegrityStatus.INVALID,
 				document_schema_version
 			)
-		if _verify_document_integrity(document, active_format):
+		var checksum_input: Dictionary = GFVariantData.as_dictionary(
+			deserialize_result.get("json_projection"),
+			document
+		)
+		if _verify_document_integrity(checksum_input, active_format):
 			integrity_status = GFStorageReadResult.IntegrityStatus.VALID
 		else:
 			integrity_status = GFStorageReadResult.IntegrityStatus.INVALID
@@ -451,14 +465,15 @@ func decode(bytes: PackedByteArray, options: Dictionary = {}) -> GFStorageReadRe
 			document_schema_version
 		)
 
-	return (
-		GFStorageReadResult.new().configure_success(
-			payload,
-			metadata,
-			integrity_status,
-			document_schema_version
-		)
+	var result: GFStorageReadResult = GFStorageReadResult.new().configure_success(
+		payload,
+		metadata,
+		integrity_status,
+		document_schema_version
 	)
+	if preserve_json_projection and deserialize_result.has("json_projection"):
+		result.capture_json_projection_for_framework(deserialize_result.get("json_projection"))
+	return result
 
 
 ## 序列化字典。JSON 格式会递归排序字典键，并把 Godot 值类型转为 JSON 安全标记。
@@ -496,7 +511,7 @@ func deserialize_dictionary(bytes: PackedByteArray, p_format: Format = Format.JS
 
 
 ## 计算当前数据按指定格式序列化后的 SHA-256。
-## JSON 格式会在 checksum 输入中规范化整数字面量，避免不同 Godot 版本解析 JSON 数字类型导致误判损坏。
+## JSON 的摘要取自实际写入的 JSON 树，按键排序并归一化可精确表示的整数，保留类型标记并区分正负无穷。
 ## [br]
 ## @api public
 ## [br]
@@ -510,16 +525,42 @@ func deserialize_dictionary(bytes: PackedByteArray, p_format: Format = Format.JS
 ## [br]
 ## @return checksum hex 字符串；JSON 输入不完整或超出默认遍历预算时返回空字符串。
 func calculate_checksum(data: Dictionary, p_format: Format = Format.JSON) -> String:
-	if p_format == Format.JSON and not _is_complete_json_input(data):
-		return ""
-	var checksum_data: Dictionary = _normalize_checksum_data(data, p_format)
-	var bytes: PackedByteArray = _serialize_dictionary(checksum_data, p_format)
+	var bytes: PackedByteArray = _serialize_dictionary(data, p_format)
 	if bytes.is_empty():
+		return ""
+	if p_format == Format.JSON:
+		var projection: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+		if projection is Dictionary:
+			var fields: Dictionary = projection
+			return _checksum_json_projection(fields)
 		return ""
 	var hashing: HashingContext = HashingContext.new()
 	var _start_error: Error = hashing.start(HashingContext.HASH_SHA256)
 	var _update_error: Error = hashing.update(bytes)
 	return hashing.finish().hex_encode()
+
+
+# --- 框架内部方法 ---
+
+## 为框架同步消费者保留同次有界 parse 的只读 JSON 投影；Binary 不创建投影，普通 decode 不承担保留成本。
+## [br]
+## @api framework_internal
+## [br]
+## @since 12.0.0
+## [br]
+## @param bytes: 本次物理读取的字节。
+## [br]
+## @param options: 与 decode 相同的 codec 选项。
+## [br]
+## @schema options: Dictionary，沿用 decode 的格式、完整性及字节预算选项。
+## [br]
+## @return: 正常读取结果；投影只在原生结果内共享，不进入公开 Dictionary 协议。
+func decode_with_json_projection_for_framework(bytes: PackedByteArray, options: Dictionary) -> GFStorageReadResult:
+	var previous_request: bool = _json_projection_requested
+	_json_projection_requested = true
+	var result: GFStorageReadResult = decode(bytes, options)
+	_json_projection_requested = previous_request
+	return result
 
 
 # --- 私有/辅助方法 ---
@@ -690,6 +731,8 @@ func _verify_document_integrity(document: Dictionary, active_format: Format) -> 
 	var _digest_erased: bool = checksum_integrity.erase(DIGEST_KEY)
 	checksum_descriptor[INTEGRITY_KEY] = checksum_integrity
 	checksum_document[DOCUMENT_KEY] = checksum_descriptor
+	if active_format == Format.JSON:
+		return _checksum_json_projection(checksum_document) == expected
 	return calculate_checksum(checksum_document, active_format) == expected
 
 
@@ -776,7 +819,7 @@ func _deserialize_dictionary(bytes: PackedByteArray, p_format: Format) -> Dictio
 	)
 
 
-## 在 byte_limit 内按格式解析 bytes 并严格恢复 JSON 标记；失败时返回空 data，不交付部分 marker。
+## 在 byte_limit 内按格式解析 bytes 并严格恢复 JSON 标记，同时保留验算摘要所需的原始 JSON 表示。
 ## 字节或 JSON 遍历超限带 limit_exceeded，其他格式失败保留普通 decode failure。
 ## [br]
 ## @api private
@@ -819,7 +862,11 @@ func _try_deserialize_dictionary(
 				var data: Dictionary = restored
 				if should_normalize_json_numbers:
 					data = _normalize_dictionary_numbers(data)
-				return { "ok": true, "data": data }
+				return {
+					"ok": true,
+					"data": data,
+					"json_projection": parsed,
+				}
 			return { "ok": false, "data": {} }
 
 
@@ -873,48 +920,46 @@ func _make_dictionary_sort_key(key: Variant) -> String:
 	)
 
 
-## Binary checksum 输入保持原字典；JSON 输入先归一数字，再经 JSON 序列化往返归一。
+## 校验实际 JSON 树的遍历预算，再对排序后的键和精确归一的数值计算 SHA-256。
 ## [br]
 ## @api private
 ## [br]
-func _normalize_checksum_data(data: Dictionary, p_format: Format) -> Dictionary:
-	if p_format != Format.JSON:
-		return data
-
-	var normalized: Dictionary = _normalize_dictionary_numbers(data)
-	var bytes: PackedByteArray = _serialize_dictionary(normalized, p_format)
-	if bytes.is_empty():
-		return normalized
-	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
-	if parsed is Dictionary:
-		var parsed_dictionary: Dictionary = parsed
-		return _normalize_dictionary_numbers(parsed_dictionary)
-	return normalized
+func _checksum_json_projection(projection: Dictionary) -> String:
+	if not _is_complete_json_input(projection):
+		return ""
+	var normalized: Dictionary = _normalize_dictionary_numbers(projection, true)
+	return JSON.stringify(
+		normalized,
+		"",
+		true,
+		true
+	).sha256_text()
 
 
-## 递归处理字典值与数组，把近似整数的 float 转成 int；其他值保持原样。
+## 递归处理数组和字典中的数值。校验时只归一精确整数，交付时使用 Storage 的数值选项。
 ## [br]
 ## @api private
 ## [br]
-func _normalize_numbers(value: Variant) -> Variant:
+func _normalize_numbers(value: Variant, exact_only: bool) -> Variant:
 	if value is Dictionary:
 		var result: Dictionary = {}
 		var dictionary: Dictionary = value
 		for key: Variant in dictionary.keys():
-			result[key] = _normalize_numbers(dictionary[key])
+			result[key] = _normalize_numbers(
+				dictionary[key],
+				exact_only
+			)
 		return result
 	if value is Array:
 		var result: Array = []
 		for item: Variant in value:
-			result.append(_normalize_numbers(item))
+			result.append(_normalize_numbers(item, exact_only))
 		return result
 	if value is float:
 		var float_value: float = value
-		if is_equal_approx(
-			float_value,
-			floorf(float_value)
-		):
-			return int(float_value)
+		if exact_only and not GFVariantData.is_exact_integer(float_value):
+			return float_value
+		return GFVariantJsonCodec.normalize_json_float_for_framework(float_value)
 	return value
 
 
@@ -922,8 +967,8 @@ func _normalize_numbers(value: Variant) -> Variant:
 ## [br]
 ## @api private
 ## [br]
-func _normalize_dictionary_numbers(data: Dictionary) -> Dictionary:
-	return GFVariantData.as_dictionary(_normalize_numbers(data))
+func _normalize_dictionary_numbers(data: Dictionary, exact_only: bool = false) -> Dictionary:
+	return GFVariantData.as_dictionary(_normalize_numbers(data, exact_only))
 
 
 ## key 为零时原样返回 bytes；否则校验 Base64 文本、解码后执行 XOR 还原。

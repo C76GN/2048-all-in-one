@@ -310,6 +310,21 @@ func to_dict() -> Dictionary:
 	}
 
 
+## 取得此请求失败处的物理 I/O 诊断。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return: 诊断字典的副本。
+## [br]
+## @schema return: operation、member、error_code、root_utf16_units 和 path_utf16_units，未取得与本次返回码匹配的位置诊断时为空；仍须检查操作返回码。
+func get_io_diagnostic() -> Dictionary:
+	if _read_result != null:
+		return _read_result.io_diagnostic.duplicate()
+	return GFVariantData.get_option_dictionary(_write_validation_report, "io_diagnostic").duplicate()
+
+
 # --- 框架内部方法 ---
 
 ## 为脱敏结算诊断读取分类，避免仅查询标量时复制完整读载荷。
@@ -318,7 +333,7 @@ func to_dict() -> Dictionary:
 ## [br]
 ## @layer standard/utilities/storage
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 读取结果的 FailureKind 整数；没有读取结果时返回 -1。
 func get_read_failure_kind_for_framework() -> int:

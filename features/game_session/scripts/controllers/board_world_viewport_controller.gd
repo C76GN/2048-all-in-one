@@ -100,6 +100,8 @@ var _input_mapping: GFInputMappingUtility
 var _signal_utility: GFSignalUtility
 var _clock_utility: GameClockUtility
 var _realtime_timer: GameRealtimeTimerUtility
+var _app_paused: bool = false
+var _app_unfocused: bool = false
 var _performance_trace_utility: GamePerformanceTraceUtility
 var _touch_input_source: GFVirtualInputSource
 var _touch_action_pulse: GameVirtualActionPulseUtility
@@ -155,10 +157,20 @@ func _exit_tree() -> void:
 
 
 func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_IN:
+			_app_unfocused = what == NOTIFICATION_APPLICATION_FOCUS_OUT
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_RESUMED:
+			_app_paused = what == NOTIFICATION_APPLICATION_PAUSED
+		NOTIFICATION_PAUSED:
+			if is_instance_valid(_performance_trace_utility):
+				_performance_trace_utility.break_frame_continuity()
 	if (
 		what == NOTIFICATION_APPLICATION_FOCUS_OUT
 		or what == NOTIFICATION_APPLICATION_PAUSED
 	):
+		if is_instance_valid(_performance_trace_utility):
+			_performance_trace_utility.break_frame_continuity()
 		# 微信切后台、系统弹窗或失焦时可能不再补发 ScreenTouch release。
 		# 主动清理整个序列，避免旧 pointer 永久把后续首指判成多指，或让
 		# 已提交滑动后的 GFSpatialCanvas2D 一直保持禁用。
@@ -460,7 +472,9 @@ func _get_content_position() -> Vector2:
 
 func _record_acceptance_frame() -> void:
 	if (
-		not is_instance_valid(_performance_trace_utility)
+		_app_paused
+		or _app_unfocused
+		or not is_instance_valid(_performance_trace_utility)
 		or not _performance_trace_utility.is_acceptance_measurement_active()
 	):
 		return

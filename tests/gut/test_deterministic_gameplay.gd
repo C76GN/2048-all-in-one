@@ -215,15 +215,19 @@ func test_gf_canonical_hash_protocol_has_golden_corpus_and_strict_schemas() -> v
 
 	assert_true(
 		actual
-		== "0e2f4ce83e5aefdb9054d248628e44f169549412a08a84406d978568377b8231",
-		"GF typed-marker canonical bytes 的黄金摘要不得静默漂移。"
+		== "069840f4c90e1253d9e5fd56b76127a1580b9927e8c56da2db9aebf434acd27e",
+		"GF canonical v2 的黄金摘要不得静默漂移。"
 	)
 	assert_true(
-		ReplayCheckpoint.SCHEMA_VERSION == 3
-		and ReplayData.SCHEMA_VERSION == 5
-		and ReplayCatalogSaveData.SCHEMA_VERSION == 6
-		and BookmarkData.SCHEMA_VERSION == 6
-		and BookmarkCatalogSaveData.SCHEMA_VERSION == 9,
+		GFDeterministicVariantSerializer.CANONICAL_VERSION == 2
+		and ReplayCheckpoint.SCHEMA_VERSION == 4
+		and ReplayData.SCHEMA_VERSION == 6
+		and ReplayCatalogSaveData.SCHEMA_VERSION == 7
+		and BookmarkData.SCHEMA_VERSION == 7
+		and BookmarkCatalogSaveData.SCHEMA_VERSION == 10
+		and GameResultRecordedData.SCHEMA_VERSION == 3
+		and GameStatsSaveData.SCHEMA_VERSION == 6
+		and GameSaveGraphUtility.PROFILE_SCHEMA_VERSION == 14,
 		"checksum 协议变化必须由 checkpoint、条目和 section 严格 schema 共同承载。"
 	)
 
@@ -277,6 +281,12 @@ func test_checkpoint_compatibility_and_session_paths_preserve_exact_hashes() -> 
 	assert_not_null(session_checkpoint)
 	if compatibility_checkpoint == null or session_checkpoint == null:
 		return
+	var persisted: Dictionary = session_checkpoint.to_dict()
+	assert_not_null(ReplayCheckpoint.from_dict(persisted))
+	persisted[&"canonical_version"] = 1
+	assert_null(ReplayCheckpoint.from_dict(persisted), "旧摘要不能作为当前回放校验点加载。")
+	var _removed: bool = persisted.erase(&"canonical_version")
+	assert_null(ReplayCheckpoint.from_dict(persisted), "缺少摘要版本时不得推断当前协议。")
 	assert_true(
 		compatibility_checkpoint.to_dict() == session_checkpoint.to_dict(),
 		"冻结规则集热路径必须逐字段保持现有回放 checkpoint 哈希与元数据。"

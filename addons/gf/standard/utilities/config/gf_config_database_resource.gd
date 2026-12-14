@@ -3,7 +3,8 @@
 ## GFConfigDatabaseResource: 可保存为 Godot Resource 的通用配置数据库。
 ##
 ## 用于聚合多张 GFConfigTableResource，作为导表工具生成的整包配置产物。
-## 该资源只承载通用表集合、校验入口和元数据，不绑定业务表语义、构建 profile 或热更新策略。
+## 该资源是可变作者容器；运行期由 GFResourceConfigProvider 捕获并发布独立快照，
+## 编辑此资源不会改写已发布配置。它不绑定业务表语义或构建 profile。
 ## [br]
 ## @api public
 ## [br]
@@ -392,7 +393,7 @@ func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -
 				&"",
 				index,
 				&"",
-				"配置数据库包含空表资源。",
+				GFDiagnosticMessage.create("config_pipeline.the_configuration_database_contains_an_empty_table_resource", "配置数据库包含空表资源。"),
 				{ "row_index": index }
 			)
 			continue
@@ -406,7 +407,7 @@ func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -
 				&"",
 				index,
 				&"",
-				"配置数据库包含空表名资源。",
+				GFDiagnosticMessage.create("config_pipeline.the_configuration_database_contains_a_resource_with_an", "配置数据库包含空表名资源。"),
 				{ "row_index": index }
 			)
 			continue
@@ -419,7 +420,11 @@ func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -
 				table_key,
 				index,
 				&"",
-				"配置数据库表名重复：%s。" % String(table_key),
+				GFDiagnosticMessage.create(
+					"config_pipeline.duplicate_table_name_in_the_configuration_database",
+					"配置数据库表名重复：%s。",
+					[String(table_key)]
+				),
 				{ "row_index": index }
 			)
 		seen_tables[table_key] = true
@@ -432,7 +437,11 @@ func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -
 				table_key,
 				null,
 				&"",
-				"配置表资源缺少 schema：%s。" % String(table_key)
+				GFDiagnosticMessage.create(
+					"config_pipeline.the_configuration_table_resource_is_missing_its_schema",
+					"配置表资源缺少 schema：%s。",
+					[String(table_key)]
+				)
 			)
 			continue
 
@@ -445,8 +454,11 @@ func _validate_table_resource_entries(report: Dictionary, options: Dictionary) -
 				table_key,
 				null,
 				&"table_name",
-				"配置表资源 table_name 与 schema.table_name 不一致：%s != %s。"
-				% [String(table_key), String(schema_key)],
+				GFDiagnosticMessage.create(
+					"config_pipeline.the_table_resource_s_table_name_differs_from",
+					"配置表资源 table_name 与 schema.table_name 不一致：%s != %s。",
+					[String(table_key), String(schema_key)]
+				),
 				{ "expected_value": table_key, "actual_value": schema_key, }
 			)
 			continue

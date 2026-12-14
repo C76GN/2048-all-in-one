@@ -189,7 +189,7 @@ func configure(changes: Array[Dictionary], options: Dictionary = {}) -> GFEditor
 	command_name = _GF_VARIANT_ACCESS_SCRIPT.get_option_string(
 		options,
 		"command_name",
-		"Edit Object Properties"
+		GFEditorText.text("editor.property_batch_command.edit_object_properties")
 	)
 	metadata = _GF_VARIANT_ACCESS_SCRIPT.get_option_dictionary(options, "metadata")
 	_execution_entries.clear()
@@ -1479,7 +1479,7 @@ func _set_last_report(report: Dictionary) -> void:
 ## [br]
 ## @api private
 func _duplicate_value(value: Variant, duplicate_resources: bool) -> Variant:
-	return _GF_VARIANT_ACCESS_SCRIPT.duplicate_variant(
+	return _GF_VARIANT_ACCESS_SCRIPT.duplicate_graph(
 		value,
 		true,
 		duplicate_resources

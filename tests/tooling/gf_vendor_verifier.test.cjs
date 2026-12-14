@@ -192,7 +192,7 @@ test("stable verifier hashes the downloaded framework archive", () => {
 	);
 });
 
-test("development verifier keeps the canonical main full-CI contract", () => {
+test("development verifier requires full CI on the official develop branch", () => {
 	const sourceCommit = "4".repeat(40);
 	const fixture = {
 		run: {
@@ -204,7 +204,7 @@ test("development verifier keeps the canonical main full-CI contract", () => {
 			event: "push",
 			path: ".github/workflows/ci.yml",
 			name: `GF CI|mode=full|pr=0|head=${sourceCommit}|base=${sourceCommit}`,
-			head_branch: "main",
+			head_branch: "develop",
 		},
 		jobs: {jobs: [
 			{name: `GF full validation (${sourceCommit})`, status: "completed", conclusion: "success"},
@@ -223,6 +223,9 @@ test("development verifier keeps the canonical main full-CI contract", () => {
 			"[ordered]@{ issues = @($issues) } | ConvertTo-Json -Compress",
 		].join("\n");
 		assert.deepEqual(JSON.parse(runPowerShell(body)).issues, []);
+		fixture.run.head_branch = "main";
+		fs.writeFileSync(fixturePath, JSON.stringify(fixture), "utf8");
+		assert.match(JSON.parse(runPowerShell(body)).issues.join("\n"), /target official develop/);
 	} finally {
 		fs.rmSync(fixtureRoot, {recursive: true, force: true});
 	}

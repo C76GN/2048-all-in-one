@@ -18,8 +18,9 @@ func test_action_queue_waits_for_board_tween_batch() -> void:
 	queue.init()
 	var action: ProbeTweenBatchAction = ProbeTweenBatchAction.new(target, Vector2(32.0, 8.0), 10.0)
 	var following_action_ran: Array[bool] = [false]
-	var following_action: GFCallableAction = GFCallableAction.new(func() -> void:
+	var following_action: GFCallableAction = GFCallableAction.new(func() -> GFActionExecution:
 		following_action_ran[0] = true
+		return GFActionExecution.success()
 	)
 
 	queue.enqueue(action)
@@ -38,29 +39,35 @@ func test_cancel_releases_waiter_and_kills_tracked_tweens() -> void:
 	var target: Node2D = Node2D.new()
 	add_child_autofree(target)
 	var action: ProbeTweenBatchAction = ProbeTweenBatchAction.new(target, Vector2(64.0, 0.0), 10.0)
-	var result: Variant = action.execute()
-	var completed: Array[bool] = [false]
-	if result is Signal:
-		var completion_signal: Signal = result
-		var _completion_connected: int = completion_signal.connect(func() -> void:
-			completed[0] = true
-		)
+	var result: GFActionExecution = action.execute()
+	assert_true(result.is_pending())
+	result.request_cancel(&"test_cancel")
+	assert_true(result.is_cancelled() and result.has_stopped_writing())
+	assert_true(target.position == Vector2.ZERO)
 
-	action.cancel()
 
-	assert_true(result is Signal, "有时长的 Tween 批次必须返回可等待 Signal。")
-	assert_true(completed[0], "取消 Tween 批次必须释放 GF 队列等待者。")
+func test_replacing_a_batch_retires_only_the_previous_execution() -> void:
+	var target: Node2D = Node2D.new()
+	add_child_autofree(target)
+	var action: ProbeTweenBatchAction = ProbeTweenBatchAction.new(target, Vector2.RIGHT, 10.0)
+	var first: GFActionExecution = action.execute()
+	var second: GFActionExecution = action.execute()
+	assert_true(first != second and first.is_cancelled() and first.has_stopped_writing())
+	first.request_finish()
+	assert_true(second.is_pending())
+	remove_child(target)
+	assert_true(second.is_cancelled() and second.has_stopped_writing())
 
 
 func test_finish_advances_tracked_tweens_to_final_state() -> void:
 	var target: Node2D = Node2D.new()
 	add_child_autofree(target)
 	var action: ProbeTweenBatchAction = ProbeTweenBatchAction.new(target, Vector2(96.0, 24.0), 10.0)
-	var result: Variant = action.execute()
+	var result: GFActionExecution = action.execute()
 
-	action.finish()
+	result.request_finish()
 
-	assert_true(result is Signal, "有时长的 Tween 批次必须返回可等待 Signal。")
+	assert_true(result.is_successful() and result.has_stopped_writing())
 	assert_true(target.position.is_equal_approx(Vector2(96.0, 24.0)), "立即完成必须推进到 Tween 最终状态。")
 
 
@@ -253,7 +260,11 @@ class ProbeTweenBatchAction extends BoardTweenBatchAction:
 		target_position = p_target_position
 		duration = p_duration
 
-	func execute() -> Variant:
+	func execute() -> GFActionExecution:
+		var execution: GFActionExecution = _begin_execution()
+		if not execution.is_pending():
+			return execution
+		execution.cancel_on_tree_exit(target)
 		var tween: Tween = target.create_tween()
 		var _property_tweener: PropertyTweener = tween.tween_property(
 			target,
@@ -261,12 +272,13 @@ class ProbeTweenBatchAction extends BoardTweenBatchAction:
 			target_position,
 			duration
 		)
-		return _wait_for_tweens([tween], target)
+		_track_tweens([tween], target)
+		return execution
 
 
 class ProbeMotionAction extends BoardTweenBatchAction:
-	func execute() -> Variant:
-		return null
+	func execute() -> GFActionExecution:
+		return GFActionExecution.success()
 
 	func get_motion_profile() -> GameTileMotionProfile:
 		return _tile_motion_profile
@@ -283,9 +295,9 @@ class ProbeQueuedMotionAction extends BoardTweenBatchAction:
 		label = p_label
 		execution_order = p_execution_order
 
-	func execute() -> Variant:
+	func execute() -> GFActionExecution:
 		execution_order.append(label)
-		return null
+		return GFActionExecution.success()
 
 
 class ProbePaintAction extends BoardTweenBatchAction:
@@ -295,10 +307,10 @@ class ProbePaintAction extends BoardTweenBatchAction:
 	func _init(p_tile: Node2D) -> void:
 		tile = p_tile
 
-	func execute() -> Variant:
+	func execute() -> GFActionExecution:
 		executed = true
 		tile.scale = Vector2.ONE
-		return null
+		return GFActionExecution.success()
 
 
 class ProbeFeedbackTile extends Tile:

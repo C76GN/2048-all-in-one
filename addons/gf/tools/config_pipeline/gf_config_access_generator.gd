@@ -138,6 +138,86 @@ const _VALUE_TYPE_ARRAY: String = "array"
 
 # --- 公共方法 ---
 
+## 检查显式 GDScript 全局类型名可原样用于生成的 class_name 声明。
+## [br]
+## @api framework_internal
+## [br]
+## @param value: 项目指定的代码类型名。
+## [br]
+## @return 名称符合生成器标识符规则且未占用引擎内置类型名时为 true。
+static func is_valid_global_class_name(value: String) -> bool:
+	if (
+		not _is_valid_identifier(value)
+		or _is_gdscript_reserved_word(value)
+		or ClassDB.class_exists(value)
+		or Engine.has_singleton(value)
+	):
+		return false
+	for type_id: int in range(TYPE_MAX):
+		if type_string(type_id) == value:
+			return false
+	return value not in [
+		"_",
+		"Variant",
+		"when",
+		"namespace",
+		"trait",
+		"PI",
+		"TAU",
+		"INF",
+		"NAN",
+	]
+
+
+## 声明本次导出使用的生成器、源码和实例配置，供清单追溯及交付核验。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @return 完整描述允许比较两次生成；返回空字典会重新生成。
+## [br]
+## @schema return: Dictionary。implementation_path:String 为独立源码或内部类的外层源码 URI；implementation_variant:String 区分同文件实现；implementation_version:int 为正整数；configuration_key:String 稳定表示影响输出的全部实例设置，无配置时为空；implementation_dependencies:Array[String] 或 PackedStringArray 列出额外输入文件。
+func get_stage_descriptor() -> Dictionary:
+	if get_script() != GFConfigAccessGenerator:
+		return {}
+	return {
+		"implementation_path": "res://addons/gf/tools/config_pipeline/gf_config_access_generator.gd",
+		"implementation_variant": "gdscript",
+		"implementation_version": 2,
+		"configuration_key": "",
+		"implementation_dependencies": [],
+	}
+
+
+## 声明该输出将注册的 Godot 全局类名，供导出前校验。匿名脚本生成器应返回空数组。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param output_path: 此次访问器的最终输出路径。
+## [br]
+## @param access_class_name: 项目为目标指定的名称，可为空。
+## [br]
+## @return 该输出实际注册的类名。内置 GDScript 生成器为 .gd 输出声明一个类。
+func get_global_class_names(output_path: String, access_class_name: String) -> PackedStringArray:
+	return PackedStringArray([access_class_name]) if output_path.get_extension().to_lower() == "gd" else PackedStringArray()
+
+
+## 返回适合输出语言的单行生成文件标记。项目可按输出扩展名选择注释语法。
+## [br]
+## @api public
+## [br]
+## @since unreleased
+## [br]
+## @param _output_path: 已规范化的访问器输出路径。
+## [br]
+## @return 用于生成文件和识别既有文件的非空单行前缀。
+func get_artifact_marker(_output_path: String) -> String:
+	return "# @generated_by gf.tool.config_pipeline"
+
+
 ## 返回此 GDScript 后端实际支持的源声明与生成表示。
 ##
 ## 结构包装是已接纳配置数据的类型投影，不代替运行时 schema 校验。
@@ -145,7 +225,7 @@ const _VALUE_TYPE_ARRAY: String = "array"
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @return 每次调用新建的能力描述。
 ## [br]
@@ -257,7 +337,7 @@ func generate_with_report(
 			output_path,
 			_GENERATED_ARTIFACT_REPORT_SCRIPT.STATUS_FAILED,
 			ERR_INVALID_DATA,
-			GFVariantData.get_option_string(
+			GFDiagnosticMessage.get_field(
 				source_result,
 				"error",
 				"访问器 schema 不完整。"
@@ -300,22 +380,34 @@ func build_source_with_report(
 	provider_accessor: String = DEFAULT_PROVIDER_ACCESSOR,
 	options: Dictionary = {}
 ) -> Dictionary:
-	var issues: PackedStringArray = PackedStringArray()
+	var issues: Array[String] = []
+	var bindings: Dictionary = {}
 	var emitted_schema_count: int = 0
 	for schema_index: int in range(schemas.size()):
 		var table_name: String = _get_schema_table_name(schemas[schema_index])
 		if table_name.is_empty():
-			var _issue_appended: bool = issues.append("Schema %d 缺少非空 table_name/table_key。" % schema_index)
+			GFDiagnosticMessage.append_record(
+				issues,
+				bindings,
+				GFDiagnosticMessage.create(
+					"config_pipeline.schema_needs_a_nonempty_table_name_or_table",
+					"Schema %d 缺少非空 table_name/table_key。",
+					[schema_index]
+				)
+			)
 			continue
 		emitted_schema_count += 1
 	var generation_options: Dictionary = _normalize_generation_options(options)
 	var records: Array[Dictionary] = _collect_schema_records(schemas, generation_options)
 	var emitter: _STRUCTURED_ACCESS_EMITTER_SCRIPT = _STRUCTURED_ACCESS_EMITTER_SCRIPT.new()
 	var preparation: Dictionary = emitter.prepare(records, options)
-	for issue: String in GFVariantData.get_option_packed_string_array(preparation, "issues"):
-		var _structured_issue_appended: bool = issues.append(issue)
+	var prior_count: int = issues.size()
+	var other_bindings: Dictionary = GFVariantData.get_option_dictionary(preparation, "issues_diagnostics")
+	for index: String in other_bindings:
+		bindings[str(prior_count + int(index))] = other_bindings[index]
+	issues.append_array(GFVariantData.get_option_packed_string_array(preparation, "issues"))
 	var success: bool = issues.is_empty()
-	return {
+	var result: Dictionary = {
 		"success": success,
 		"source": (
 			_emit_source(
@@ -331,9 +423,21 @@ func build_source_with_report(
 		"input_schema_count": schemas.size(),
 		"emitted_schema_count": emitted_schema_count,
 		"skipped_schema_count": schemas.size() - emitted_schema_count,
-		"issues": issues,
+		"issues_diagnostics": bindings,
+		"issues": PackedStringArray(issues),
 		"error": "" if success else "; ".join(issues),
 	}
+	if (
+		not success
+		and issues.size() == 1
+		and bindings.has("0")
+	):
+		GFDiagnosticMessage.set_field(
+			result,
+			"error",
+			bindings["0"]
+		)
+	return result
 
 
 ## 根据 schema 列表生成访问器源码。
@@ -428,6 +532,14 @@ func save_source_with_report(
 ) -> Dictionary:
 	var save_options: Dictionary = options.duplicate(true)
 	save_options["label"] = "GFConfigAccessGenerator"
+	if not GFVariantData.get_option_bool(options, "dry_run") and not preload("gf_config_export_recovery.gd").find([output_path]).is_empty():
+		return _GENERATED_ARTIFACT_REPORT_SCRIPT.make_report(
+			output_path,
+			_GENERATED_ARTIFACT_REPORT_SCRIPT.STATUS_FAILED,
+			ERR_BUSY,
+			"export_recovery_required",
+			save_options
+		)
 	return _GENERATED_ARTIFACT_REPORT_SCRIPT.save_text(
 		output_path,
 		source,
@@ -638,6 +750,7 @@ func _with_generation_counts(report: Dictionary, source_result: Dictionary) -> D
 	result["emitted_schema_count"] = GFVariantData.get_option_int(source_result, "emitted_schema_count")
 	result["skipped_schema_count"] = GFVariantData.get_option_int(source_result, "skipped_schema_count")
 	result["issues"] = GFVariantData.get_option_packed_string_array(source_result, "issues")
+	result["issues_diagnostics"] = GFVariantData.get_option_dictionary(source_result, "issues_diagnostics").duplicate(true)
 	return result
 
 
@@ -1799,7 +1912,7 @@ func _is_identifier_part(character: String) -> bool:
 ## [br]
 ## @api private
 ## [br]
-func _is_valid_identifier(value: String) -> bool:
+static func _is_valid_identifier(value: String) -> bool:
 	if value.is_empty():
 		return false
 
@@ -1825,7 +1938,7 @@ func _is_valid_identifier(value: String) -> bool:
 ## [br]
 ## @api private
 ## [br]
-func _is_gdscript_reserved_word(value: String) -> bool:
+static func _is_gdscript_reserved_word(value: String) -> bool:
 	match value.to_lower():
 		"and", \
 		"as", \

@@ -68,7 +68,7 @@ enum ValueType {
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 @export var type_definition: GFConfigTypeDefinition = null
 
 ## 是否必须出现在记录中。
@@ -111,7 +111,7 @@ enum ValueType {
 ## [br]
 ## @api public
 ## [br]
-## @since unreleased
+## @since 12.0.0
 ## [br]
 ## @schema element_validation_rules: Array[GFConfigValidationRule]，按原数组下标和声明顺序执行的规则资源；问题保留 field 并附加零基 element_index。
 @export var element_validation_rules: Array[GFConfigValidationRule] = []
@@ -184,7 +184,11 @@ func try_coerce_value(value: Variant, options: Dictionary = {}) -> Dictionary:
 		var definition_report: Dictionary = compiler.get_definition_report()
 		if not definition_report["ok"]:
 			definition_report["value"] = null
-			definition_report["message"] = "配置类型定义无效。"
+			GFDiagnosticMessage.set_field(
+				definition_report,
+				"message",
+				GFDiagnosticMessage.create("config_pipeline.validation.invalid_type_definition", "配置类型定义无效。")
+			)
 			return definition_report
 		var runtime_options: Dictionary = options.duplicate()
 		runtime_options["field"] = field_name
@@ -224,23 +228,23 @@ func try_coerce_value(value: Variant, options: Dictionary = {}) -> Dictionary:
 			if value is Dictionary:
 				return _make_coerce_result(
 					true,
-					GFVariantData.duplicate_variant(value)
+					GFVariantData.duplicate_graph(value)
 				)
 			return _make_coerce_result(
 				false,
 				{},
-				"值无法转换为 Dictionary。"
+				GFDiagnosticMessage.create("config_pipeline.validation.coerce_dictionary", "值无法转换为 Dictionary。")
 			)
 		ValueType.ARRAY:
 			if value is Array:
 				return _make_coerce_result(
 					true,
-					GFVariantData.duplicate_variant(value)
+					GFVariantData.duplicate_graph(value)
 				)
 			return _make_coerce_result(
 				false,
 				[],
-				"值无法转换为 Array。"
+				GFDiagnosticMessage.create("config_pipeline.validation.coerce_array", "值无法转换为 Array。")
 			)
 		_:
 			return _make_coerce_result(true, value)
@@ -361,7 +365,7 @@ func describe(options: Dictionary = {}) -> Dictionary:
 		"type_definition": null,
 		"required": required,
 		"allow_null": allow_null,
-		"default_value": GFVariantData.duplicate_collection(default_value),
+		"default_value": GFVariantData.duplicate_graph(default_value),
 		"validation_rules": _describe_validation_rules(validation_rules),
 		"element_validation_rules": _describe_validation_rules(element_validation_rules),
 		"metadata": metadata.duplicate(true),
@@ -421,13 +425,15 @@ func _describe_validation_rules(rules: Array[GFConfigValidationRule]) -> Array[D
 func _make_coerce_result(
 	ok: bool,
 	coerced_value: Variant,
-	message: String = ""
+	message: Variant = ""
 ) -> Dictionary:
-	return {
-		"ok": ok,
-		"value": coerced_value,
-		"message": message,
-	}
+	var result: Dictionary = { "ok": ok, "value": coerced_value, }
+	GFDiagnosticMessage.set_field(
+		result,
+		"message",
+		message
+	)
+	return result
 
 
 ## 尝试将支持的 Variant 值转换为 bool 结果。
@@ -464,12 +470,12 @@ func _try_coerce_bool(value: Variant) -> Dictionary:
 		return _make_coerce_result(
 			false,
 			false,
-			"值无法转换为 bool。"
+			GFDiagnosticMessage.create("config_pipeline.validation.coerce_bool", "值无法转换为 bool。")
 		)
 	return _make_coerce_result(
 		false,
 		GFVariantData.to_bool(value),
-		"值无法转换为 bool。"
+		GFDiagnosticMessage.create("config_pipeline.validation.coerce_bool", "值无法转换为 bool。")
 	)
 
 
@@ -489,7 +495,7 @@ func _try_coerce_int(value: Variant) -> Dictionary:
 			return _make_coerce_result(
 				false,
 				0,
-				"值无法转换为 int。"
+				GFDiagnosticMessage.create("config_pipeline.validation.coerce_int", "值无法转换为 int。")
 			)
 		return _make_coerce_result(
 			true,
@@ -505,12 +511,12 @@ func _try_coerce_int(value: Variant) -> Dictionary:
 		return _make_coerce_result(
 			false,
 			0,
-			"值无法转换为 int。"
+			GFDiagnosticMessage.create("config_pipeline.validation.coerce_int", "值无法转换为 int。")
 		)
 	return _make_coerce_result(
 		false,
 		GFVariantData.to_int(value),
-		"值无法转换为 int。"
+		GFDiagnosticMessage.create("config_pipeline.validation.coerce_int", "值无法转换为 int。")
 	)
 
 
@@ -529,7 +535,7 @@ func _try_coerce_float(value: Variant) -> Dictionary:
 			return _make_coerce_result(
 				false,
 				0.0,
-				"值无法转换为 float。"
+				GFDiagnosticMessage.create("config_pipeline.validation.coerce_float", "值无法转换为 float。")
 			)
 		return _make_coerce_result(true, float_value)
 	if value is String or value is StringName:
@@ -542,12 +548,12 @@ func _try_coerce_float(value: Variant) -> Dictionary:
 		return _make_coerce_result(
 			false,
 			0.0,
-			"值无法转换为 float。"
+			GFDiagnosticMessage.create("config_pipeline.validation.coerce_float", "值无法转换为 float。")
 		)
 	return _make_coerce_result(
 		false,
 		GFVariantData.to_float(value),
-		"值无法转换为 float。"
+		GFDiagnosticMessage.create("config_pipeline.validation.coerce_float", "值无法转换为 float。")
 	)
 
 
@@ -576,7 +582,7 @@ func _try_coerce_vector2(value: Variant) -> Dictionary:
 		return _make_coerce_result(
 			false,
 			Vector2.ZERO,
-			"值无法转换为 Vector2。"
+			GFDiagnosticMessage.create("config_pipeline.validation.coerce_vector2", "值无法转换为 Vector2。")
 		)
 	if value is Array:
 		var values: Array = GFVariantData.as_array(value)
@@ -594,7 +600,7 @@ func _try_coerce_vector2(value: Variant) -> Dictionary:
 	return _make_coerce_result(
 		false,
 		Vector2.ZERO,
-		"值无法转换为 Vector2。"
+		GFDiagnosticMessage.create("config_pipeline.validation.coerce_vector2", "值无法转换为 Vector2。")
 	)
 
 
@@ -623,7 +629,7 @@ func _try_coerce_vector2i(value: Variant) -> Dictionary:
 		return _make_coerce_result(
 			false,
 			Vector2i.ZERO,
-			"值无法转换为 Vector2i。"
+			GFDiagnosticMessage.create("config_pipeline.validation.coerce_vector2i", "值无法转换为 Vector2i。")
 		)
 	if value is Array:
 		var values: Array = GFVariantData.as_array(value)
@@ -641,7 +647,7 @@ func _try_coerce_vector2i(value: Variant) -> Dictionary:
 	return _make_coerce_result(
 		false,
 		Vector2i.ZERO,
-		"值无法转换为 Vector2i。"
+		GFDiagnosticMessage.create("config_pipeline.validation.coerce_vector2i", "值无法转换为 Vector2i。")
 	)
 
 
@@ -682,7 +688,7 @@ func _try_coerce_color(value: Variant) -> Dictionary:
 		return _make_coerce_result(
 			false,
 			Color.WHITE,
-			"值无法转换为 Color。"
+			GFDiagnosticMessage.create("config_pipeline.validation.coerce_color", "值无法转换为 Color。")
 		)
 	if value is Array:
 		var values: Array = GFVariantData.as_array(value)
@@ -716,7 +722,7 @@ func _try_coerce_color(value: Variant) -> Dictionary:
 	return _make_coerce_result(
 		false,
 		Color.WHITE,
-		"值无法转换为 Color。"
+		GFDiagnosticMessage.create("config_pipeline.validation.coerce_color", "值无法转换为 Color。")
 	)
 
 

@@ -101,13 +101,13 @@ static func make_profile(
 	var profile: GFSaveProfile = GFSaveProfile.new()
 	profile.profile_id = identity.get_profile_id()
 	profile.schema_id = PROFILE_SCHEMA_ID
-	profile.file_name = identity.get_file_name()
+	profile.storage_key = identity.get_file_name()
 	profile.schema_version = PROFILE_SCHEMA_VERSION
 	profile.providers = providers
 	profile.recovery_policy = policy
 	profile.save_enabled = true
 	profile.load_enabled = true
-	profile.unknown_section_policy = GFSaveProfile.UNKNOWN_SECTION_REJECT
+	profile.preserved_sections = PackedStringArray()
 	var validation: Dictionary = profile.validate_profile()
 	var valid_value: Variant = validation.get("ok", false)
 	if not valid_value is bool or not valid_value:
