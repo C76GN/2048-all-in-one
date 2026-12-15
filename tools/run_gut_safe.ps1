@@ -112,6 +112,7 @@ function Get-GodotValidationIssues {
 	$patterns = @(
 		"SCRIPT ERROR",
 		"Parse Error:",
+		"Unicode parsing error:",
 		"ERROR: Failed to load script",
 		"GDScript::reload:",
 		"UNSAFE_",
@@ -132,7 +133,7 @@ function Get-GodotExitLeakReport {
 	param([string]$Text)
 
 	$ridAllocations = @{}
-	$ridPattern = [regex]"(?im)ERROR:\s+(\d+)\s+RID allocations of type '([^']+)' were leaked at exit\."
+	$ridPattern = [regex]"(?im)ERROR:\s+(\d+)\s+RID allocations? of type '([^']+)' (?:was|were) leaked at exit\."
 	foreach ($match in $ridPattern.Matches($Text)) {
 		$count = [int]$match.Groups[1].Value
 		$typeName = $match.Groups[2].Value
@@ -142,13 +143,13 @@ function Get-GodotExitLeakReport {
 	}
 
 	$objectDbInstances = 0
-	$objectPattern = [regex]"(?im)(\d+)\s+ObjectDB instances were leaked at exit"
+	$objectPattern = [regex]"(?im)(\d+)\s+ObjectDB instances? (?:was|were) leaked at exit"
 	foreach ($match in $objectPattern.Matches($Text)) {
 		$objectDbInstances = [Math]::Max($objectDbInstances, [int]$match.Groups[1].Value)
 	}
 
 	$resourcesInUse = 0
-	$resourcePattern = [regex]"(?im)(\d+)\s+resources still in use at exit"
+	$resourcePattern = [regex]"(?im)(\d+)\s+resources? still in use at exit"
 	foreach ($match in $resourcePattern.Matches($Text)) {
 		$resourcesInUse = [Math]::Max($resourcesInUse, [int]$match.Groups[1].Value)
 	}
@@ -159,7 +160,7 @@ function Get-GodotExitLeakReport {
 		[void]$pagedAllocatorTypes.Add($match.Groups[1].Value.Trim())
 	}
 
-	$hasUncountedObjectLeak = $Text -match "(?im)ObjectDB instances were leaked at exit" -and $objectDbInstances -eq 0
+	$hasUncountedObjectLeak = $Text -match "(?im)ObjectDB instances? (?:was|were) leaked at exit" -and $objectDbInstances -eq 0
 	return [PSCustomObject]@{
 		RidAllocations = $ridAllocations
 		ObjectDbInstances = $objectDbInstances

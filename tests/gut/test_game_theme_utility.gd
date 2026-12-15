@@ -247,7 +247,19 @@ func test_scene_router_can_prime_scene_through_gf_cache_before_cover_finishes() 
 		or GFVariantData.get_option_bool(first_status, "is_preloaded"),
 		"预加载提示返回时，目标应已经进入 GF 的加载请求或缓存。"
 	)
-	scene_utility.cancel_scene_preload(target_path)
+	# 取消 GF 请求不会停止已经开始的 Godot 后台读取。让同一个本地架构
+	# 持续推进加载至终态，避免释放后仍在解析书签场景的脚本依赖。
+	_asset_tick_architecture = architecture
+	var settled: Dictionary = await GFAsyncWaitUtility.wait_while(
+		scene_utility.is_scene_preloading.bind(target_path),
+		{"tree": get_tree(), "timeout_seconds": 15.0, "respect_time_scale": false}
+	)
+	_asset_tick_architecture = null
+	assert_true(GFVariantData.get_option_bool(settled, "completed"), "预加载必须在时限内完成。")
+	assert_true(scene_utility.is_scene_preloaded(target_path), "预加载应生成可用的场景缓存。")
+	if scene_utility.is_scene_preloading(target_path):
+		scene_utility.cancel_scene_preload(target_path)
+	scene_utility.remove_preloaded_scene(target_path)
 	await _dispose_architecture(architecture)
 
 
