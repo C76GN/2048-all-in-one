@@ -39,6 +39,7 @@ var _debug_overlay_utility: GFDebugOverlayUtility
 var _runtime_inspector_utility: GFRuntimeInspectorUtility
 var _screenshot_utility: GFScreenshotUtility
 var _performance_trace_utility: GamePerformanceTraceUtility
+var _observed_saves: GameSaveGraphUtility
 var _input_mapping_utility: GFInputMappingUtility
 var _asset_utility: GFAssetUtility
 var _scene_utility: GFSceneUtility
@@ -93,6 +94,10 @@ func ready() -> void:
 	_runtime_inspector_utility = _get_runtime_inspector_utility()
 	_screenshot_utility = _get_screenshot_utility()
 	_performance_trace_utility = _get_performance_trace_utility()
+	var saves: Object = get_utility(GameSaveGraphUtility)
+	if saves is GameSaveGraphUtility:
+		_observed_saves = saves
+		var _connected: int = _observed_saves.profile_operation_completed.connect(_on_profile_operation)
 	_input_mapping_utility = _get_input_mapping_utility()
 	_asset_utility = _get_asset_utility()
 	_scene_utility = _get_scene_utility()
@@ -104,6 +109,10 @@ func ready() -> void:
 
 ## 注销项目贡献，避免运行时重装 Architecture 时残留回调。
 func dispose() -> void:
+	if is_instance_valid(_observed_saves):
+		if _observed_saves.profile_operation_completed.is_connected(_on_profile_operation):
+			_observed_saves.profile_operation_completed.disconnect(_on_profile_operation)
+		_observed_saves = null
 	if _diagnostics_utility != null:
 		for provider_id_value: Variant in _diagnostic_providers.keys():
 			var provider_id: StringName = GFVariantData.to_string_name(
@@ -1287,6 +1296,20 @@ func _log_acceptance_command_result(
 		_log_utility.warn(_LOG_TAG, message)
 
 
+func _on_profile_operation(result: GFSaveProfileResult) -> void:
+	if (
+		not is_instance_valid(_performance_trace_utility)
+		or result == null
+		or result.get_operation() != GFSaveProfileOperation.OPERATION_SAVE
+	):
+		return
+	_performance_trace_utility.record_save_completion(
+		result.get_duration_msec(),
+		result.get_storage_duration_msec(),
+		result.is_successful()
+	)
+
+
 func _capture_screenshot(prefix: String) -> void:
 	if _screenshot_utility == null:
 		_last_screenshot_record = {
@@ -1296,6 +1319,8 @@ func _capture_screenshot(prefix: String) -> void:
 		}
 		_log_screenshot_result()
 		return
+	if is_instance_valid(_performance_trace_utility):
+		_performance_trace_utility.break_frame_continuity()
 	_last_screenshot_record = _screenshot_utility.save_viewport_screenshot("", {
 		"directory": _SCREENSHOT_DIRECTORY,
 		"prefix": prefix,

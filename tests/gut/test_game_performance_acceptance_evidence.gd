@@ -192,6 +192,84 @@ func test_frame_window_never_spans_a_background_gap() -> void:
 	architecture.dispose()
 
 
+func test_slow_frames_use_the_runtime_budget_without_changing_acceptance() -> void:
+	var fixture: Dictionary = await _create_fixture()
+	var trace: GamePerformanceTraceUtility = fixture[&"trace"]
+	var clock: GFManualClock = fixture[&"clock"]
+	var cases: Dictionary = {
+		&"windows": 16667, &"web": 20000, &"wechat_minigame": 25000,
+		&"android": 25000, &"ios": 25000, &"mobile_low_end": 33300,
+	}
+	for platform: StringName in cases:
+		var context: GFPlatformRuntimeContext = GFPlatformRuntimeContext.new().configure(platform)
+		trace.configure_frame_budget(context)
+		var budget_us: int = cases[platform]
+		assert_true(GFVariantData.get_option_int(trace.build_support_snapshot(), &"frame_budget_us") == budget_us)
+		trace.break_frame_continuity()
+		_record_frame_samples(trace, clock, 1, float(budget_us) / 1000.0)
+		assert_true(GFVariantData.get_option_array(trace.build_support_snapshot(), &"recent_slow_frames").is_empty())
+	assert_true(clock.advance_usec(33301))
+	trace.record_player_visible_frame(Vector2i(1920, 1080))
+	assert_true(GFVariantData.get_option_array(trace.build_support_snapshot(), &"recent_slow_frames").size() == 1)
+	assert_false(trace.is_acceptance_measurement_active())
+	var architecture: GFArchitecture = fixture[&"architecture"]
+	architecture.dispose()
+
+
+func test_opt_in_slow_frame_correlates_merge_feedback_and_save_without_payloads() -> void:
+	var fixture: Dictionary = await _create_fixture()
+	var trace: GamePerformanceTraceUtility = fixture[&"trace"]
+	var clock: GFManualClock = fixture[&"clock"]
+	var viewport: Vector2i = Vector2i(1080, 1920)
+	trace.record_player_visible_frame(viewport)
+	var action: StringName = GameplayInputActions.MOVE_RIGHT
+	var receipt: int = trace.capture_move_input(action, GamePerformanceTraceUtility.MOVE_INPUT_SOURCE_TOUCH)
+	assert_true(trace.acknowledge_move_input_mapped(action) == receipt)
+	var attempt: int = trace.begin_move(Vector2i.RIGHT, action)
+	assert_true(clock.advance_msec(3))
+	assert_true(trace.mark_presentation_enqueued(false) == attempt)
+	trace.mark_primary_feedback_state_committed(attempt)
+	trace.complete_move(attempt, true, 2)
+	assert_true(clock.advance_msec(22))
+	trace._on_primary_feedback_frame_post_draw(attempt, trace._primary_feedback_frame_serial)
+	trace.record_save_completion(38, 35, true)
+	trace.record_player_visible_frame(viewport)
+	var rows: Array = trace.build_support_snapshot()[&"recent_slow_frames"]
+	assert_true(rows.size() == 1)
+	var row: Dictionary = rows[0]
+	assert_true(GFVariantData.get_option_string(row, "operation") == "swipe+merge+feedback+save")
+	assert_true(GFVariantData.get_option_int(row, "interval_us") == 25_000)
+	var stages: Array = row["stages"]
+	var merge: Dictionary = stages[1]
+	var feedback: Dictionary = stages[2]
+	var save: Dictionary = stages[3]
+	assert_true(GFVariantData.get_option_int(merge, "command_usec") == 3000)
+	assert_true(GFVariantData.get_option_int(merge, "merge_count") == 2)
+	assert_true(GFVariantData.get_option_int(feedback, "input_to_feedback_usec") == 25_000)
+	assert_true(GFVariantData.get_option_int(save, "storage_msec") == 35)
+	stages.clear()
+	trace.break_frame_continuity()
+	assert_true(clock.advance_msec(900))
+	trace.record_player_visible_frame(viewport)
+	rows = trace.build_support_snapshot()[&"recent_slow_frames"]
+	assert_true(rows.size() == 1)
+	row = rows[0]
+	assert_true(GFVariantData.get_option_array(row, "stages").size() == 4)
+	for index: int in 12:
+		assert_true(clock.advance_msec(25))
+		trace.record_player_visible_frame(viewport)
+	rows = trace.build_support_snapshot()[&"recent_slow_frames"]
+	assert_true(rows.size() == 8)
+	row = rows[0]
+	assert_true(GFVariantData.get_option_string(row, "operation") == "idle")
+	var settings: GFSettingsUtility = fixture[&"settings"]
+	settings.set_value(GamePerformanceTraceUtility.LOCAL_PERFORMANCE_TRACE_SETTING_KEY, false, false)
+	assert_false(trace.build_support_snapshot().has(&"recent_slow_frames"))
+	var architecture: GFArchitecture = fixture[&"architecture"]
+	architecture.dispose()
+	await get_tree().process_frame
+
+
 func test_input_feedback_spans_input_mapping_and_next_presented_frame() -> void:
 	var fixture: Dictionary = await _create_fixture()
 	var diagnostics: GameDiagnosticsUtility = fixture[&"diagnostics"]

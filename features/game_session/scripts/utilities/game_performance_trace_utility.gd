@@ -14,6 +14,8 @@ const LOCAL_PERFORMANCE_TRACE_SETTING_KEY: StringName = (
 	&"diagnostics/local_performance_trace_enabled"
 )
 const _MAX_EVENTS: int = 96
+const _SLOW_FRAME_LIMIT: int = 8
+const _MARKER_LIMIT: int = 8
 const _MAX_EVENT_BUFFER_BYTES: int = 96 * 1024
 const _MAX_EVENT_BYTES: int = 2048
 ## 性能验收证据与 96 条事件轨迹使用独立预算；两条指标都必须能容纳
@@ -65,11 +67,16 @@ var _command_completed: bool = false
 var _acceptance_observation: GamePerformanceAcceptanceObservation
 var _acceptance_frame_time_ms: GFMetricSeries
 var _frame_intervals: GFFrameIntervalSeries
+var _operation_frames: GFFrameIntervalSeries
+var _frame_budget_usec: int = roundi(GamePerformanceAcceptanceObservation.DESKTOP_FRAME_MS * 1000.0)
+var _previous_visible_usec: int = -1
+var _command_started_usec: int = 0
+var _pending_markers: Array[Dictionary] = []
+var _slow_frames: Array[Dictionary] = []
 var _acceptance_input_feedback_ms: GFMetricSeries
 var _acceptance_capture_active: bool = false
 var _acceptance_evidence_valid: bool = false
 var _acceptance_terminal_reason: StringName = &""
-var _acceptance_previous_frame_usec: int = 0
 var _acceptance_has_frame_baseline: bool = false
 
 
@@ -129,6 +136,7 @@ func ready() -> void:
 func dispose() -> void:
 	var _summary: Dictionary = stop_gameplay_trace(&"disposed")
 	_clear_acceptance_measurement()
+	_clear_operation_frames()
 	if is_instance_valid(_signal_utility):
 		_signal_utility.disconnect_owner(self)
 	_trace = null
@@ -166,6 +174,9 @@ func start_gameplay_trace(is_replay_mode: bool) -> bool:
 		"retention": "memory_until_next_session_or_dispose",
 	})
 	_gameplay_trace_active = session_id != &""
+	_clear_operation_frames()
+	if _gameplay_trace_active:
+		_operation_frames = GFFrameIntervalSeries.create(ACCEPTANCE_MAX_SAMPLES)
 	return _gameplay_trace_active
 
 
@@ -225,6 +236,23 @@ func begin_acceptance_measurement(
 	return _make_acceptance_request_result(true, &"capture_started")
 
 
+## 只选择普通慢帧的阈值，不更改正式验收的场景和样本要求。
+## @param context: 当前平台快照，未声明档位时按宿主类别选择。
+func configure_frame_budget(context: GFPlatformRuntimeContext) -> void:
+	var budget_ms: float = GamePerformanceAcceptanceObservation.DESKTOP_FRAME_MS
+	if context != null:
+		if GFVariantData.get_option_bool(context.metadata, "mobile_low_end") or context.platform_id == &"mobile_low_end":
+			budget_ms = GamePerformanceAcceptanceObservation.LOW_END_FRAME_MS
+		elif context.platform_id == &"web":
+			budget_ms = GamePerformanceAcceptanceObservation.WEB_FRAME_MS
+		elif context.platform_id in [&"wechat_minigame", &"wechat", &"android", &"ios", &"i_os", &"mobile"]:
+			budget_ms = GamePerformanceAcceptanceObservation.MOBILE_FRAME_MS
+	var budget_usec: int = roundi(budget_ms * 1000.0)
+	if budget_usec != _frame_budget_usec:
+		break_frame_continuity()
+		_frame_budget_usec = budget_usec
+
+
 ## 标记一次真实玩家可见帧边界。
 ##
 ## 调用方必须传入当前根视口尺寸；尺寸漂移会使整份证据失去 case 匹配资格，
@@ -234,6 +262,17 @@ func begin_acceptance_measurement(
 func record_player_visible_frame(
 	observed_viewport_size: Vector2i
 ) -> void:
+	if not is_frame_capture_active():
+		return
+	var now_usec: int = _get_monotonic_usec()
+	var previous: int = _previous_visible_usec
+	_previous_visible_usec = now_usec
+	var interval_usec: int = now_usec - previous if previous >= 0 else 0
+	if interval_usec > 0:
+		_record_operation_frame(interval_usec)
+	else:
+		_pending_markers.clear()
+		var _interrupted: bool = _operation_frames.break_continuity()
 	if not _acceptance_capture_active:
 		return
 	if (
@@ -242,19 +281,15 @@ func record_player_visible_frame(
 	):
 		_stop_acceptance_measurement(&"viewport_changed", true)
 		return
-	var now_usec: int = _get_monotonic_usec()
 	if not _acceptance_has_frame_baseline:
-		_acceptance_previous_frame_usec = now_usec
 		_acceptance_has_frame_baseline = true
 		return
-	if now_usec <= _acceptance_previous_frame_usec:
+	if interval_usec <= 0:
 		_stop_acceptance_measurement(&"non_monotonic_frame_clock", true)
 		return
-	var interval_usec: int = now_usec - _acceptance_previous_frame_usec
 	if _frame_intervals != null:
 		var _recorded: bool = _frame_intervals.record_interval_us(interval_usec)
 	var frame_time_ms: float = float(interval_usec) / 1000.0
-	_acceptance_previous_frame_usec = now_usec
 	_acceptance_frame_time_ms.add_sample(
 		frame_time_ms,
 		_acceptance_timestamp_seconds()
@@ -263,6 +298,10 @@ func record_player_visible_frame(
 
 ## 暂停或失焦后首帧只重建基线，慢帧窗口不能跨越该边界。
 func break_frame_continuity() -> void:
+	_previous_visible_usec = -1
+	_pending_markers.clear()
+	if _operation_frames != null:
+		var _interrupted: bool = _operation_frames.break_continuity()
 	if not _acceptance_capture_active:
 		return
 	_acceptance_has_frame_baseline = false
@@ -293,6 +332,26 @@ func finish_acceptance_measurement() -> Dictionary:
 
 func is_acceptance_measurement_active() -> bool:
 	return _acceptance_capture_active
+
+
+## 普通本地诊断与正式验收共用可见帧入口，分别保留自己的计时与预算。
+func is_frame_capture_active() -> bool:
+	return _capture_enabled and _gameplay_trace_active and _operation_frames != null
+
+
+## 仅记录保存完成这一帧和对应耗时，不推断异步存储占用了主线程。
+## @param duration_msec: 从受理到完成的时间，单位毫秒。
+## @param storage_msec: 后端实际耗时，单位毫秒。
+## @param successful: 本次写入是否成功。
+func record_save_completion(duration_msec: int, storage_msec: int, successful: bool) -> void:
+	if not is_frame_capture_active():
+		return
+	_mark_frame({
+		"kind": "save",
+		"duration_msec": duration_msec,
+		"storage_msec": storage_msec,
+		"successful": successful,
+	})
 
 
 ## 获取不含原始样本值的有界状态，供普通诊断与 Support Report 使用。
@@ -379,6 +438,8 @@ func capture_move_input(
 		else _next_input_receipt_id + 1
 	)
 	var received_usec: int = _get_monotonic_usec()
+	if normalized_source == MOVE_INPUT_SOURCE_TOUCH:
+		_mark_frame({"kind": "swipe", "receipt": receipt_id})
 	_pending_move_input_receipts[action_id] = {
 		&"receipt_id": receipt_id,
 		&"received_usec": received_usec,
@@ -507,6 +568,7 @@ func begin_move(direction: Vector2i, action_id: StringName = &"") -> int:
 		else _get_monotonic_usec()
 	)
 	var attempt_started_usec: int = _get_monotonic_usec()
+	_command_started_usec = attempt_started_usec
 	_record_event(&"move_requested", {
 		"attempt_id": attempt_id,
 		"direction": _direction_id(direction),
@@ -529,11 +591,20 @@ func begin_move(direction: Vector2i, action_id: StringName = &"") -> int:
 ## 标记移动命令完成；无效移动在此成为终态。
 ## @param attempt_id: begin_move 返回的移动尝试标识。
 ## @param effective: 该移动是否实际改变棋盘。
-func complete_move(attempt_id: int, effective: bool) -> void:
+## @param merge_count: 此回合真实合并数，命令耗时覆盖整个移动判定。
+func complete_move(attempt_id: int, effective: bool, merge_count: int = 0) -> void:
 	if attempt_id <= 0 or attempt_id != _active_attempt_id:
 		return
 	_resolved_usec = _get_monotonic_usec()
 	_command_completed = true
+	_mark_frame({
+		"kind": "merge" if merge_count > 0 else "move",
+		"attempt": attempt_id,
+		"receipt": _active_input_receipt_id,
+		"merge_count": maxi(0, merge_count),
+		"command_usec": maxi(0, _resolved_usec - _command_started_usec),
+		"input_to_command_usec": maxi(0, _resolved_usec - _active_started_usec),
+	})
 	_record_event(&"move_command_completed", {
 		"attempt_id": attempt_id,
 		"effective": effective,
@@ -678,6 +749,8 @@ func build_support_snapshot() -> Dictionary:
 		"filters": {"channel_id": CHANNEL_MOVE_LATENCY},
 	})
 	snapshot[&"acceptance_measurement"] = get_acceptance_measurement_state()
+	snapshot[&"frame_budget_us"] = _frame_budget_usec
+	snapshot[&"recent_slow_frames"] = _slow_frames.duplicate(true)
 	return snapshot
 
 
@@ -708,6 +781,44 @@ func get_debug_snapshot() -> Dictionary:
 
 
 # --- 私有/辅助方法 ---
+
+func _mark_frame(marker: Dictionary) -> void:
+	if _previous_visible_usec >= 0 and _pending_markers.size() < _MARKER_LIMIT:
+		_pending_markers.append(marker)
+
+
+func _clear_operation_frames() -> void:
+	_previous_visible_usec = -1
+	_pending_markers.clear()
+	_slow_frames.clear()
+	_operation_frames = null
+
+
+func _record_operation_frame(elapsed: int) -> void:
+	if elapsed > _frame_budget_usec:
+		var kinds: PackedStringArray = PackedStringArray()
+		for marker: Dictionary in _pending_markers:
+			var kind: String = GFVariantData.get_option_string(marker, "kind")
+			if not kinds.has(kind):
+				var _added: bool = kinds.append(kind)
+		var recorded: bool = _operation_frames.record_operation(
+			elapsed,
+			_frame_budget_usec,
+			"+".join(kinds) if not kinds.is_empty() else "idle",
+			"replay" if _current_is_replay_mode else "gameplay"
+		)
+		if not recorded:
+			_pending_markers.clear()
+			return
+		var row: Dictionary = _operation_frames.get_timeline(1)[0]
+		row["stages"] = _pending_markers.duplicate()
+		if _slow_frames.size() >= _SLOW_FRAME_LIMIT:
+			_slow_frames.remove_at(0)
+		_slow_frames.append(row)
+	else:
+		var _recorded: bool = _operation_frames.record_interval_us(elapsed)
+	_pending_markers.clear()
+
 
 func _create_acceptance_series(
 	metric_id: StringName,
@@ -751,7 +862,6 @@ func _stop_acceptance_measurement(
 	if _acceptance_observation == null:
 		return
 	_acceptance_capture_active = false
-	_acceptance_previous_frame_usec = 0
 	_acceptance_has_frame_baseline = false
 	if invalidate_evidence:
 		_acceptance_evidence_valid = false
@@ -770,7 +880,6 @@ func _clear_acceptance_measurement() -> void:
 	_acceptance_capture_active = false
 	_acceptance_evidence_valid = false
 	_acceptance_terminal_reason = &""
-	_acceptance_previous_frame_usec = 0
 	_acceptance_has_frame_baseline = false
 
 
@@ -816,6 +925,12 @@ func _on_primary_feedback_frame_post_draw(
 		_primary_feedback_usec - _active_started_usec,
 		0
 	)
+	_mark_frame({
+		"kind": "feedback",
+		"attempt": attempt_id,
+		"input_observed": _active_input_timestamp_observed,
+		"input_to_feedback_usec": input_to_primary_feedback_usec,
+	})
 	_record_event(&"move_primary_feedback_presented", {
 		"attempt_id": attempt_id,
 		"input_to_primary_feedback_usec": input_to_primary_feedback_usec,
@@ -1155,6 +1270,7 @@ func _on_setting_changed(
 		if is_instance_valid(_trace):
 			_trace.clear()
 		_clear_acceptance_measurement()
+		_clear_operation_frames()
 		return
 	if _game_session_available:
 		var _started: bool = start_gameplay_trace(_current_is_replay_mode)

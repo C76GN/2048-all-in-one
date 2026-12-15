@@ -168,7 +168,11 @@ func _execute_move_command(
 		return
 
 	var result: Variant = await history.execute_command(MoveCommand.new(direction))
-	_complete_move_trace(trace_attempt_id, result is TurnResult)
+	var merge_count: int = 0
+	if result is TurnResult:
+		var turn: TurnResult = result
+		merge_count = turn.merges.size()
+	_complete_move_trace(trace_attempt_id, result is TurnResult, merge_count)
 	if result == null:
 		_show_invalid_move_feedback()
 		return
@@ -355,9 +359,9 @@ func _get_performance_trace_utility() -> GamePerformanceTraceUtility:
 	return null
 
 
-func _complete_move_trace(attempt_id: int, effective: bool) -> void:
+func _complete_move_trace(attempt_id: int, effective: bool, merge_count: int = 0) -> void:
 	if is_instance_valid(_performance_trace_utility):
-		_performance_trace_utility.complete_move(attempt_id, effective)
+		_performance_trace_utility.complete_move(attempt_id, effective, merge_count)
 
 
 func _on_input_action_started(

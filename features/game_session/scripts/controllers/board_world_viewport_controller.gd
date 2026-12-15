@@ -100,8 +100,6 @@ var _input_mapping: GFInputMappingUtility
 var _signal_utility: GFSignalUtility
 var _clock_utility: GameClockUtility
 var _realtime_timer: GameRealtimeTimerUtility
-var _app_paused: bool = false
-var _app_unfocused: bool = false
 var _performance_trace_utility: GamePerformanceTraceUtility
 var _touch_input_source: GFVirtualInputSource
 var _touch_action_pulse: GameVirtualActionPulseUtility
@@ -157,14 +155,8 @@ func _exit_tree() -> void:
 
 
 func _notification(what: int) -> void:
-	match what:
-		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_IN:
-			_app_unfocused = what == NOTIFICATION_APPLICATION_FOCUS_OUT
-		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_RESUMED:
-			_app_paused = what == NOTIFICATION_APPLICATION_PAUSED
-		NOTIFICATION_PAUSED:
-			if is_instance_valid(_performance_trace_utility):
-				_performance_trace_utility.break_frame_continuity()
+	if what == NOTIFICATION_PAUSED and is_instance_valid(_performance_trace_utility):
+		_performance_trace_utility.break_frame_continuity()
 	if (
 		what == NOTIFICATION_APPLICATION_FOCUS_OUT
 		or what == NOTIFICATION_APPLICATION_PAUSED
@@ -472,10 +464,9 @@ func _get_content_position() -> Vector2:
 
 func _record_acceptance_frame() -> void:
 	if (
-		_app_paused
-		or _app_unfocused
-		or not is_instance_valid(_performance_trace_utility)
-		or not _performance_trace_utility.is_acceptance_measurement_active()
+		not is_instance_valid(_performance_trace_utility)
+		or get_tree().paused
+		or not _performance_trace_utility.is_frame_capture_active()
 	):
 		return
 	var viewport: Viewport = get_viewport()
@@ -492,6 +483,11 @@ func _resolve_utilities() -> void:
 	_clock_utility = _get_clock_utility()
 	_realtime_timer = _get_realtime_timer_utility()
 	_performance_trace_utility = _get_performance_trace_utility()
+	if is_instance_valid(_performance_trace_utility):
+		var platform: Object = get_utility(GamePlatformUtility, true)
+		if platform is GamePlatformUtility:
+			var runtime: GamePlatformUtility = platform
+			_performance_trace_utility.configure_frame_budget(runtime.get_runtime_context())
 
 
 func _has_required_dependencies() -> bool:

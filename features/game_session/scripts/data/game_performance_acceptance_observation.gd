@@ -7,6 +7,14 @@ class_name GamePerformanceAcceptanceObservation
 extends RefCounted
 
 
+# --- 常量 ---
+
+const DESKTOP_FRAME_MS: float = 16.667
+const WEB_FRAME_MS: float = 20.0
+const MOBILE_FRAME_MS: float = 25.0
+const LOW_END_FRAME_MS: float = 33.3
+
+
 # --- 公共变量 ---
 
 var case_id: StringName = &""
