@@ -6,13 +6,13 @@ extends GutTest
 
 const VALIDATION_TOOL_PATHS: PackedStringArray = [
 	"res://features/asset_library/tools/asset_library_audit.gd",
-	"res://features/asset_library/tools/import_asset_sources.gd",
+	"res://features/asset_library/tools/support/data/asset_import_report.gd",
 	"res://features/asset_library/tools/sync_audio_review_variants.gd",
 	"res://tools/purge_rejected_assets.gd",
 ]
 const GENERATED_TEXT_TOOL_PATHS: PackedStringArray = [
 	"res://features/asset_library/tools/asset_library_audit.gd",
-	"res://features/asset_library/tools/import_asset_sources.gd",
+	"res://features/asset_library/tools/support/data/asset_import_writer.gd",
 	"res://tools/purge_rejected_assets.gd",
 ]
 const BOUNDED_JSON_CALLER_PATHS: PackedStringArray = [
@@ -28,6 +28,33 @@ const REMOVED_ASSET_JSON_READER_PATH: String = (
 
 
 # --- 测试用例 ---
+
+func test_rejected_asset_writes_leave_original_bytes_intact() -> void:
+	var folder: String = "user://asset_commit_%s" % GFUuid.generate_v4()
+	var absolute: String = ProjectSettings.globalize_path(folder)
+	assert_true(DirAccess.make_dir_absolute(absolute) == OK)
+	var original: String = absolute.path_join("original.txt")
+	var incoming: String = absolute.path_join("incoming.txt")
+	var writer: AssetImportWriter = AssetImportWriter.new()
+	var previous: String = "previous".sha256_text()
+	var replacement: String = "replacement".sha256_text()
+	var first: Dictionary = GFFileCommit.replace(original, "previous".to_utf8_buffer())
+	var second: Dictionary = GFFileCommit.replace(incoming, "replacement".to_utf8_buffer())
+	assert_true(GFVariantData.get_option_string_name(first, &"state") == &"committed")
+	assert_true(GFVariantData.get_option_string_name(second, &"state") == &"committed")
+	assert_true(writer._copy_verified(incoming, original, previous, previous) != OK)
+	assert_true(FileAccess.get_sha256(original) == previous)
+	assert_true(writer._publish_stream(incoming, original, previous, previous) != OK)
+	assert_true(FileAccess.get_sha256(original) == previous)
+	assert_true(writer._publish_stream(incoming, original, replacement, "") != OK)
+	assert_true(FileAccess.get_sha256(original) == previous)
+	assert_true(writer._publish_stream(incoming, original, replacement, previous) == OK)
+	assert_true(FileAccess.get_sha256(original) == replacement)
+	assert_true(writer.recovery_dir.is_empty())
+	assert_true(DirAccess.remove_absolute(incoming) == OK)
+	assert_true(DirAccess.remove_absolute(original) == OK)
+	assert_true(DirAccess.remove_absolute(absolute) == OK)
+
 
 func test_asset_tools_use_gf_validation_report_dictionary() -> void:
 	for path: String in VALIDATION_TOOL_PATHS:

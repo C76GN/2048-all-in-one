@@ -8,7 +8,8 @@ param(
 	[ValidateRange(1, 3600)]
 	[int]$TimeoutSeconds = 300,
 	[ValidateRange(50, 5000)]
-	[int]$PollIntervalMilliseconds = 100
+	[int]$PollIntervalMilliseconds = 100,
+	[string[]]$ScriptArguments = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -119,6 +120,10 @@ try {
 		"--path", $resolvedProjectRoot,
 		"--script", $ScriptPath
 	)
+	if ($ScriptArguments.Count -gt 0) {
+		$arguments += "--"
+		$arguments += $ScriptArguments
+	}
 	$argumentLine = ($arguments | ForEach-Object { ConvertTo-CommandLineArgument $_ }) -join " "
 	Write-Host "Godot project tool: $ScriptPath"
 	Write-Host "Run root: $runRoot"

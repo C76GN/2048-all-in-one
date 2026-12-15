@@ -1,11 +1,11 @@
 ## ImportAssetSources: 把外部素材包导入项目素材评审库。
 class_name ImportAssetSources
-extends SceneTree
+extends RefCounted
 
 
 # --- 常量 ---
 
-const CONFIG_PATH: String = "res://features/asset_library/resources/import_sources.json"
+const CONFIG_PATH: String = AssetImportReport.CONFIG_PATH
 const LOCAL_CONFIG_PATH: String = (
 	"res://features/asset_library/resources/import_sources.local.json"
 )
@@ -15,13 +15,6 @@ const REVIEW_RECORD_ROOT: String = "res://features/asset_library/resources/revie
 const SOURCE_PACK_RESOURCE_ROOT: String = "res://features/asset_library/resources/review/source_packs"
 const SLOT_MAP_PATH: String = "res://features/asset_library/resources/review/asset_slot_map.tres"
 const SOURCE_EXCLUSION_PATH: String = "res://features/asset_library/resources/source_exclusions.json"
-const REPORT_JSON_PATH: String = "res://build/asset_library/source_import_report.json"
-const REPORT_MARKDOWN_PATH: String = "res://build/asset_library/source_import_report.md"
-const GENERATED_OUTPUT_ROOTS: PackedStringArray = [
-	SOURCE_PACK_ROOT,
-	"res://build/asset_library",
-]
-const COPY_BUFFER_SIZE: int = 1_048_576
 const MAX_SOURCE_FILE_COUNT: int = 100000
 const MAX_CONFIG_FILE_BYTES: int = JSON_ENTRY_BUDGET_SCRIPT.MAX_FILE_BYTES
 const MAX_CONFIG_DEPTH: int = 16
@@ -110,36 +103,49 @@ const KIND_OTHER: StringName = &"other"
 # --- 私有变量 ---
 
 var _source_exclusions: AssetSourceExclusionIndex = SOURCE_EXCLUSION_INDEX_SCRIPT.new()
-
-
-# --- Godot 生命周期方法 ---
-
-func _init() -> void:
-	print("Importing asset source packs...")
-	var report: Dictionary = run_import()
-	var ok: bool = GFVariantData.get_option_int(report, "error_count", 0) == 0
-	var summary_prefix: String = "Asset source import:" if ok else "Asset source import failed:"
-	print("%s %d packs, %d files, %d review records, %d copied, %d excluded, %d issues" % [
-		summary_prefix,
-		GFVariantData.get_option_int(report, "source_pack_count"),
-		GFVariantData.get_option_int(report, "file_count"),
-		GFVariantData.get_option_int(report, "review_record_count"),
-		GFVariantData.get_option_int(report, "copied_count"),
-		GFVariantData.get_option_int(report, "excluded_count"),
-		GFVariantData.get_option_int(report, "issue_count"),
-	])
-	quit(0 if ok else 1)
+var _plan: AssetImportPlan
 
 
 # --- 公共方法 ---
 
-func run_import() -> Dictionary:
-	var report: Dictionary = _make_report()
+## 每次执行均从磁盘重新生成计划，审批码绑定真实来源、目标和动作。预览只写 build 报告。
+## @param approval: 留空只生成预览。传入已审阅计划的 SHA-256 时，重新核对来源与目标后执行。
+## @return 包含变更明细、确认摘要、已完成数量和校验问题的导入报告。
+func run_import(approval: String = "") -> Dictionary:
+	_plan = AssetImportPlan.new()
+	var report: Dictionary = AssetImportReport.create()
+	report["recovery_directories"] = []
+	report["mode"] = "preview" if approval.is_empty() else "apply"
+	report["applied_count"] = 0
+	report["changes"] = _plan.changes
+	report["plan_sha256"] = ""
+	if DirAccess.make_dir_recursive_absolute(AssetImportReport.REPORT_JSON_PATH.get_base_dir()) != OK:
+		AssetImportReport.add_issue(report, "error", "report_directory_error", "Cannot create the report directory.", {})
+	else:
+		for dependency: Script in [get_script(), AssetImportPlan, AssetImportWriter, AssetImportReport]:
+			var _script_hash: String = _plan.observe(dependency.resource_path, report)
+		for path: String in [CONFIG_PATH, LOCAL_CONFIG_PATH, SOURCE_EXCLUSION_PATH]:
+			var _input_hash: String = _plan.observe(path, report)
+		_collect_changes(report)
+		report["planned_copies"] = report["copied_count"]
+		report["copied_count"] = 0
+		AssetImportReport.finalize(report)
+		if report.error_count == 0:
+			_plan.confirm(report, approval)
+	AssetImportReport.finalize(report)
+	AssetImportReport.publish(report)
+	_plan = null
+	return report
+
+
+# --- 私有/辅助方法 ---
+
+func _collect_changes(report: Dictionary) -> void:
 	var exclusion_load_report: Dictionary = _source_exclusions.load_report_from_path(
 		SOURCE_EXCLUSION_PATH
 	)
 	if not GFVariantData.get_option_bool(exclusion_load_report, "ok"):
-		_add_issue(report, "error", "invalid_source_exclusions", "Source exclusion index could not be loaded.", {
+		AssetImportReport.add_issue(report, "error", "invalid_source_exclusions", "Source exclusion index could not be loaded.", {
 			"path": SOURCE_EXCLUSION_PATH,
 			"error": GFVariantData.get_option_int(
 				exclusion_load_report,
@@ -153,16 +159,14 @@ func run_import() -> Dictionary:
 			),
 			"read_report": exclusion_load_report,
 		})
-		_finalize_report(report)
-		_write_reports(report)
-		return report
+		return
 	var config_read_report: Dictionary = _read_json_report(CONFIG_PATH)
 	var config: Dictionary = GFVariantData.get_option_dictionary(
 		config_read_report,
 		"data"
 	)
 	if not GFVariantData.get_option_bool(config_read_report, "ok") or config.is_empty():
-		_add_issue(report, "error", "missing_config", "Asset import config could not be loaded.", {
+		AssetImportReport.add_issue(report, "error", "missing_config", "Asset import config could not be loaded.", {
 			"path": CONFIG_PATH,
 			"error_kind": _get_json_error_kind(
 				config_read_report,
@@ -170,12 +174,10 @@ func run_import() -> Dictionary:
 			),
 			"read_report": _summarize_json_read_report(config_read_report),
 		})
-		_finalize_report(report)
-		_write_reports(report)
-		return report
+		return
 	var local_config_report: Dictionary = _read_json_report(LOCAL_CONFIG_PATH, true)
 	if not GFVariantData.get_option_bool(local_config_report, "ok"):
-		_add_issue(report, "error", "invalid_local_config", "Local asset import config could not be loaded.", {
+		AssetImportReport.add_issue(report, "error", "invalid_local_config", "Local asset import config could not be loaded.", {
 			"path": LOCAL_CONFIG_PATH,
 			"error_kind": _get_json_error_kind(
 				local_config_report,
@@ -183,22 +185,11 @@ func run_import() -> Dictionary:
 			),
 			"read_report": _summarize_json_read_report(local_config_report),
 		})
-		_finalize_report(report)
-		_write_reports(report)
-		return report
+		return
 	_apply_local_source_paths(
 		config,
 		GFVariantData.get_option_dictionary(local_config_report, "data")
 	)
-
-	var ensure_roots_error: Error = _ensure_asset_library_roots()
-	if ensure_roots_error != OK:
-		_add_issue(report, "error", "root_directory_error", "Asset review directories could not be created.", {
-			"error": ensure_roots_error,
-		})
-		_finalize_report(report)
-		_write_reports(report)
-		return report
 
 	var source_packs: Array = GFVariantData.get_option_array(config, "source_packs")
 	report["source_pack_count"] = source_packs.size()
@@ -206,56 +197,29 @@ func run_import() -> Dictionary:
 		var source_pack_config: Dictionary = GFVariantData.as_dictionary(source_pack_value)
 		_import_source_pack(source_pack_config, report)
 
+	var _slots_hash: String = _plan.observe(SLOT_MAP_PATH, report)
 	_ensure_slot_map(report)
-	_finalize_report(report)
-	_write_reports(report)
-	return report
-
-
-# --- 私有/辅助方法 ---
-
-func _ensure_asset_library_roots() -> Error:
-	for path: String in [
-		SOURCE_PACK_ROOT,
-		REVIEW_ROOT,
-		REVIEW_RECORD_ROOT,
-		SOURCE_PACK_RESOURCE_ROOT,
-		REPORT_JSON_PATH.get_base_dir(),
-	]:
-		var result: Error = _ensure_dir(path)
-		if result != OK:
-			return result
-	return OK
 
 
 func _import_source_pack(source_pack_config: Dictionary, report: Dictionary) -> void:
 	var pack_id: String = GFVariantData.get_option_string(source_pack_config, "source_pack_id")
 	var source_path: String = _normalize_path(GFVariantData.get_option_string(source_pack_config, "source_path"))
-	if pack_id.is_empty() or source_path.is_empty():
-		_add_issue(report, "error", "invalid_source_pack", "Source pack is missing source_pack_id or source_path.", source_pack_config)
+	if not pack_id.is_valid_filename() or pack_id in [".", ".."] or source_path.is_empty():
+		AssetImportReport.add_issue(report, "error", "invalid_source_pack", "Source pack is missing source_pack_id or source_path.", source_pack_config)
 		return
 	if not DirAccess.dir_exists_absolute(source_path):
-		_add_issue(report, "error", "missing_source_pack", "Source pack directory does not exist.", {
+		AssetImportReport.add_issue(report, "error", "missing_source_pack", "Source pack directory does not exist.", {
 			"source_pack_id": pack_id,
 			"source_path": source_path,
 		})
 		return
 
+	var _pack_hash: String = _plan.observe(SOURCE_PACK_RESOURCE_ROOT.path_join("%s.tres" % pack_id), report)
+	var _manifest_hash: String = _plan.observe(SOURCE_PACK_ROOT.path_join(pack_id).path_join("source_pack_manifest.json"), report)
 	var imported_at: String = _get_existing_source_pack_imported_at(pack_id)
 	if imported_at.is_empty():
 		imported_at = Time.get_datetime_string_from_system(false, true)
 	var target_root: String = SOURCE_PACK_ROOT.path_join(pack_id).path_join("files")
-	var records_root: String = REVIEW_RECORD_ROOT.path_join(pack_id)
-	var ensure_target_error: Error = _ensure_dir(target_root)
-	var ensure_records_error: Error = _ensure_dir(records_root)
-	if ensure_target_error != OK or ensure_records_error != OK:
-		_add_issue(report, "error", "source_pack_target_error", "Source pack target directories could not be created.", {
-			"source_pack_id": pack_id,
-			"target_error": ensure_target_error,
-			"records_error": ensure_records_error,
-		})
-		return
-
 	var source_scan_report: Dictionary = _scan_all_files(source_path)
 	var source_files: PackedStringArray = GFVariantData.get_option_packed_string_array(
 		source_scan_report,
@@ -267,7 +231,7 @@ func _import_source_pack(source_pack_config: Dictionary, report: Dictionary) -> 
 		not GFVariantData.get_option_bool(source_scan_report, "ok")
 		or GFVariantData.get_option_bool(source_scan_report, "truncated")
 	):
-		_add_issue(report, "error", "partial_source_scan", "GF source-pack enumeration did not complete.", {
+		AssetImportReport.add_issue(report, "error", "partial_source_scan", "GF source-pack enumeration did not complete.", {
 			"source_pack_id": pack_id,
 			"source_path": source_path,
 			"scan_report": _summarize_path_scan_report(source_scan_report),
@@ -280,7 +244,10 @@ func _import_source_pack(source_pack_config: Dictionary, report: Dictionary) -> 
 		var relative_path: String = _make_relative_path(source_file, source_path)
 		var target_path: String = target_root.path_join(relative_path)
 		var file_size: int = _get_file_size(source_file)
-		var sha256: String = FileAccess.get_sha256(source_file)
+		var sha256: String = _plan.observe(source_file, report)
+		if sha256.is_empty():
+			AssetImportReport.add_issue(report, "error", "missing_source", "Missing source file.", {"path": source_file})
+			return
 		total_bytes += file_size
 		_import_file(
 			source_pack_config,
@@ -325,27 +292,20 @@ func _import_file(
 		pack_report["excluded_count"] = (
 			GFVariantData.get_option_int(pack_report, "excluded_count") + 1
 		)
-		_remove_excluded_import_artifacts(target_path, record_path, pack_report, report)
+		_plan_exclusions(target_path, record_path, report)
 		return
 
-	var copy_result: String = _copy_file_if_changed(source_file, target_path, sha256)
-	if copy_result == "copied":
-		pack_report["copied_count"] = GFVariantData.get_option_int(pack_report, "copied_count") + 1
-	elif copy_result == "unchanged":
-		pack_report["unchanged_count"] = GFVariantData.get_option_int(pack_report, "unchanged_count") + 1
+	if _plan.observe(target_path, report) == sha256:
+		pack_report["unchanged_count"] += 1
 	else:
-		pack_report["error_count"] = GFVariantData.get_option_int(pack_report, "error_count") + 1
-		_add_issue(report, "error", "copy_failed", "Source asset copy failed.", {
-			"source_path": source_file,
-			"target_path": target_path,
-			"reason": copy_result,
-		})
-		return
+		_plan.add(report, "asset", target_path, {"source": source_file}, sha256)
+		pack_report["copied_count"] += 1
 
 	if not REVIEW_EXTENSIONS.has(extension):
 		pack_report["non_review_file_count"] = GFVariantData.get_option_int(pack_report, "non_review_file_count") + 1
 		return
 
+	var _record_hash: String = _plan.observe(record_path, report)
 	var existing_record: Resource = _load_review_record(record_path)
 	var record: Resource = _make_review_record(
 		source_pack_config,
@@ -359,13 +319,7 @@ func _import_file(
 		existing_record
 	)
 	if not _resources_match(existing_record, record, REVIEW_RECORD_PERSISTED_PROPERTIES):
-		var save_result: Error = ResourceSaver.save(record, record_path)
-		if save_result != OK:
-			_add_issue(report, "error", "record_save_failed", "Review record could not be saved.", {
-				"path": record_path,
-				"error": save_result,
-			})
-			return
+		_plan.add(report, "record", record_path, {"resource": record}, sha256)
 	pack_report["review_record_count"] = GFVariantData.get_option_int(pack_report, "review_record_count") + 1
 	_increment_nested_count(pack_report, "kind_counts", _get_resource_string(record, "asset_kind"))
 	_increment_nested_count(pack_report, "status_counts", _get_resource_string(record, "review_status"))
@@ -464,12 +418,7 @@ func _save_source_pack_resource(
 	var existing_resource: Resource = _load_source_pack_resource(save_path)
 	if _resources_match(existing_resource, resource, SOURCE_PACK_PERSISTED_PROPERTIES):
 		return
-	var save_result: Error = ResourceSaver.save(resource, save_path)
-	if save_result != OK:
-		_add_issue(report, "error", "source_pack_resource_save_failed", "Source pack resource could not be saved.", {
-			"path": save_path,
-			"error": save_result,
-		})
+	_plan.add(report, "pack", save_path, {"resource": resource})
 
 
 func _write_source_pack_manifest(
@@ -481,6 +430,9 @@ func _write_source_pack_manifest(
 	var pack_id: String = GFVariantData.get_option_string(source_pack_config, "source_pack_id")
 	var manifest_path: String = SOURCE_PACK_ROOT.path_join(pack_id).path_join("source_pack_manifest.json")
 	var portable_pack_report: Dictionary = pack_report.duplicate(true)
+	# 运行计数只属于本次审阅报告，不属于持久的素材包身份。
+	var _copies_removed: bool = portable_pack_report.erase("copied_count")
+	var _unchanged_removed: bool = portable_pack_report.erase("unchanged_count")
 	var portable_scan_report: Dictionary = GFVariantData.get_option_dictionary(
 		portable_pack_report,
 		"source_scan_report"
@@ -499,21 +451,9 @@ func _write_source_pack_manifest(
 		"imported_at": imported_at,
 		"report": portable_pack_report,
 	}
-	var write_report: Dictionary = _save_generated_text(
-		manifest_path,
-		JSON.stringify(manifest, "\t"),
-		"asset_library.source_import.manifest",
-		pack_id
-	)
-	var write_error: Error = GFGeneratedArtifactReport.get_error_code(
-		write_report
-	)
-	if write_error != OK:
-		_add_issue(report, "error", "source_pack_manifest_write_failed", "Source pack manifest could not be written.", {
-			"path": manifest_path,
-			"error": write_error,
-			"artifact_report": write_report,
-		})
+	var text: String = JSON.stringify(manifest, "\t")
+	if text.sha256_text() != _plan.observe(manifest_path, report):
+		_plan.add(report, "manifest", manifest_path, {"text": text, "pack_id": pack_id})
 
 
 func _ensure_slot_map(report: Dictionary) -> void:
@@ -527,12 +467,7 @@ func _ensure_slot_map(report: Dictionary) -> void:
 		changed = true
 	if changed:
 		slot_map.set("updated_at", Time.get_datetime_string_from_system(false, true))
-		var save_result: Error = ResourceSaver.save(slot_map, SLOT_MAP_PATH)
-		if save_result != OK:
-			_add_issue(report, "error", "slot_map_save_failed", "Asset slot map could not be saved.", {
-				"path": SLOT_MAP_PATH,
-				"error": save_result,
-			})
+		_plan.add(report, "slots", SLOT_MAP_PATH, {"resource": slot_map})
 	report["slot_count"] = _get_slot_bindings(slot_map).size()
 	report["bound_slot_count"] = _get_bound_slot_count(slot_map)
 
@@ -871,24 +806,9 @@ func _summarize_path_scan_report(scan_report: Dictionary) -> Dictionary:
 	return summary
 
 
-func _copy_file_if_changed(source_path: String, target_path: String, source_sha256: String) -> String:
-	if FileAccess.file_exists(target_path):
-		var target_sha256: String = FileAccess.get_sha256(target_path)
-		if not target_sha256.is_empty() and target_sha256 == source_sha256:
-			return "unchanged"
-	var ensure_result: Error = _ensure_dir(target_path.get_base_dir())
-	if ensure_result != OK:
-		return "target_directory_error"
-	var copy_result: Error = _copy_file(source_path, target_path)
-	if copy_result != OK:
-		return "copy_error_%d" % copy_result
-	return "copied"
-
-
-func _remove_excluded_import_artifacts(
+func _plan_exclusions(
 	target_path: String,
 	record_path: String,
-	pack_report: Dictionary,
 	report: Dictionary
 ) -> void:
 	var paths: PackedStringArray = PackedStringArray([
@@ -901,44 +821,7 @@ func _remove_excluded_import_artifacts(
 	for path: String in paths:
 		if not FileAccess.file_exists(path):
 			continue
-		var remove_result: Error = DirAccess.remove_absolute(
-			ProjectSettings.globalize_path(path)
-		)
-		if remove_result == OK:
-			continue
-		pack_report["error_count"] = (
-			GFVariantData.get_option_int(pack_report, "error_count") + 1
-		)
-		_add_issue(report, "error", "excluded_artifact_remove_failed", "Excluded source artifact could not be removed.", {
-			"path": path,
-			"error": remove_result,
-		})
-
-
-func _copy_file(source_path: String, target_path: String) -> Error:
-	var source_file: FileAccess = FileAccess.open(source_path, FileAccess.READ)
-	if source_file == null:
-		return FileAccess.get_open_error()
-	var target_file: FileAccess = FileAccess.open(target_path, FileAccess.WRITE)
-	if target_file == null:
-		source_file.close()
-		return FileAccess.get_open_error()
-	while source_file.get_position() < source_file.get_length():
-		var remaining_bytes: int = source_file.get_length() - source_file.get_position()
-		var buffer_size: int = mini(COPY_BUFFER_SIZE, remaining_bytes)
-		var buffer: PackedByteArray = source_file.get_buffer(buffer_size)
-		if buffer.is_empty() and remaining_bytes > 0:
-			source_file.close()
-			target_file.close()
-			return ERR_FILE_CANT_READ
-		var store_result: Variant = target_file.store_buffer(buffer)
-		if store_result is bool and not store_result:
-			source_file.close()
-			target_file.close()
-			return ERR_FILE_CANT_WRITE
-	source_file.close()
-	target_file.close()
-	return OK
+		_plan.add(report, "exclusion", path, {})
 
 
 func _make_pack_report(pack_id: String, source_pack_config: Dictionary, file_count: int) -> Dictionary:
@@ -989,133 +872,6 @@ func _increment_nested_count(report: Dictionary, key: String, value: String) -> 
 	var counts: Dictionary = GFVariantData.get_option_dictionary(report, key)
 	counts[value] = GFVariantData.get_option_int(counts, value) + 1
 	report[key] = counts
-
-
-func _make_report() -> Dictionary:
-	return {
-		"ok": true,
-		"healthy": true,
-		"report_id": "asset_source_import",
-		"config_path": CONFIG_PATH,
-		"source_pack_count": 0,
-		"file_count": 0,
-		"review_record_count": 0,
-		"copied_count": 0,
-		"unchanged_count": 0,
-		"excluded_count": 0,
-		"byte_count": 0,
-		"slot_count": 0,
-		"bound_slot_count": 0,
-		"kind_counts": {},
-		"status_counts": {},
-		"license_counts": {},
-		"source_packs": [],
-		"issues": [],
-		"issue_count": 0,
-		"error_count": 0,
-		"warning_count": 0,
-	}
-
-
-func _add_issue(report: Dictionary, severity: String, kind: String, message: String, metadata: Dictionary) -> void:
-	var _appended_issue: Dictionary = GFValidationReportDictionary.append_issue(
-		report,
-		severity,
-		StringName(kind),
-		message,
-		metadata
-	)
-
-
-func _finalize_report(report: Dictionary) -> void:
-	var _finalized_report: Dictionary = GFValidationReportDictionary.finalize_report(
-		report,
-		"Asset source import"
-	)
-
-
-func _write_reports(report: Dictionary) -> void:
-	var markdown_report: Dictionary = _save_generated_text(
-		REPORT_MARKDOWN_PATH,
-		_format_report_markdown(report),
-		"asset_library.source_import.report",
-		CONFIG_PATH
-	)
-	var markdown_error: Error = GFGeneratedArtifactReport.get_error_code(
-		markdown_report
-	)
-	if markdown_error != OK:
-		_add_issue(report, "error", "report_markdown_write_failed", "Source import Markdown report could not be written.", {
-			"path": REPORT_MARKDOWN_PATH,
-			"error": markdown_error,
-			"artifact_report": markdown_report,
-		})
-		_finalize_report(report)
-	var json_report: Dictionary = _save_generated_text(
-		REPORT_JSON_PATH,
-		JSON.stringify(report, "\t"),
-		"asset_library.source_import.report",
-		CONFIG_PATH
-	)
-	var json_error: Error = GFGeneratedArtifactReport.get_error_code(json_report)
-	if json_error != OK:
-		_add_issue(report, "error", "report_json_write_failed", "Source import JSON report could not be written.", {
-			"path": REPORT_JSON_PATH,
-			"error": json_error,
-			"artifact_report": json_report,
-		})
-		_finalize_report(report)
-	report["artifact_reports"] = [
-		markdown_report.duplicate(true),
-		json_report.duplicate(true),
-	]
-
-
-func _format_report_markdown(report: Dictionary) -> String:
-	var lines: PackedStringArray = PackedStringArray()
-	_append_markdown_line(lines, "# Source Asset Import Report")
-	_append_markdown_line(lines, "")
-	_append_markdown_line(lines, "- Source packs: `%d`" % GFVariantData.get_option_int(report, "source_pack_count"))
-	_append_markdown_line(lines, "- Files: `%d`" % GFVariantData.get_option_int(report, "file_count"))
-	_append_markdown_line(lines, "- Review records: `%d`" % GFVariantData.get_option_int(report, "review_record_count"))
-	_append_markdown_line(lines, "- Copied: `%d`" % GFVariantData.get_option_int(report, "copied_count"))
-	_append_markdown_line(lines, "- Unchanged: `%d`" % GFVariantData.get_option_int(report, "unchanged_count"))
-	_append_markdown_line(lines, "- Excluded: `%d`" % GFVariantData.get_option_int(report, "excluded_count"))
-	_append_markdown_line(lines, "- Slot bindings: `%d / %d`" % [
-		GFVariantData.get_option_int(report, "bound_slot_count"),
-		GFVariantData.get_option_int(report, "slot_count"),
-	])
-	_append_markdown_line(lines, "- Issues: `%d`" % GFVariantData.get_option_int(report, "issue_count"))
-	_append_markdown_line(lines, "")
-	_append_markdown_line(lines, "## Packs")
-	for pack_value: Variant in GFVariantData.get_option_array(report, "source_packs"):
-		var pack_report: Dictionary = GFVariantData.as_dictionary(pack_value)
-		_append_markdown_line(lines, "")
-		_append_markdown_line(lines, "### `%s`" % GFVariantData.get_option_string(pack_report, "source_pack_id"))
-		_append_markdown_line(lines, "- Files: `%d`" % GFVariantData.get_option_int(pack_report, "file_count"))
-		_append_markdown_line(lines, "- Review records: `%d`" % GFVariantData.get_option_int(pack_report, "review_record_count"))
-		_append_markdown_line(lines, "- Copied: `%d`" % GFVariantData.get_option_int(pack_report, "copied_count"))
-		_append_markdown_line(lines, "- Unchanged: `%d`" % GFVariantData.get_option_int(pack_report, "unchanged_count"))
-		_append_markdown_line(lines, "- Excluded: `%d`" % GFVariantData.get_option_int(pack_report, "excluded_count"))
-		_append_markdown_line(lines, "- Bytes: `%d`" % GFVariantData.get_option_int(pack_report, "byte_count"))
-	_append_markdown_line(lines, "")
-	_append_markdown_line(lines, "## Issues")
-	var issues: Array = GFVariantData.get_option_array(report, "issues")
-	if issues.is_empty():
-		_append_markdown_line(lines, "- None")
-	else:
-		for issue_value: Variant in issues:
-			var issue: Dictionary = GFVariantData.as_dictionary(issue_value)
-			_append_markdown_line(lines, "- `%s` `%s`: %s" % [
-				GFVariantData.get_option_string(issue, "severity"),
-				GFVariantData.get_option_string(issue, "kind"),
-				GFVariantData.get_option_string(issue, "message"),
-			])
-	return "\n".join(lines) + "\n"
-
-
-func _append_markdown_line(lines: PackedStringArray, line: String) -> void:
-	var _append_result: bool = lines.append(line)
 
 
 func _read_json(path: String) -> Dictionary:
@@ -1197,50 +953,6 @@ func _apply_local_source_paths(
 	config["source_packs"] = resolved_packs
 
 
-func _save_generated_text(
-	path: String,
-	text: String,
-	generator_id: String,
-	source_id: String
-) -> Dictionary:
-	var save_options: Dictionary = {
-		"allowed_roots": GENERATED_OUTPUT_ROOTS,
-		"artifact_owner": GFGeneratedArtifactReport.OWNER_GENERATED,
-		"generator_id": generator_id,
-		"source_id": source_id,
-		"label": "ImportAssetSources",
-		"scan_filesystem": false,
-	}
-	var baseline: Dictionary = _read_text_baseline(path)
-	if GFVariantData.get_option_bool(baseline, "ok"):
-		save_options["expected_previous_sha256"] = GFVariantData.get_option_string(
-			baseline,
-			"sha256"
-		)
-	return GFGeneratedArtifactReport.save_text(path, text, save_options)
-
-
-func _read_text_baseline(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		return {"ok": true, "sha256": ""}
-	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {"ok": false, "sha256": ""}
-	var text: String = file.get_as_text()
-	var read_error: Error = file.get_error()
-	file.close()
-	return {
-		"ok": read_error == OK,
-		"sha256": text.sha256_text() if read_error == OK else "",
-	}
-
-
-func _ensure_dir(path: String) -> Error:
-	if path.is_empty() or path == ".":
-		return OK
-	return DirAccess.make_dir_recursive_absolute(_to_absolute_path(path))
-
-
 func _get_file_size(path: String) -> int:
 	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -1282,12 +994,6 @@ func _normalize_path(path: String) -> String:
 	while normalized.ends_with("/") and normalized.length() > 1:
 		normalized = normalized.substr(0, normalized.length() - 1)
 	return normalized
-
-
-func _to_absolute_path(path: String) -> String:
-	if path.begins_with("res://") or path.begins_with("user://"):
-		return ProjectSettings.globalize_path(path)
-	return path
 
 
 func _resource_uses_script(resource: Resource, script: Script) -> bool:

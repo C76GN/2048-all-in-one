@@ -7,9 +7,9 @@
   "gf_source_commit": "9c9671a08b4880f8186b939ef74c3910fe077e50",
   "gf_vendor_tree_sha256": "ba038f2adb46aad62a613bfce111eda8eec0a9e7e7f28917a1b33573b5f0156b",
   "gf_global_script_class_count": 1018,
-  "project_runtime_script_class_count": 293,
+  "project_runtime_script_class_count": 296,
   "scope": "Headless GUT shutdown after all project tests. Raw counts include Godot-held global script classes; they may only be recalibrated after an audited pinned GF vendor-tree or project runtime class-set change, and must not grow while both inputs remain unchanged.",
-  "calibration_reason": "GF develop 9c9671a0 passed full CI 49314355320. Compared all pinned plugin blobs with the official Git objects. Registered GF global classes 1013 to 1018. The project registry is unchanged at 293 classes. All ObjectDB, Resource, RID and PagedAllocator thresholds remain unchanged.",
+  "calibration_reason": "GF develop 9c9671a0 passed full CI 49314355320. Compared all pinned plugin blobs with the official Git objects. Registered GF global classes 1013 to 1018. The project registry counted by GUT also includes feature tools: AssetImportPlan, AssetImportWriter and AssetImportReport bring the count from 293 to 296 (app 3, features 276, shared 17). All ObjectDB, Resource, RID and PagedAllocator thresholds remain unchanged.",
   "max_objectdb_instances": 319,
   "max_resources_in_use": 141,
   "max_rid_allocations_by_type": {

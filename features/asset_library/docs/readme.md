@@ -30,7 +30,7 @@
 ## 标准流程
 
 1. 在本机 `resources/import_sources.local.json` 配置源包路径。未知授权原始二进制只能保留在这些工作站路径和被忽略的本机副本中，不能提交到 Git。
-2. 运行 `tools/import_asset_sources.ps1` 刷新候选副本和评审记录。
+2. 运行 `tools/import_asset_sources.ps1` 预览本次新增、覆盖和排除删除的文件。默认只写 `build/asset_library/source_import_report.md` 与同名 JSON 报告，素材目录和评审记录保持原样。检查完整差异后，运行 `tools/import_asset_sources.ps1 -Approve <报告中的 plan_sha256>`。导入脚本、配置、外部来源或目标变化时须重新确认。提交前复查整批输入，逐文件检查目标基线。素材和生成资源先暂存再替换，超过 256 MiB 的素材按块复制并校验备份。写入失败时停止，`applied_count` 标识已完成的操作数，已完成的文件不会整批回滚。若 `recovery_directories` 非空，先核查保留目录中的备份与目标，再重新预览。
 3. 打开 `features/asset_library/scenes/asset_review_browser.tscn` 完成试听、标签、评分和状态评审。
 4. 必要时运行 `features/asset_library/tools/sync_audio_review_variants.gd`，只在显式同源编码组内同步无歧义的评审状态。
 5. 运行 `tools/purge_rejected_assets.ps1` 清除已拒绝且无引用的候选。

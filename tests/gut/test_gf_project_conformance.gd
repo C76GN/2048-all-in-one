@@ -149,7 +149,8 @@ const DECLARED_DEPENDENCY_CONTRACTS: Array[Dictionary] = [
 ]
 const ASSET_LIBRARY_TOOL_PATHS: Array[String] = [
 	"res://features/asset_library/tools/asset_library_audit.gd",
-	"res://features/asset_library/tools/import_asset_sources.gd",
+	"res://features/asset_library/tools/support/data/asset_import_report.gd",
+	"res://features/asset_library/tools/support/data/asset_import_writer.gd",
 	"res://tools/audit_asset_library.gd",
 	"res://tools/purge_rejected_assets.gd",
 	"res://tools/audit_asset_library.ps1",
