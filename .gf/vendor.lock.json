@@ -5,10 +5,10 @@
   "source_repository": "https://github.com/C76GN/gf-framework.git",
   "source_ref": "refs/heads/develop",
   "channel": "development",
-  "source_commit": "7db68de0cbe21a59a44d1da61636e4f15a16b41c",
-  "source_git_tree": "f4ead382c74211cd0d0924abd437b716f6fb2190",
-  "upstream_ci_run": "https://github.com/C76GN/gf-framework/actions/runs/49222319190",
-  "vendor_file_count": 2531,
-  "vendor_tree_sha256": "8161e2d2ec5b6a72f52d9fd3b2aea7347dab89d0385690580f4bc4eb5970c6c5",
+  "source_commit": "9c9671a08b4880f8186b939ef74c3910fe077e50",
+  "source_git_tree": "467117e67f71116da129af8b4b9d47e11c1b1b01",
+  "upstream_ci_run": "https://github.com/C76GN/gf-framework/actions/runs/49314355320",
+  "vendor_file_count": 2543,
+  "vendor_tree_sha256": "ba038f2adb46aad62a613bfce111eda8eec0a9e7e7f28917a1b33573b5f0156b",
   "hash_record_format": "relative_path<TAB>file_sha256<LF>"
 }
