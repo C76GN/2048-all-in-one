@@ -1,0 +1,20 @@
+{
+  "target": "windows-release",
+  "required": [
+    "project.binary",
+    "app/scenes/boot.tscn",
+    "addons/gf/kernel/core/gf.gd",
+    "features/board_editor/scenes/ui/board_editor_dialog.tscn",
+    "features/settings/scenes/menus/settings_menu.tscn"
+  ],
+  "forbidden": [
+    "tests/",
+    "tools/",
+    "build/",
+    "addons/gut/",
+    "addons/gf/tools/",
+    "features/asset_library/resources/source_packs/",
+    "features/asset_library/resources/review/",
+    "features/asset_library/resources/import_sources.local.json"
+  ]
+}

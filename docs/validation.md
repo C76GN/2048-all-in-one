@@ -41,6 +41,17 @@ powershell -ExecutionPolicy Bypass -File tools/verify_gf_vendor.ps1 -VerifyRemot
 
 GF 官方仓库可用性与本地 vendored 源码完整性必须分别报告。精确版本、文件数、commit 和内容哈希直接读取当次校验输出与 `.gf/vendor.lock.json`，不在本指南中复制易过期的验证结果。
 
+## 固定供应、专项回归和导出包联检
+
+在项目根目录用 Windows Release 预设生成独立 PCK。联检先根据源码与翻译重算微信发布字集，核对字体和清单，再从供应锁指定的 Git 提交读取 GF 检查工具，校验工作区和索引中的框架文件，隔离运行专项 GUT，最后按 `.gf/windows_export.json` 核对包内启动场景、框架、设置、棋盘编辑器和禁带目录。
+
+~~~powershell
+godot --headless --path . --export-pack "Windows Release" build/windows.pck
+python -B tools/check_project.py --import --windows-pck build/windows.pck
+~~~
+
+使用其他框架仓库路径时传入 `--framework`。可通过 `--godot` 显式选择编辑器，已有导入缓存时可省略 `--import`。省略 `--windows-pck` 只跳过包内检查。`--script` 可重复指定项目相对测试路径，并取代默认专项列表。默认专项覆盖供应校验、素材导入、进度统计、暂停、平台、诊断、性能证据、棋盘编辑器、分设备改键及微信产物验证器。更新发布字集后，核对 `tools/wechat_minigame_artifact_verifier.gd` 中的字集与字体摘要、码点数和文件大小。完整 GUT、官方远程来源和目标平台实机验证仍按下文分别运行。
+
 ## Godot / GUT 运行策略
 
 ### GF 项目布局
@@ -138,7 +149,10 @@ powershell -ExecutionPolicy Bypass -File tools/run_gut_safe.ps1 -GodotExecutable
 3. 监控临时 `godot.log` 大小，超过 `-MaxLogMB` 会终止进程并返回 `125`。
 4. 监控默认 Godot 用户日志增长，超过 `-MaxDefaultLogGrowthKB` 会终止进程并返回 `126`。
 5. 超过 `-TimeoutSeconds` 会终止进程并返回 `124`。
-6. 成功且未传 `-KeepTemp` 时删除临时运行目录；失败时保留现场。
+6. 日志出现 `Unicode parsing error` 时判定失败。退出泄漏检查覆盖单数和复数计数。
+7. 成功且未传 `-KeepTemp` 时删除临时运行目录。失败时保留现场。
+
+真实存档夹具在删除测试档案前须等待 `shutdown_async` 完成。模拟永不结束的事务时，先等物理存储任务收尾，再强制释放该测试架构。
 
 重要：该脚本用于替代裸 Godot/GUT 命令。后续真正运行时，应先用较小 `-TimeoutSeconds`、较低 `-MaxLogMB` 和较低 `-MaxDefaultLogGrowthKB` 做一次烟雾验证，并确认默认用户目录没有新增大日志。
 
@@ -167,6 +181,60 @@ powershell -ExecutionPolicy Bypass -File tools/run_gut_safe.ps1 -GodotExecutable
 退出门禁读取 `.gf/godot_exit_leak_baseline.json`，并绑定 `.gf/vendor.lock.json` 的精确 GF vendor tree 与当次项目运行时类集合。输入集合变化时必须先解释差异，再走显式校准流程；不得只修改数字使测试通过。
 
 若 Godot 进程对象未提供退出码，包装器只能在 GUT 输出包含完整成功标记时接受结果；缺少退出码且没有完整终态证据时必须失败。
+
+### 书签场景冷加载诊断
+
+单独运行主题路由测试时，首个预载请求和紧随其后的重复请求都指向真实书签列表场景。测试会推进 GF 架构直到加载终止并检查缓存。提前取消逻辑请求可能使后台线程在架构关闭后继续解析模式注册表依赖。
+
+~~~powershell
+pwsh -NoProfile -File tools/run_gut_safe.ps1 -GodotExecutable godot -VerboseGodot -KeepTemp -TestScripts res://tests/gut/test_game_theme_utility.gd -UnitTestName scene_router
+~~~
+
+若退出时出现零引用 RefCounted 告警，可以用下列独立脚本排查冷加载。将代码放在本机的 build/scene_probe.gd，依次启动三个独立的隔离进程。第一组用引擎异步加载真实场景，第二组同步加载，第三组只提前加载书签脚本再异步加载场景。第三组仅作定位对照，正常测试和产品启动仍保留原有加载顺序。
+
+~~~gdscript
+extends SceneTree
+
+func _initialize() -> void:
+	call_deferred("_probe")
+
+func _probe() -> void:
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	var path: String = "res://features/bookmarks/scenes/menus/bookmark_list.tscn"
+	var dependency: Resource
+	if args.has("prime"):
+		dependency = ResourceLoader.load("res://features/bookmarks/scripts/menus/bookmark_list.gd")
+		if dependency == null:
+			quit(1)
+			return
+	var scene: Resource
+	if args.has("sync"):
+		scene = ResourceLoader.load(path)
+	else:
+		if ResourceLoader.load_threaded_request(path, "PackedScene") != OK:
+			quit(1)
+			return
+		while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			await process_frame
+		scene = ResourceLoader.load_threaded_get(path)
+	if not scene is PackedScene:
+		quit(1)
+		return
+	print("Loaded bookmark scene ", args)
+	scene = null
+	dependency = null
+	await process_frame
+	await process_frame
+	quit()
+~~~
+
+~~~powershell
+foreach ($mode in "cold", "sync", "prime") {
+    & ./tools/invoke_godot_project_tool.ps1 -GodotExecutable godot -ScriptPath res://build/scene_probe.gd -ScriptArguments $mode -ExpectedOutputPattern "Loaded bookmark scene" -TimeoutSeconds 60
+}
+~~~
+
+逐组核对加载成功标记、脚本编译错误和退出告警。仅异步冷加载出现同类告警时，应保留引擎版本及对照结果，不为消除告警修改退出阈值。
 
 ## GDScript LSP 诊断
 
@@ -217,7 +285,15 @@ powershell -ExecutionPolicy Bypass -File tools/invoke_godot_project_tool.ps1 -Sc
 
 `capture_visual_review.gd` 负责实际移动命令、稳定帧和耗时证据；`capture_ui_vfx_matrix.gd` 负责页面与状态矩阵。两者用途不同，不以其中一个替代另一个。
 
+## 交互复核
+
+- 设置页切换到操作区，依次选择键盘、鼠标和手柄，验证仅接收所选设备，冲突时原绑定不变，单项重置不影响另两类设备。旧配置按实际事件类型分组。鼠标录入时只在当前改键按钮内接收点击。点击其他控件应取消录入并保留该控件的原操作。
+- 打开暂停菜单，依次失焦、切后台、恢复焦点、回前台。只要玩家或平台仍要求暂停，逻辑时间和场景树均应保持暂停。
+- 在真机用账号输入框、模板名称及滚动表单激活软键盘，检查键盘展开、旋转、表单重排和收起后焦点字段的可见性。键盘高度不变时也要检查字段下移、手动滚动和重复通知。系统已缩小窗口时不应重复位移。无可用键盘高度的宿主保留系统布局。
+
 ## 性能诊断与目标设备证据
+
+启用本地性能诊断后，快照的 `recent_slow_frames` 最多保留八个严格超过 `frame_budget_us` 的帧间隔，每个最多八条操作。桌面、Web、微信及普通移动、低端移动的预算依次为 16.667、20、25、33.3 ms。低端移动由 `mobile_low_end` 标记指定。该记录独立于正式性能验收。通过输入回执和移动编号关联滑动、移动命令耗时及合并数量、首个已绘制反馈。保存记录包含总耗时、后端耗时和结果，表示完成发生在该帧，不代表该段时间都阻塞主线程。失焦、暂停和截图会切断采样。关闭本地诊断后清空这批内存记录。
 
 经典 4×4 的同步完整回合、各阶段、checkpoint 与生命周期数量级回归使用隔离的 headless 工具：
 

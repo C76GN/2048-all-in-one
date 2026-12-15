@@ -988,8 +988,12 @@ function Get-GodotIdentity {
 	$versionExitCode = $null
 	$extension = [IO.Path]::GetExtension($godotPath)
 	if ($extension -in @(".cmd", ".bat")) {
-		$versionOutput = (& $godotPath --version | Select-Object -First 1).Trim()
+		# Drain the process before checking its exit code. Select-Object -First can stop a .cmd early.
+		$versionLines = @(& $godotPath --version)
 		$versionExitCode = $LASTEXITCODE
+		if ($versionLines.Count -gt 0) {
+			$versionOutput = $versionLines[0].Trim()
+		}
 	}
 	else {
 		$startInfo = [Diagnostics.ProcessStartInfo]::new()
