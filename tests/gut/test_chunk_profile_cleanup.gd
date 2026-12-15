@@ -1361,9 +1361,7 @@ func _create_setup(
 	storage.save_dir_name = "gut_chunk_cleanup_%s" % (
 		GFUuid.generate_v4().replace("-", "")
 	)
-	storage.file_format = GFStorageCodec.Format.BINARY
-	storage.include_storage_metadata = true
-	storage.use_integrity_checksum = true
+	GameSaveGraphUtility.configure_profile_storage(storage)
 	storage.async_execution_mode = GFStorageUtility.AsyncExecutionMode.COOPERATIVE
 	if clock_override != null:
 		assert_true(storage.set_async_clock_for_framework(clock_override))

@@ -592,10 +592,7 @@ func _bind_gameplay_systems(binder: GFBinder, scope: GFAsyncScope) -> void:
 
 
 func _configure_storage_utility(storage: GFStorageUtility) -> void:
-	storage.file_format = GFStorageCodec.Format.BINARY
-	storage.include_storage_metadata = true
-	storage.use_integrity_checksum = true
-	storage.save_version = 1
+	GameSaveGraphUtility.configure_profile_storage(storage)
 
 
 func _get_install_started_usec() -> int:

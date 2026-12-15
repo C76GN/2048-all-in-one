@@ -2717,9 +2717,7 @@ func _create_setup(
 	storage.save_dir_name = "gut_local_profiles_%s" % (
 		GFUuid.generate_v4().replace("-", "")
 	)
-	storage.file_format = GFStorageCodec.Format.BINARY
-	storage.include_storage_metadata = true
-	storage.use_integrity_checksum = true
+	GameSaveGraphUtility.configure_profile_storage(storage)
 
 	var clock_source: GFManualClock = (
 		clock_override

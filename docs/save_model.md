@@ -12,6 +12,8 @@ GF 13 通过 `GFSaveProfileStore` 读写主档和分块。`gf.save` 扩展安装
 4. 复用 `GFSaveProfileUtility`、`GFSaveProfile`、`GFSaveSectionProvider`、`GFSaveProfileOperation`/`GFSaveProfileResult`、`GFSaveRecoveryPolicy`、`GFSaveDocument` 和 `GFStorageUtility`，不在项目层重复实现 generation 合并、重试、flush barrier、事务 apply/rollback、文档封装或原子文件提交。
 5. 不保留旧 SaveSlot 或时间戳 Resource 集合的运行时双读分支。
 
+共享存储和真实存档夹具统一调用 `GameSaveGraphUtility.configure_profile_storage`。Windows 上并发清理分块时曾出现 UTF-16 解析错误，暂将该存储的后台线程上限设为 1，其他宿主保留 GF 默认值。恢复并发前须复测档案删除重试、进度统计和全量安全 GUT，并对比批量清理耗时。
+
 ## 文件边界
 
 ### 设备账号目录

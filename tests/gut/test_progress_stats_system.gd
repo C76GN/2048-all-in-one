@@ -116,7 +116,7 @@ func test_set_high_score_updates_stats_without_recording_play() -> void:
 	assert_true(_get_stat_int(stats, "average_steps") == 0, "只写入最高分不应生成平均步数。")
 	assert_true(_get_stat_int(stats, "target_reached_count") == 0, "只写入最高分不应生成目标达成次数。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_reconciliation_callback_ignores_other_transaction_and_disposes() -> void:
@@ -154,7 +154,7 @@ func test_reconciliation_callback_ignores_other_transaction_and_disposes() -> vo
 		connection.is_active(),
 		"System dispose 必须通过 GFSignalUtility 主动断开 reconciliation 连接。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_record_game_result_updates_stats() -> void:
@@ -186,7 +186,7 @@ func test_record_game_result_updates_stats() -> void:
 	assert_true(_get_stat_int(stats, "last_score") == 256, "统计应记录最近一局分数。")
 	assert_true(_get_stat_int(stats, "last_played_at") == 200, "统计应记录最近一局时间戳。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_target_rate_is_bounded_by_play_count() -> void:
@@ -206,7 +206,7 @@ func test_target_rate_is_bounded_by_play_count() -> void:
 	assert_true(_get_stat_int(stats, "target_reached_count") == 2, "目标达成次数不应超过完整对局次数。")
 	assert_true(_get_stat_int(stats, "target_reached_rate") == 100, "目标达成率应归一化到 0 到 100。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_zero_step_results_do_not_pollute_step_averages() -> void:
@@ -233,7 +233,7 @@ func test_zero_step_results_do_not_pollute_step_averages() -> void:
 	assert_true(_get_stat_int(stats, "average_score") == 96, "平均分仍应按所有完整对局计算。")
 	assert_true(_get_stat_int(stats, "average_steps") == 10, "平均步数只应按有效步数样本计算。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_record_game_result_tracks_target_reach_stats() -> void:
@@ -259,7 +259,7 @@ func test_record_game_result_tracks_target_reach_stats() -> void:
 	assert_true(_get_stat_int(stats, "target_reached_rate") == 50, "统计应计算目标达成率百分比。")
 	assert_true(_get_stat_bool(stats, "last_target_reached"), "最近一局目标状态应记录为已达成。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_record_game_result_preserves_existing_higher_score() -> void:
@@ -280,7 +280,7 @@ func test_record_game_result_preserves_existing_higher_score() -> void:
 	assert_true(_get_stat_int(stats, "average_score") == 1024, "平均分应基于实际得分。")
 	assert_true(_get_stat_int(stats, "last_score") == 1024, "最近一局摘要应保留实际结束分数。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_stats_persist_through_gf_save_graph() -> void:
@@ -292,7 +292,7 @@ func test_stats_persist_through_gf_save_graph() -> void:
 		setup
 	)
 	assert_true(save_result != null and save_result.is_successful(), "统计应写入 SaveGraph。")
-	_dispose_setup(setup, false)
+	await _dispose_setup(setup, false)
 
 	var reloaded_setup: Dictionary = await _create_save_architecture({}, save_dir_name)
 	var reloaded_progress_stats_system: ProgressStatsSystem = _get_progress_stats_system(reloaded_setup)
@@ -302,7 +302,7 @@ func test_stats_persist_through_gf_save_graph() -> void:
 	assert_true(_get_stat_int(stats, "average_steps") == 24, "重新加载后应保留平均步数。")
 	assert_true(_get_stat_int(stats, "last_played_at") == 400, "重新加载后应保留最近时间戳。")
 
-	_dispose_setup(reloaded_setup)
+	await _dispose_setup(reloaded_setup)
 
 
 func test_local_leaderboard_only_records_eligible_results_with_stable_sort() -> void:
@@ -374,7 +374,7 @@ func test_local_leaderboard_only_records_eligible_results_with_stable_sort() -> 
 		_get_stat_int(progress.get_game_stats(_MODE_ID, _BOARD_KEY), "plays") == 3,
 		"手动 seed 仍是普通进度，只是不进入比赛榜。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_debug_result_is_explained_without_polluting_progress_or_leaderboard() -> void:
@@ -410,7 +410,7 @@ func test_debug_result_is_explained_without_polluting_progress_or_leaderboard() 
 		progress.get_local_leaderboard_for_result(debug_result).is_empty(),
 		"调试改写结果不得进入本地榜。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_leaderboards_are_grouped_by_topology_and_ruleset_configuration() -> void:
@@ -484,7 +484,7 @@ func test_leaderboards_are_grouped_by_topology_and_ruleset_configuration() -> vo
 		standard.get_leaderboard_group_key()
 		== same_configuration_different_seed.get_leaderboard_group_key()
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_progress_section_rejects_multiple_business_roots() -> void:
@@ -521,7 +521,7 @@ func test_progress_section_rejects_multiple_business_roots() -> void:
 		"非法替换不得改变内存 section。"
 	)
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_persisted_progress_payload_has_strict_section_schema() -> void:
@@ -561,7 +561,7 @@ func test_persisted_progress_payload_has_strict_section_schema() -> void:
 	assert_true(data.has("leaderboards"), "progress 数据必须包含本地榜投影。")
 	assert_true(data.size() == 3, "progress 业务根字段必须保持严格。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 # --- 私有/辅助方法 ---
@@ -635,9 +635,7 @@ func _create_save_architecture(
 	)
 
 	storage.save_dir_name = save_dir_name if not save_dir_name.is_empty() else "gut_progress_stats_system_%d" % Time.get_ticks_usec()
-	storage.file_format = GFStorageCodec.Format.BINARY
-	storage.include_storage_metadata = true
-	storage.use_integrity_checksum = true
+	GameSaveGraphUtility.configure_profile_storage(storage)
 
 	await architecture.register_utility(GFStorageUtility, storage)
 	await architecture.register_utility(GFSaveProfileStore, GFFileSaveProfileStore.new(storage))
@@ -785,25 +783,16 @@ func _make_game_save_graph() -> GameSaveGraphUtility:
 
 
 func _dispose_setup(setup: Dictionary, delete_profile: bool = true) -> void:
-	var storage: GFStorageUtility = _get_storage(setup)
+	var files: PackedStringArray = PackedStringArray()
 	if delete_profile:
-		var delete_error: Error = storage.delete_file(
-			GFVariantData.get_option_string(
-				setup,
-				"profile_file_name"
-			)
-		)
-		assert_true(delete_error == OK or delete_error == ERR_FILE_NOT_FOUND, "统计测试清理应返回可预期结果。")
-		var account_catalog_delete_error: Error = storage.delete_file(
-			LocalAccountCatalogUtility.CATALOG_FILE_NAME
-		)
-		assert_true(
-			account_catalog_delete_error == OK
-			or account_catalog_delete_error == ERR_FILE_NOT_FOUND,
-			"统计测试的账号目录夹具应可清理。"
-		)
-	var architecture: GFArchitecture = _get_architecture(setup)
-	architecture.dispose()
+		files = PackedStringArray([
+			GFVariantData.get_option_string(setup, "profile_file_name"),
+			LocalAccountCatalogUtility.CATALOG_FILE_NAME,
+		])
+	var error: Error = await GameSaveProfileOperationTestSupport.shutdown_fixture(
+		_get_architecture(setup), _get_storage(setup), files
+	)
+	assert_true(error == OK, "统计存档静默或夹具清理失败：%d。" % error)
 	setup.clear()
 
 

@@ -393,6 +393,17 @@ func dispose() -> void:
 
 # --- 公共方法 ---
 
+## 对共享存储与真实存档夹具应用相同的格式、完整性和物理并发策略。
+## @param storage: 首次提交请求前由安装器持有的 GF 存储。
+static func configure_profile_storage(storage: GFStorageUtility) -> void:
+	storage.file_format = GFStorageCodec.Format.BINARY
+	storage.include_storage_metadata = true
+	storage.use_integrity_checksum = true
+	storage.save_version = 1
+	if LocalPlatformAdapter.needs_serial_storage():
+		storage.max_async_thread_count = 1
+
+
 ## 在 GF init 前登记一个 Feature section。
 ##
 ## phase 仅用于保持既有项目 apply 顺序；GFSaveProfile 使用排序后的 provider 数组。

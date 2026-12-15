@@ -28,7 +28,7 @@ func test_invalid_save_metadata_never_becomes_a_default_empty_request() -> void:
 		== before.get("generation")
 	)
 	assert_true(generation_unchanged)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_has_seven_typed_feature_sections() -> void:
@@ -78,7 +78,7 @@ func test_profile_has_seven_typed_feature_sections() -> void:
 				section != null and section.get_payload() is Dictionary,
 				"%s 应由 GFSaveSectionProvider 采集严格字典。" % section_id
 			)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_manifest_backed_bookmarks_commit_and_reload_through_chunk_profiles() -> void:
@@ -173,7 +173,7 @@ func test_manifest_backed_bookmarks_commit_and_reload_through_chunk_profiles() -
 		"派生 chunk Profile 终态不得泄漏到 SaveGraph 的主 Profile 信号。"
 	)
 
-	_dispose_setup(setup, false)
+	await _dispose_setup(setup, false)
 	var reloaded: Dictionary = await _create_persistence_architecture(
 		save_dir_name,
 		true,
@@ -192,7 +192,7 @@ func test_manifest_backed_bookmarks_commit_and_reload_through_chunk_profiles() -
 		and reloaded_bookmarks[0].bookmark_id == bookmark.bookmark_id,
 		"重启后必须先 materialize chunks，再事务应用 bookmarks 业务数据。"
 	)
-	_dispose_setup(reloaded)
+	await _dispose_setup(reloaded)
 
 
 func test_manifest_backed_replays_commit_and_reload_through_chunk_profiles() -> void:
@@ -270,7 +270,7 @@ func test_manifest_backed_replays_commit_and_reload_through_chunk_profiles() -> 
 			"Replay Manifest 指向的首个派生 chunk Profile 必须已持久化。"
 		)
 
-	_dispose_setup(setup, false)
+	await _dispose_setup(setup, false)
 	var reloaded: Dictionary = await _create_persistence_architecture(
 		save_dir_name,
 		true,
@@ -290,7 +290,7 @@ func test_manifest_backed_replays_commit_and_reload_through_chunk_profiles() -> 
 		and reloaded_replays[0].replay_id == replay.replay_id,
 		"重启后必须先 materialize chunks，再事务应用 replays 业务数据。"
 	)
-	_dispose_setup(reloaded)
+	await _dispose_setup(reloaded)
 
 
 func test_manifest_backed_public_load_rejects_forged_chunk_context() -> void:
@@ -324,7 +324,7 @@ func test_manifest_backed_public_load_rejects_forged_chunk_context() -> void:
 		and result.get_status() == GFSaveProfileResult.STATUS_INVALID_PROFILE,
 		"public load 不得把可伪造 context 当成内部 chunk preflight 权限。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmarks_and_replays_stage_in_one_main_profile_generation() -> void:
@@ -401,7 +401,7 @@ func test_bookmarks_and_replays_stage_in_one_main_profile_generation() -> void:
 		and _get_replay_system(setup).load_replays().size() == 1,
 		"双 tracer 成功后必须同时保留业务目录。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_delete_holds_path_until_two_derived_families_settle() -> void:
@@ -482,7 +482,7 @@ func test_profile_delete_holds_path_until_two_derived_families_settle() -> void:
 		and not evidence.has(&"profile_id"),
 		"复合 cleanup evidence 必须完整且不泄漏 logical identity/path。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_delete_timeout_keeps_path_until_late_main_and_derived() -> void:
@@ -558,7 +558,7 @@ func test_profile_delete_timeout_keeps_path_until_late_main_and_derived() -> voi
 			false
 		)
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_legacy_profile_cleanup_does_not_expire_before_worker_acceptance() -> void:
@@ -626,7 +626,7 @@ func test_legacy_profile_cleanup_does_not_expire_before_worker_acceptance() -> v
 		and not evidence.has(&"account_id"),
 		"legacy terminal 必须给出分阶段且不含身份/路径的结构化证据。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_user_profile_delete_preacceptance_expiry_reports_main_phase() -> void:
@@ -701,7 +701,7 @@ func test_user_profile_delete_preacceptance_expiry_reports_main_phase() -> void:
 		or evidence.has(&"payload"),
 		"cleanup evidence 不得暴露路径、账号身份或存档 payload。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_delete_known_main_failure_never_cleans_derived() -> void:
@@ -737,7 +737,7 @@ func test_profile_delete_known_main_failure_never_cleans_derived() -> void:
 		and not save_graph.is_profile_cleanup_pending(profile_file_name),
 		"main known failure 必须保留 derived family，且只在确定终态后释放 path。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_delete_missing_chunk_utility_closes_path_ownership() -> void:
@@ -832,7 +832,7 @@ func test_profile_delete_partial_derived_failure_is_retryable_and_idempotent() -
 		) == 2,
 		"main NOT_FOUND 与已不存在 derived 必须支持整套幂等重试。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_delete_waits_existing_derived_cleanup_then_retries_busy() -> void:
@@ -921,7 +921,7 @@ func test_profile_delete_waits_existing_derived_cleanup_then_retries_busy() -> v
 			]
 		)
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_obsolete_active_profile_reset_cleans_two_derived_families() -> void:
@@ -945,7 +945,7 @@ func test_obsolete_active_profile_reset_cleans_two_derived_families() -> void:
 	)
 	assert_not_null(current)
 	if current == null:
-		_dispose_setup(original)
+		await _dispose_setup(original)
 		return
 	var obsolete: GFSaveDocument = GFSaveDocument.new().configure(
 		GameSaveGraphUtility.PROFILE_SCHEMA_ID,
@@ -959,7 +959,7 @@ func test_obsolete_active_profile_reset_cleans_two_derived_families() -> void:
 			obsolete.to_dict()
 		) == OK
 	)
-	_dispose_setup(original, false)
+	await _dispose_setup(original, false)
 	original_storage.dispose()
 
 	var chunk_utility: _ControllableChunkProfileUtility = (
@@ -996,7 +996,7 @@ func test_obsolete_active_profile_reset_cleans_two_derived_families() -> void:
 		) == 0,
 		"active reset 返回前不得遗留 cleanup path owner。"
 	)
-	_dispose_setup(reloaded)
+	await _dispose_setup(reloaded)
 
 
 func test_fenced_pending_bookmark_save_parks_until_settlement_before_quiesce_flush() -> void:
@@ -1123,7 +1123,7 @@ func test_fenced_pending_bookmark_save_parks_until_settlement_before_quiesce_flu
 		"quiesce 只能在重臂的最新 chunk generation 与其 flush 都已成功后完成。"
 	)
 
-	_dispose_setup(setup, false)
+	await _dispose_setup(setup, false)
 	var reloaded: Dictionary = await _create_persistence_architecture(
 		save_dir_name,
 		true,
@@ -1140,7 +1140,7 @@ func test_fenced_pending_bookmark_save_parks_until_settlement_before_quiesce_flu
 		and reloaded_bookmarks[0].bookmark_id == latest.bookmark_id,
 		"重启必须只物化 quiesce 等到的最新 parked dirty generation。"
 	)
-	_dispose_setup(reloaded)
+	await _dispose_setup(reloaded)
 
 
 func test_save_load_and_flush_expose_typed_terminal_results() -> void:
@@ -1224,7 +1224,7 @@ func test_save_load_and_flush_expose_typed_terminal_results() -> void:
 		and not document_metadata.has(&"nested"),
 		"读取必须返回 typed loaded 终态。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_architecture_shutdown_quiesces_and_flushes_latest_profile_generation() -> void:
@@ -1355,7 +1355,7 @@ func test_async_section_replace_returns_typed_persisted_result() -> void:
 		and persisted_bytes == PackedByteArray([7]),
 		"异步普通替换必须在返回前隔离调用方 PackedArray，权威图不得观察后续修改。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_async_section_replace_serializes_global_immediate_lane() -> void:
@@ -1403,7 +1403,7 @@ func test_async_section_replace_serializes_global_immediate_lane() -> void:
 		first_result != null and first_result.is_successful(),
 		"重试终结后首笔 section 事务应正常释放串行 lane。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_known_section_save_failure_rolls_back_and_compensates() -> void:
@@ -1449,7 +1449,7 @@ func test_known_section_save_failure_rolls_back_and_compensates() -> void:
 		) == baseline,
 		"补偿完成后权威内存必须与事务前快照一致。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_rollback_failure_keeps_mutation_closed_and_fails_quiesce_for_restart() -> void:
@@ -1583,7 +1583,7 @@ func test_rollback_failure_keeps_mutation_closed_and_fails_quiesce_for_restart()
 		== transaction_id,
 		"quiesce 必须以 restart-required 失败终结，同时保留 rollback_failed 所有权栅栏。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_section_outcome_unknown_late_success_emits_reconciliation_evidence() -> void:
@@ -1664,7 +1664,7 @@ func test_section_outcome_unknown_late_success_emits_reconciliation_evidence() -
 		) == candidate,
 		"late success 不得回滚已确认候选。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_late_compensation_failure_marks_pending_before_unlock_and_flush() -> void:
@@ -1747,7 +1747,7 @@ func test_late_compensation_failure_marks_pending_before_unlock_and_flush() -> v
 		) == baseline,
 		"立即 flush 后磁盘不得复活 outcome_unknown 阶段写入的候选。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_transient_save_retries_follow_100_500_1500_deadlines() -> void:
@@ -1824,7 +1824,7 @@ func test_transient_save_retries_follow_100_500_1500_deadlines() -> void:
 		and flush_result.get_status() == GFSaveProfileResult.STATUS_FLUSHED,
 		"有限重试最终成功后 save 与其 flush 屏障都必须获得 typed 终态。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_late_provider_failure_rolls_back_earlier_sections() -> void:
@@ -1836,7 +1836,7 @@ func test_late_provider_failure_rolls_back_earlier_sections() -> void:
 	)
 	assert_not_null(document)
 	if document == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 
 	var progress: GFSaveSection = document.get_section(
@@ -1909,7 +1909,7 @@ func test_late_provider_failure_rolls_back_earlier_sections() -> void:
 		).is_empty(),
 		"失败必须发生在后期 replay provider，且此前 section 全部回滚成功。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_obsolete_profile_is_backed_up_then_reset_to_current_schema() -> void:
@@ -1926,7 +1926,7 @@ func test_future_profile_schema_is_rejected_without_reset() -> void:
 	)
 	assert_not_null(current)
 	if current == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 	var future: GFSaveDocument = GFSaveDocument.new().configure(
 		GameSaveGraphUtility.PROFILE_SCHEMA_ID,
@@ -1960,7 +1960,7 @@ func test_future_profile_schema_is_rejected_without_reset() -> void:
 		== GFSaveProfileResult.STATUS_FUTURE_SCHEMA,
 		"未来 schema 应保留 typed future_schema 证据。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_old_section_account_profile_is_backed_up_then_activated() -> void:
@@ -1978,7 +1978,7 @@ func test_old_section_account_profile_is_backed_up_then_activated() -> void:
 	)
 	assert_not_null(document)
 	if document == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 	var bookmark_section: GFSaveSection = document.get_section(
 		GameSaveGraphUtility.BOOKMARKS_SECTION_ID
@@ -1989,7 +1989,7 @@ func test_old_section_account_profile_is_backed_up_then_activated() -> void:
 	assert_not_null(bookmark_section)
 	assert_not_null(replay_section)
 	if bookmark_section == null or replay_section == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 	var _bookmark_set: bool = document.set_section(
 		GFSaveSection.new().configure(
@@ -2080,7 +2080,7 @@ func test_old_section_account_profile_is_backed_up_then_activated() -> void:
 		storage.delete_file(recovery_file) == OK,
 		"旧 section 恢复备份测试文件应可清理。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_future_section_is_rejected_even_with_an_old_section() -> void:
@@ -2092,7 +2092,7 @@ func test_future_section_is_rejected_even_with_an_old_section() -> void:
 	)
 	assert_not_null(document)
 	if document == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 	var old_section: GFSaveSection = document.get_section(
 		GameSaveGraphUtility.BOOKMARKS_SECTION_ID
@@ -2103,7 +2103,7 @@ func test_future_section_is_rejected_even_with_an_old_section() -> void:
 	assert_not_null(old_section)
 	assert_not_null(future_section)
 	if old_section == null or future_section == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 	var _old_set: bool = document.set_section(
 		GFSaveSection.new().configure(
@@ -2157,7 +2157,7 @@ func test_future_section_is_rejected_even_with_an_old_section() -> void:
 		preserved.ok and preserved.payload == persisted_future_payload,
 		"future section 文档不得被 destructive reset 改写。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 
@@ -2244,7 +2244,7 @@ func test_high_frequency_sections_coalesce_into_one_async_profile_write() -> voi
 		"两个 section 更新应合并为一个且已持久化的 GF generation。"
 	)
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_configured_profile_save_debounce_coalesces_continuous_updates() -> void:
@@ -2317,7 +2317,7 @@ func test_configured_profile_save_debounce_coalesces_continuous_updates() -> voi
 		"合并窗口只能创建一个新 generation。"
 	)
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_profile_save_max_staleness_flushes_during_continuous_updates() -> void:
@@ -2384,7 +2384,7 @@ func test_profile_save_max_staleness_flushes_during_continuous_updates() -> void
 		) == 0.0,
 		"提交后必须清空最长驻留计时。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_save_submission_keeps_synchronous_work_bounded() -> void:
@@ -2415,7 +2415,7 @@ func test_bookmark_save_submission_keeps_synchronous_work_bounded() -> void:
 		"14 步书签的同步候选校验、Profile gather 与异步 IO 提交必须稳定低于旧路径的 130ms 级长帧。"
 	)
 	gut.p("bookmark_submission_usec=%d" % submission_usec, 1)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_load_cache_reuses_parse_and_returns_isolated_resources() -> void:
@@ -2490,7 +2490,7 @@ func test_bookmark_load_cache_reuses_parse_and_returns_isolated_resources() -> v
 			and third_load[0].replay_checkpoints[0].score == 1024,
 			"调用方修改返回资源不得污染后续缓存读取。"
 		)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_cache_large_history_benchmark_stays_bounded() -> void:
@@ -2587,7 +2587,7 @@ func test_bookmark_cache_large_history_benchmark_stays_bounded() -> void:
 		],
 		1
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_cache_invalidates_after_save_and_delete() -> void:
@@ -2641,7 +2641,7 @@ func test_bookmark_cache_invalidates_after_save_and_delete() -> void:
 		and after_delete[0].bookmark_id == first.bookmark_id,
 		"删除后重新读取不得返回已删除书签。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_rejected_bookmark_request_keeps_authoritative_cache() -> void:
@@ -2684,7 +2684,7 @@ func test_rejected_bookmark_request_keeps_authoritative_cache() -> void:
 		bookmark_system.load_bookmarks().size() == 1,
 		"拒绝请求后下一次读取必须继续命中原缓存。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_save_failure_restores_previous_validated_envelopes() -> void:
@@ -2734,7 +2734,7 @@ func test_bookmark_save_failure_restores_previous_validated_envelopes() -> void:
 		and restored[0].bookmark_id == first.bookmark_id,
 		"回滚后解析缓存不得泄漏失败候选。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_cache_is_scoped_to_active_profile_id() -> void:
@@ -2781,7 +2781,7 @@ func test_bookmark_cache_is_scoped_to_active_profile_id() -> void:
 		) == save_graph.get_active_profile_id(),
 		"缓存身份必须跟随当前活动 Profile。"
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 func test_bookmark_cache_waits_for_async_profile_load_terminal() -> void:
@@ -2931,7 +2931,7 @@ func test_bookmark_cache_waits_for_async_profile_load_terminal() -> void:
 		second_delete_error == OK
 		or second_delete_error == ERR_FILE_NOT_FOUND
 	)
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 
@@ -3001,7 +3001,7 @@ func test_stats_bookmarks_and_replays_persist_in_one_graph_file() -> void:
 		"六类玩家业务 section 应只落到一个原子 Profile；设备账号索引保持独立。"
 	)
 
-	_dispose_setup(setup, false)
+	await _dispose_setup(setup, false)
 	var reloaded: Dictionary = await _create_persistence_architecture(save_dir_name, true)
 	var reloaded_graph: GameSaveGraphUtility = _get_save_graph(reloaded)
 	var reloaded_progress_stats_system: ProgressStatsSystem = _get_progress_stats_system(reloaded)
@@ -3062,7 +3062,7 @@ func test_stats_bookmarks_and_replays_persist_in_one_graph_file() -> void:
 		assert_true(reloaded_custom_boards.load_custom_boards().is_empty(), "玩家棋盘删除应更新统一图。")
 		assert_true(reloaded_replays.load_replays().is_empty(), "回放删除应更新统一图。")
 
-	_dispose_setup(reloaded)
+	await _dispose_setup(reloaded)
 
 
 
@@ -3124,7 +3124,7 @@ func test_unreadable_storage_profile_is_reset_to_current_format() -> void:
 	)
 	assert_true(persisted_result.ok, "活动 Profile 必须已改写为当前 GFStorage 文档格式。")
 
-	_dispose_setup(setup)
+	await _dispose_setup(setup)
 
 
 
@@ -3824,7 +3824,7 @@ func _assert_obsolete_profile_recovery(old_version: int) -> void:
 	)
 	assert_not_null(current)
 	if current == null:
-		_dispose_setup(setup)
+		await _dispose_setup(setup)
 		return
 	var legacy: GFSaveDocument = GFSaveDocument.new().configure(
 		GameSaveGraphUtility.PROFILE_SCHEMA_ID,
@@ -3840,7 +3840,7 @@ func _assert_obsolete_profile_recovery(old_version: int) -> void:
 		) == OK,
 		"旧版本 reset 夹具应成功写入。"
 	)
-	_dispose_setup(setup, false)
+	await _dispose_setup(setup, false)
 	storage.dispose()
 
 	var reloaded: Dictionary = await _create_persistence_architecture(
@@ -3889,7 +3889,7 @@ func _assert_obsolete_profile_recovery(old_version: int) -> void:
 		reloaded_storage.delete_file(recovery_file) == OK,
 		"恢复备份测试文件应可清理。"
 	)
-	_dispose_setup(reloaded, false)
+	await _dispose_setup(reloaded, false)
 
 
 func _begin_inactive_profile_cleanup(
@@ -4164,9 +4164,7 @@ func _create_persistence_architecture(
 		if not save_dir_name.is_empty()
 		else "gut_save_graph_%s" % GFUuid.generate_v4().replace("-", "")
 	)
-	storage.file_format = GFStorageCodec.Format.BINARY
-	storage.include_storage_metadata = true
-	storage.use_integrity_checksum = true
+	GameSaveGraphUtility.configure_profile_storage(storage)
 	if not raw_profile_bytes.is_empty():
 		var fixture_error: Error = _write_raw_storage_file(
 			storage,
@@ -4243,6 +4241,7 @@ func _create_persistence_architecture(
 	return {
 		"architecture": architecture,
 		"storage": storage,
+		"graceful_shutdown": storage_override == null and progress_provider_override == null,
 		"save_graph": save_graph,
 		"chunk_profile_utility": architecture.get_utility(
 			ChunkProfileUtility
@@ -4592,10 +4591,20 @@ func _describe_load_failure(save_graph: GameSaveGraphUtility) -> String:
 func _dispose_setup(setup: Dictionary, delete_profile: bool = true) -> void:
 	var storage: GFStorageUtility = _get_storage(setup)
 	var save_graph: GameSaveGraphUtility = _get_save_graph(setup)
+	var profile_file_name: String = save_graph.get_profile_file_name()
+	if profile_file_name.is_empty():
+		profile_file_name = GameSaveGraphUtility.PROFILE_FILE_NAME
+	if GFVariantData.get_option_bool(setup, "graceful_shutdown"):
+		var files: PackedStringArray = PackedStringArray([profile_file_name]) if delete_profile else PackedStringArray()
+		var error: Error = await GameSaveProfileOperationTestSupport.shutdown_fixture(
+			_get_architecture(setup), storage, files
+		)
+		assert_true(error == OK, "存档架构静默或夹具清理失败：%d。" % error)
+		setup.clear()
+		return
+	# 注入故障的用例可特意保持未完成的事务，不能再次请求正式保存。
+	storage.wait_for_async_tasks()
 	if delete_profile:
-		var profile_file_name: String = save_graph.get_profile_file_name()
-		if profile_file_name.is_empty():
-			profile_file_name = GameSaveGraphUtility.PROFILE_FILE_NAME
 		var delete_error: Error = storage.delete_file(profile_file_name)
 		assert_true(delete_error == OK or delete_error == ERR_FILE_NOT_FOUND, "测试玩家数据清理应返回可预期结果。")
 	var architecture: GFArchitecture = _get_architecture(setup)

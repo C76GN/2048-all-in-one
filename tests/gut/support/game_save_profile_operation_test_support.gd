@@ -142,3 +142,31 @@ static func activate_profile(
 		await scene_tree.process_frame
 	@warning_ignore("int_as_enum_without_cast")
 	return GFVariantData.get_option_int(state, &"error_code", ERR_BUSY)
+
+
+## 正常生命周期用例先等待架构静默，再由独立存储清理夹具。
+## @param architecture: 已完成业务断言的独立架构。
+## @param storage: 原架构持有的存储，静默后不再操作它。
+## @param files: 需要清理的逻辑文件名。重载用例传空列表以保留数据。
+static func shutdown_fixture(
+	architecture: GFArchitecture,
+	storage: GFStorageUtility,
+	files: PackedStringArray
+) -> Error:
+	var cleanup: GFStorageUtility = GFStorageUtility.new()
+	cleanup.save_dir_name = storage.save_dir_name
+	cleanup.file_format = storage.file_format
+	cleanup.include_storage_metadata = storage.include_storage_metadata
+	cleanup.use_integrity_checksum = storage.use_integrity_checksum
+	var shutdown: GFArchitectureShutdownResult = await architecture.shutdown_async(null, 5.0)
+	var result: Error = OK
+	if shutdown == null or not shutdown.is_successful():
+		result = ERR_BUSY
+	else:
+		for file_name: String in files:
+			var error: Error = cleanup.delete_file(file_name)
+			if error != OK and error != ERR_FILE_NOT_FOUND:
+				result = error
+				break
+	cleanup.dispose()
+	return result

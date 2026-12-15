@@ -36,6 +36,12 @@ func _init() -> void:
 
 # --- 公共方法 ---
 
+## Windows 的密集分块清理曾在并发物理读写中出现 UTF-16 错误。
+## 保留后台执行，只在该宿主限制并发，其他平台沿用 GF 配置。
+static func needs_serial_storage() -> bool:
+	return OS.get_name() == "Windows"
+
+
 ## 按已经投影出的宿主 feature 事实解析规范平台标识。
 ##
 ## 该纯函数让正式微信构建的 custom feature 可以在无宿主 mock 的测试中验证，
