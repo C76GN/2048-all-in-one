@@ -14,6 +14,8 @@ signal pause_state_changed(is_paused: bool)
 # --- 私有变量 ---
 
 var _time_utility: GFTimeUtility
+var _player_paused: bool = false
+var _platform_paused: bool = false
 
 
 # --- GF 生命周期方法 ---
@@ -36,7 +38,7 @@ func ready() -> void:
 
 
 func dispose() -> void:
-	var _resumed: bool = set_paused(false)
+	var _resumed: bool = clear_pause_requests()
 	_time_utility = null
 
 
@@ -45,23 +47,23 @@ func dispose() -> void:
 ## 同步设置 GF 逻辑时间与 Godot 场景树暂停状态。
 ## @param paused: true 表示暂停，false 表示恢复。
 func set_paused(paused: bool) -> bool:
-	if not is_instance_valid(_time_utility):
-		_time_utility = _get_time_utility()
-	if not is_instance_valid(_time_utility):
-		push_error("[GamePauseUtility] GFTimeUtility 不可用，拒绝修改暂停状态。")
-		return false
+	return _sync_pause(paused, _platform_paused)
 
-	var tree: SceneTree = _get_scene_tree()
-	if not is_instance_valid(tree):
-		push_error("[GamePauseUtility] SceneTree 不可用，拒绝修改暂停状态。")
-		return false
 
-	var state_changed: bool = _time_utility.is_paused != paused or tree.paused != paused
-	_time_utility.is_paused = paused
-	tree.paused = paused
-	if state_changed:
-		pause_state_changed.emit(paused)
-	return true
+## 平台适配器负责合并失焦与系统挂起，场景只消费最终状态。
+## @param paused: 平台当前是否处于后台。
+func set_platform_paused(paused: bool) -> bool:
+	return _sync_pause(_player_paused, paused)
+
+
+## 菜单只拥有玩家请求，平台恢复不能关闭一个由玩家打开的菜单。
+func is_player_paused() -> bool:
+	return _player_paused
+
+
+## 退出对局后释放本局全部请求，防止下一场景继承暂停。
+func clear_pause_requests() -> bool:
+	return _sync_pause(false, false)
 
 
 func pause() -> bool:
@@ -91,6 +93,29 @@ func is_synchronized() -> bool:
 
 # --- 私有/辅助方法 ---
 
+func _sync_pause(player: bool, platform: bool) -> bool:
+	if not is_instance_valid(_time_utility):
+		_time_utility = _get_time_utility()
+	if not is_instance_valid(_time_utility):
+		push_error("[GamePauseUtility] GFTimeUtility 不可用，拒绝修改暂停状态。")
+		return false
+
+	var tree: SceneTree = _get_scene_tree()
+	if not is_instance_valid(tree):
+		push_error("[GamePauseUtility] SceneTree 不可用，拒绝修改暂停状态。")
+		return false
+
+	_player_paused = player
+	_platform_paused = platform
+	var paused: bool = player or platform
+	var state_changed: bool = _time_utility.is_paused != paused or tree.paused != paused
+	_time_utility.is_paused = paused
+	tree.paused = paused
+	if state_changed:
+		pause_state_changed.emit(paused)
+	return true
+
+
 func _get_time_utility() -> GFTimeUtility:
 	var utility_value: Object = get_utility(GFTimeUtility)
 	if utility_value is GFTimeUtility:
@@ -108,4 +133,4 @@ func _get_scene_tree() -> SceneTree:
 
 
 func _on_scene_will_change(_payload: Variant = null) -> void:
-	var _resumed: bool = resume()
+	var _resumed: bool = clear_pause_requests()

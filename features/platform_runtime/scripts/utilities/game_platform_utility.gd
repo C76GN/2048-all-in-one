@@ -44,6 +44,7 @@ var _relay_attach_serial: int = 0
 var _clipboard_request_serial: int = 0
 var _initialized: bool = false
 var _adapter_registered: bool = false
+var _backgrounded: bool = false
 var _accepting_runtime_work: bool = false
 var _ready_error: String = ""
 var _activation_scope: GFAsyncScope = null
@@ -63,6 +64,7 @@ func init() -> void:
 	ignore_time_scale = true
 	_initialized = true
 	_adapter_registered = false
+	_backgrounded = false
 	_accepting_runtime_work = false
 	_ready_error = ""
 	_activation_scope = null
@@ -185,6 +187,7 @@ func dispose() -> void:
 			true
 		)
 	_adapter_registered = false
+	_backgrounded = false
 	_adapter = null
 	_runtime = null
 	_signals = null
@@ -214,6 +217,11 @@ func configure_adapter(adapter: GamePlatformAdapter) -> bool:
 		return false
 	_adapter = adapter
 	return true
+
+
+## 保留最近的前后台状态，使后台加载完成的对局也能同步暂停。
+func is_backgrounded() -> bool:
+	return _backgrounded
 
 
 func get_runtime_context() -> GFPlatformRuntimeContext:
@@ -460,6 +468,11 @@ func _on_runtime_lifecycle_event(
 		or event == null
 	):
 		return
+	match event.event_type:
+		GFPlatformLifecycleEvent.TYPE_BACKGROUND:
+			_backgrounded = true
+		GFPlatformLifecycleEvent.TYPE_FOREGROUND:
+			_backgrounded = false
 	lifecycle_event_received.emit(event.duplicate_event())
 
 
@@ -478,6 +491,7 @@ func _ensure_lifecycle_relay() -> void:
 
 func _release_lifecycle_relay() -> void:
 	if is_instance_valid(_relay):
+		_relay.restore_keyboard_layout()
 		_relay.platform_utility = null
 		_relay.queue_free()
 	_relay = null
@@ -511,6 +525,14 @@ func _get_scene_tree_value(value: Variant) -> SceneTree:
 
 class _GamePlatformLifecycleRelay extends Node:
 	var platform_utility: GamePlatformUtility = null
+	var _focused: Control
+	var _moved: Control
+	var _shift: float = 0.0
+	var _applied_top: float = 0.0
+	var _last_keyboard: Rect2
+	var _last_safe: Rect2
+	var _last_window_size: Vector2i
+	var _last_field_rect: Rect2
 
 	func _init() -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
@@ -518,3 +540,87 @@ class _GamePlatformLifecycleRelay extends Node:
 	func _notification(what: int) -> void:
 		if platform_utility != null:
 			platform_utility.forward_platform_notification(what)
+
+
+	func _process(_delta: float) -> void:
+		var window: Window = get_window()
+		var field: Control = window.gui_get_focus_owner()
+		if (
+			platform_utility == null
+			or platform_utility._adapter == null
+			or not (field is LineEdit or field is TextEdit)
+			or not field.is_visible_in_tree()
+		):
+			if _last_keyboard.has_area():
+				restore_keyboard_layout()
+			return
+		var sample: Dictionary = platform_utility._adapter.keyboard_layout(window)
+		var keyboard: Rect2 = sample.get("keyboard", Rect2())
+		var safe: Rect2 = sample.get("safe", Rect2())
+		if not keyboard.has_area() or not safe.has_area():
+			if _last_keyboard.has_area():
+				restore_keyboard_layout()
+			return
+		if (
+			_focused == field
+			and keyboard == _last_keyboard
+			and safe == _last_safe
+			and window.size == _last_window_size
+			and _field_rect(field).is_equal_approx(_last_field_rect)
+		):
+			return
+		restore_keyboard_layout()
+		_focused = field
+		_last_keyboard = keyboard
+		_last_safe = safe
+		_last_window_size = window.size
+		_reveal_field(field, safe, keyboard)
+		# 记录避让后的几何，避免把自身造成的位移当作下一轮外部布局变化。
+		if is_instance_valid(field) and field.is_inside_tree():
+			_last_field_rect = _field_rect(field)
+
+
+	func _field_rect(field: Control) -> Rect2:
+		return field.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, field.size)
+
+
+	## 布局或动画已接管位置时放弃恢复，防止覆盖新的锚点。
+	func restore_keyboard_layout() -> void:
+		if is_instance_valid(_moved) and is_equal_approx(_moved.offset_top, _applied_top):
+			_moved.position.y += _shift
+		_shift = 0.0
+		_moved = null
+		_focused = null
+		_last_keyboard = Rect2()
+
+
+	func _reveal_field(field: Control, safe: Rect2, keyboard: Rect2) -> void:
+		var node: Node = field.get_parent()
+		var movable: Control = null
+		while node is Control:
+			if node is ScrollContainer:
+				var scroller: ScrollContainer = node
+				if GFWindowLayout.reveal_input(scroller, field, safe, keyboard):
+					return
+			if movable == null and not node.get_parent() is Container:
+				movable = node
+			node = node.get_parent()
+		# 账号、地图名称等表单没有滚动父节点，移动最近的自由布局层。
+		if movable == null:
+			return
+		var mapping: Dictionary = GFWindowLayout.measure(get_window())
+		var result: Dictionary = GFWindowLayout.resolve_keyboard(
+			mapping, safe, keyboard, _field_rect(field)
+		)
+		if not result.ok:
+			return
+		var local: Transform2D = movable.get_transform()
+		if is_zero_approx(local.determinant()):
+			return
+		var basis: Transform2D = movable.get_global_transform_with_canvas() * local.affine_inverse()
+		if not is_zero_approx(basis.y.x) or basis.y.y <= 0.0:
+			return
+		_shift = GFVariantData.get_option_float(result, "scroll_delta") / basis.y.y
+		_moved = movable
+		_moved.position.y -= _shift
+		_applied_top = _moved.offset_top

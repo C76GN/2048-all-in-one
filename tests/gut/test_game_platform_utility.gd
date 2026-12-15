@@ -271,6 +271,71 @@ func test_dispose_settles_pending_activation_before_signal_teardown() -> void:
 	_dispose_pending_platform_utility_setup(setup, false)
 
 
+func test_keyboard_lifts_a_fixed_form_and_restores_when_hidden() -> void:
+	var adapter: DelayedClipboardLocalAdapter = DelayedClipboardLocalAdapter.new()
+	var setup: Dictionary = await _create_platform_architecture(adapter)
+	var host: Control = Control.new()
+	add_child_autofree(host)
+	var field: LineEdit = LineEdit.new()
+	host.add_child(field)
+	var bounds: Rect2 = get_window().get_visible_rect()
+	field.position = bounds.position + Vector2(8.0, bounds.size.y * 0.7)
+	field.size = Vector2(120.0, 36.0)
+	field.grab_focus()
+	await get_tree().process_frame
+	var mapping: Dictionary = GFWindowLayout.measure(get_window())
+	var content: Rect2 = mapping.content
+	var keyboard: Rect2 = Rect2(content.position, content.size)
+	keyboard.position.y += content.size.y * 0.5
+	keyboard.size.y *= 0.5
+	adapter.keyboard_sample = {"keyboard": keyboard, "safe": content}
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_lt(host.position.y, 0.0)
+	assert_true(field.get_global_rect().end.y <= bounds.get_center().y + 0.1)
+	var lifted_y: float = host.position.y
+	field.position.y += 60.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_almost_eq(host.position.y, lifted_y - 60.0, 0.1)
+	assert_true(field.get_global_rect().end.y <= bounds.get_center().y + 0.1)
+	adapter.keyboard_sample.clear()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_almost_eq(host.position.y, 0.0, 0.01)
+	await _dispose_platform_architecture(setup)
+
+
+func test_keyboard_reveals_field_inside_scroll_container_before_moving_form() -> void:
+	var adapter: DelayedClipboardLocalAdapter = DelayedClipboardLocalAdapter.new()
+	var setup: Dictionary = await _create_platform_architecture(adapter)
+	var bounds: Rect2 = get_window().get_visible_rect()
+	var scroller: ScrollContainer = ScrollContainer.new()
+	add_child_autofree(scroller)
+	scroller.size = bounds.size
+	var host: Control = Control.new()
+	host.custom_minimum_size = Vector2(bounds.size.x * 0.8, bounds.size.y * 2.0)
+	scroller.add_child(host)
+	var field: TextEdit = TextEdit.new()
+	host.add_child(field)
+	field.position = Vector2(8.0, bounds.size.y * 0.75)
+	field.size = Vector2(120.0, 48.0)
+	field.grab_focus()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var content: Rect2 = GFWindowLayout.measure(get_window()).content
+	var keyboard: Rect2 = content
+	keyboard.position.y += content.size.y * 0.5
+	keyboard.size.y *= 0.5
+	adapter.keyboard_sample = {"keyboard": keyboard, "safe": content}
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_gt(scroller.scroll_vertical, 0)
+	assert_true(scroller.position == Vector2.ZERO)
+	assert_true(field.get_global_rect().end.y <= bounds.get_center().y + 1.0)
+	await _dispose_platform_architecture(setup)
+
+
 func test_local_notifications_map_and_deduplicate_focus_lifecycle_pairs() -> void:
 	var adapter: DelayedClipboardLocalAdapter = DelayedClipboardLocalAdapter.new()
 	var setup: Dictionary = await _create_platform_architecture(adapter)
@@ -282,7 +347,10 @@ func test_local_notifications_map_and_deduplicate_focus_lifecycle_pairs() -> voi
 	utility.forward_platform_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
 	utility.forward_platform_notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	utility.forward_platform_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	assert_true(utility.is_backgrounded())
+	assert_true(sink.events.size() == 1, "仅恢复焦点不应提前解除应用挂起。")
 	utility.forward_platform_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	assert_false(utility.is_backgrounded())
 
 	assert_true(
 		sink.events.size() == 2,
@@ -659,8 +727,14 @@ class PendingClipboardPlatformAdapter extends FakePlatformAdapter:
 
 
 class DelayedClipboardLocalAdapter extends LocalPlatformAdapter:
+	var keyboard_sample: Dictionary = {}
 	var clipboard_text: String = ""
 	var write_count: int = 0
+
+
+	## @param _window: 模拟的键盘矩形不依赖实际窗口。
+	func keyboard_layout(_window: Window) -> Dictionary:
+		return keyboard_sample
 
 
 	func _has_clipboard_write_support() -> bool:

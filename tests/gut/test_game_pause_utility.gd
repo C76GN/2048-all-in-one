@@ -55,6 +55,28 @@ func test_scene_change_event_always_resumes_game_time() -> void:
 	assert_true(tree_resumed, "场景切换后 SceneTree 必须恢复。")
 
 
+func test_overlapping_pause_requests_do_not_resume_each_other() -> void:
+	var architecture: GFArchitecture = await _make_architecture()
+	var pause_utility: GamePauseUtility = _get_pause_utility(architecture)
+	assert_true(pause_utility.pause())
+	assert_true(pause_utility.set_platform_paused(true))
+	assert_true(pause_utility.set_platform_paused(true))
+	assert_true(pause_utility.set_platform_paused(false))
+	assert_true(pause_utility.is_player_paused() and pause_utility.is_paused())
+	assert_true(pause_utility.set_platform_paused(true))
+	assert_true(pause_utility.resume())
+	assert_false(pause_utility.is_player_paused())
+	assert_true(pause_utility.is_paused())
+	assert_true(pause_utility.is_synchronized())
+	assert_true(pause_utility.set_platform_paused(false))
+	assert_false(pause_utility.is_paused())
+	assert_true(pause_utility.set_platform_paused(true))
+	architecture.send_simple_event(EventNames.SCENE_WILL_CHANGE)
+	assert_false(get_tree().paused)
+	architecture.dispose()
+	await get_tree().process_frame
+
+
 # --- 私有/辅助方法 ---
 
 func _make_architecture() -> GFArchitecture:

@@ -99,6 +99,12 @@ func _ready() -> void:
 	_level_utility = _get_level_utility()
 	_pause_utility = _get_pause_utility()
 	_signal_utility = _get_signal_utility()
+	var platform: Object = get_utility(GamePlatformUtility, true)
+	if platform is GamePlatformUtility:
+		var runtime: GamePlatformUtility = platform
+		_connect_managed_signal(runtime.lifecycle_event_received, _on_platform_lifecycle)
+		if is_instance_valid(_pause_utility):
+			var _synced: bool = _pause_utility.set_platform_paused(runtime.is_backgrounded())
 	_log = _get_log_utility()
 	_theme_utility = _get_theme_utility()
 	_celebration_vfx_utility = _get_celebration_vfx_utility()
@@ -225,6 +231,8 @@ func _cleanup_listeners() -> void:
 		_signal_utility.disconnect_owner(self)
 
 	_level_utility = null
+	if is_instance_valid(_pause_utility):
+		var _released: bool = _pause_utility.clear_pause_requests()
 	_pause_utility = null
 	_celebration_vfx_utility = null
 	
@@ -788,6 +796,18 @@ func _get_replay_controls_label() -> Label:
 
 # --- 信号处理函数 ---
 
+func _on_platform_lifecycle(event: GFPlatformLifecycleEvent) -> void:
+	if not is_instance_valid(_pause_utility):
+		return
+	if event.event_type in [
+		GFPlatformLifecycleEvent.TYPE_BACKGROUND,
+		GFPlatformLifecycleEvent.TYPE_FOREGROUND,
+	]:
+		var _updated: bool = _pause_utility.set_platform_paused(
+			event.event_type == GFPlatformLifecycleEvent.TYPE_BACKGROUND
+		)
+
+
 func _on_scene_will_change(_payload: Variant = null) -> void:
 	_cleanup_listeners()
 
@@ -871,7 +891,7 @@ func _on_toggle_pause_ui(_payload: Variant = null) -> void:
 		push_error("[GamePlayController] 缺少 GFUIRouterUtility，无法切换暂停菜单。")
 		return
 
-	if pause_utility.is_paused():
+	if pause_utility.is_player_paused():
 		if ui_router.get_current_route_id(GFUIUtility.Layer.POPUP) != _ROUTE_PAUSE_MENU:
 			push_error("[GamePlayController] 当前弹层不是暂停菜单，拒绝恢复游戏。")
 			return

@@ -21,6 +21,8 @@ const _FALLBACK_LOCALE: String = "en"
 
 var _detected_platform_id: StringName = &""
 var _backgrounded: bool = false
+var _lost_focus: bool = false
+var _app_paused: bool = false
 var _last_window_size: Vector2i = Vector2i.ZERO
 var _last_safe_area: Rect2i = Rect2i()
 
@@ -103,6 +105,7 @@ func create_runtime_context() -> GFPlatformRuntimeContext:
 				"renderer_method": _get_renderer_method(),
 				"display_server_name": display_server_name,
 				"headless": display_server_name == "headless",
+				"mobile_low_end": OS.has_feature("mobile_low_end"),
 				"debug_build": OS.is_debug_build(),
 			},
 		}
@@ -114,15 +117,46 @@ func create_runtime_context() -> GFPlatformRuntimeContext:
 ## @param what: Godot 通知标识。
 func handle_notification(what: int) -> void:
 	match what:
-		Node.NOTIFICATION_APPLICATION_PAUSED, Node.NOTIFICATION_APPLICATION_FOCUS_OUT:
-			_set_backgrounded(true)
-		Node.NOTIFICATION_APPLICATION_RESUMED, Node.NOTIFICATION_APPLICATION_FOCUS_IN:
-			var was_backgrounded: bool = _backgrounded
-			_set_backgrounded(false)
-			if was_backgrounded:
-				var _context_refreshed: bool = refresh_context()
+		Node.NOTIFICATION_APPLICATION_PAUSED, Node.NOTIFICATION_APPLICATION_RESUMED:
+			_app_paused = what == Node.NOTIFICATION_APPLICATION_PAUSED
+		Node.NOTIFICATION_APPLICATION_FOCUS_OUT, Node.NOTIFICATION_APPLICATION_FOCUS_IN:
+			_lost_focus = what == Node.NOTIFICATION_APPLICATION_FOCUS_OUT
 		Node.NOTIFICATION_WM_SIZE_CHANGED:
 			_emit_display_changes()
+			return
+		_:
+			return
+	var was_backgrounded: bool = _backgrounded
+	_set_backgrounded(_app_paused or _lost_focus)
+	if was_backgrounded and not _backgrounded:
+		var _context_refreshed: bool = refresh_context()
+
+
+## 屏幕坐标先转为窗口本地坐标，避免系统已平移或缩小窗口时重复扣减。
+## @param window: 当前输入框所在原生窗口。
+func keyboard_layout(window: Window) -> Dictionary:
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD):
+		return {}
+	var height: int = DisplayServer.virtual_keyboard_get_height()
+	if height <= 0 or not is_instance_valid(window) or window.is_embedded():
+		return {}
+	var screen: int = DisplayServer.window_get_current_screen(window.get_window_id())
+	var size: Vector2i = DisplayServer.screen_get_size(screen)
+	var origin: Vector2i = DisplayServer.screen_get_position(screen)
+	var offset: Vector2i = DisplayServer.window_get_position(window.get_window_id())
+	var surface: Rect2i = Rect2i(offset, window.size)
+	var keyboard: Rect2i = Rect2i(
+		origin + Vector2i(0, size.y - height), Vector2i(size.x, height)
+	).intersection(surface)
+	if not keyboard.has_area():
+		return {}
+	var safe: Rect2i = _get_safe_area().intersection(surface)
+	if not safe.has_area():
+		safe = surface
+	return {
+		"keyboard": Rect2(keyboard.position - offset, keyboard.size),
+		"safe": Rect2(safe.position - offset, safe.size),
+	}
 
 
 # --- 可重写钩子 / 虚方法 ---

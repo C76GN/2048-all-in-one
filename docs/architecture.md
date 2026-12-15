@@ -228,7 +228,7 @@ Boot 和路由依赖缺失时必须明确失败，不保留 `SceneTree.change_sc
 
 ### 时钟、随机与运行诊断
 
-1. `GFTimeUtility` 拥有游戏 delta、缩放和逻辑暂停；game_session 的 `GamePauseUtility` 是唯一可写暂停 Adapter，负责把 GF 时间状态与 `SceneTree.paused` 原子同步。其他运行时 Module 不得直接写 `SceneTree.paused`。
+1. `GFTimeUtility` 拥有游戏 delta、缩放和逻辑暂停；game_session 的 `GamePauseUtility` 是唯一可写暂停 Adapter，负责把 GF 时间状态与 `SceneTree.paused` 原子同步。`LocalPlatformAdapter` 合并失焦和系统挂起，`GamePlatformUtility` 保存最新前后台状态供新进场的控制器读取。玩家菜单与平台分别持有暂停请求，两个来源都释放后才恢复，退出对局时清空。其他运行时 Module 不得直接写 `SceneTree.paused`。
 2. game_session 的 `PlayerInputSystem` 显式忽略 GF 暂停和时间缩放，只为暂停期间继续消费“恢复”意图；检测到暂停后必须清空移动、撤销、重做、书签和提示输入，不能把缓冲延迟到恢复后执行。
 3. Composition Root 创建单一 `GFClock` 并同时注入 `GFTimeUtility` 与 `GameClockUtility`；后者是业务代码读取 wall-clock、单调 tick 和日期格式的唯一 Adapter，测试使用 `GFManualClock` 控制同一时间源。
 4. `GFSeedUtility` 拥有运行时随机流、全局种子和稳定派生算法；业务代码不得自行创建 `RandomNumberGenerator`，也不得调用 Godot 全局随机函数。生成规则只能消费以规则语义 ID 派生的 gameplay branch；粒子、音高、装饰闪烁等 cosmetic 随机不得消费 gameplay branch，也不得进入领域快照。

@@ -76,6 +76,12 @@ func handle_notification(_what: int) -> void:
 	pass
 
 
+## 返回窗口本地像素中的键盘遮挡和安全区，宿主无法测量时不改变布局。
+## @param _window: 当前输入框所在窗口。
+func keyboard_layout(_window: Window) -> Dictionary:
+	return {}
+
+
 # --- 可重写钩子 / 虚方法 ---
 
 ## 把已校验文本写入平台剪贴板。
