@@ -89,6 +89,39 @@ func get_gameplay_binding_items() -> Array[Dictionary]:
 	)
 
 
+## 以实际输入事件分组，保留旧版跨设备覆盖。空鼠标槽依照资源标记定位。
+## @param device: GFInputDetector.DeviceType 中的键盘、鼠标或手柄。
+func get_device_binding_items(device: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var config: GFInputRemapConfig = _get_remap_config()
+	for item: Dictionary in get_gameplay_binding_items():
+		var record: Dictionary = GFVariantData.get_option_dictionary(item, "event_record")
+		var kind: String = GFVariantData.get_option_string(record, "event_class")
+		var matches: bool = (
+			(device == GFInputDetector.DeviceType.KEYBOARD and kind == "InputEventKey")
+			or (device == GFInputDetector.DeviceType.MOUSE and kind == "InputEventMouseButton")
+			or (device == GFInputDetector.DeviceType.JOYPAD and kind.begins_with("InputEventJoypad"))
+		)
+		if matches:
+			result.append(item)
+	if device == GFInputDetector.DeviceType.MOUSE:
+		var context_id: StringName = GAMEPLAY_INPUT_CONTEXT.get_context_id()
+		for mapping: GFInputMapping in GAMEPLAY_INPUT_CONTEXT.mappings:
+			var slot: int = _find_mouse_slot(mapping)
+			if slot < 0:
+				continue
+			var action_id: StringName = mapping.get_action_id()
+			if config != null and config.has_binding(context_id, action_id, slot):
+				continue
+			result.append({
+				"context_id": String(context_id),
+				"action_id": String(action_id),
+				"action_name": mapping.get_display_name(),
+				"binding_index": slot,
+			})
+	return result
+
+
 ## 尝试替换绑定。冲突时保持原配置不变并返回结构化 GF 报告。
 ## @param context_id: 输入上下文标识。
 ## @param action_id: 抽象动作标识。
@@ -142,6 +175,17 @@ func reset_all_bindings() -> void:
 
 
 # --- 私有/辅助方法 ---
+
+func _find_mouse_slot(mapping: GFInputMapping) -> int:
+	for index: int in mapping.bindings.size():
+		var binding: GFInputBinding = mapping.bindings[index]
+		if (
+			binding != null and binding.remappable and binding.input_event == null
+			and binding.get_meta(&"slot_device", &"") == &"mouse"
+		):
+			return index
+	return -1
+
 
 func _load_persisted_remap() -> void:
 	var config: GFInputRemapConfig = GFInputRemapConfig.new()

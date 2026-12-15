@@ -68,7 +68,7 @@ var _form_binder: GFFormBinder
 var _settings_utility: GameSettingsUtility
 var _input_profile: GameInputProfileUtility
 var _accessibility: GameAccessibilityUtility
-var _input_detector: GFInputDetector
+var _input_detector: _BindingDetector
 var _viewport_utility: GFViewportUtility = null
 var _pending_binding: Dictionary = {}
 var _is_compact_layout: bool = false
@@ -125,6 +125,7 @@ var _dragging_audio_buses: Dictionary = {}
 @onready var _sfx_volume_value_label: Label = %SfxVolumeValueLabel
 @onready var _back_button: Button = %BackButton
 @onready var _input_timing_option: OptionButton = %InputTimingOptionButton
+@onready var _input_device: OptionButton = %InputDevice
 @onready var _input_bindings_header: Label = %InputBindingsHeader
 @onready var _input_bindings_container: VBoxContainer = %InputBindingsContainer
 @onready var _reset_bindings_button: Button = %ResetBindingsButton
@@ -205,6 +206,10 @@ func _ready() -> void:
 		&"SettingsSectionScroll"
 	)
 	_setup_input_detector()
+	_input_device.add_item(tr("INPUT_DEVICE_KEYBOARD"), GFInputDetector.DeviceType.KEYBOARD)
+	_input_device.add_item(tr("INPUT_DEVICE_MOUSE"), GFInputDetector.DeviceType.MOUSE)
+	_input_device.add_item(tr("INPUT_DEVICE_GAMEPAD"), GFInputDetector.DeviceType.JOYPAD)
+	var _device_connected: int = _input_device.item_selected.connect(_on_input_device_selected)
 	_setup_setting_options()
 	_sync_controls_from_settings()
 	_setup_form_binder()
@@ -239,9 +244,12 @@ func _notification(what: int) -> void:
 		_update_ui_text()
 	elif what == NOTIFICATION_RESIZED and is_node_ready():
 		_queue_responsive_layout_update()
+	elif what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
+		_cancel_binding_detection()
 
 
 func _exit_tree() -> void:
+	_cancel_binding_detection()
 	_commit_pending_volume_drag()
 
 
@@ -451,6 +459,8 @@ func _get_section_button(section: SettingsSection) -> Button:
 func _apply_active_section(section: SettingsSection) -> void:
 	var previous_section: SettingsSection = _active_section
 	_active_section = section
+	if section != SettingsSection.CONTROLS:
+		_cancel_binding_detection()
 	_general_section.visible = section == SettingsSection.GENERAL
 	_audio_section.visible = section == SettingsSection.AUDIO
 	_controls_section.visible = section == SettingsSection.CONTROLS
@@ -919,6 +929,10 @@ func _update_ui_text() -> void:
 	var input_timing_label: Label = _get_sibling_label(_input_timing_option)
 	if is_instance_valid(input_timing_label):
 		input_timing_label.text = tr("INPUT_TIMING_MODE_LABEL")
+	if is_instance_valid(_input_device) and _input_device.item_count == 3:
+		_input_device.set_item_text(0, tr("INPUT_DEVICE_KEYBOARD"))
+		_input_device.set_item_text(1, tr("INPUT_DEVICE_MOUSE"))
+		_input_device.set_item_text(2, tr("INPUT_DEVICE_GAMEPAD"))
 	if is_instance_valid(_input_bindings_header):
 		_input_bindings_header.text = tr("INPUT_BINDINGS_TITLE")
 	if is_instance_valid(_reset_bindings_button):
@@ -1069,7 +1083,7 @@ func _apply_vfx_quality(index: int) -> void:
 
 
 func _setup_input_detector() -> void:
-	_input_detector = GFInputDetector.new()
+	_input_detector = _BindingDetector.new()
 	_input_detector.name = "InputDetector"
 	_input_detector.countdown_seconds = 0.18
 	_input_detector.timeout_seconds = 10.0
@@ -1080,6 +1094,18 @@ func _setup_input_detector() -> void:
 	var _detected_connection: int = _input_detector.input_detected.connect(
 		_on_binding_input_detected
 	)
+
+
+func _cancel_binding_detection() -> void:
+	if is_instance_valid(_input_detector) and _input_detector.is_detecting():
+		_input_detector.cancel_detection()
+	_pending_binding.clear()
+
+
+func _on_input_device_selected(_index: int) -> void:
+	_cancel_binding_detection()
+	_set_input_binding_status("")
+	_mark_input_binding_rows_dirty()
 
 
 func _mark_input_binding_rows_dirty() -> void:
@@ -1111,6 +1137,7 @@ func _flush_input_binding_rows_rebuild() -> void:
 
 
 func _rebuild_input_binding_rows() -> void:
+	_cancel_binding_detection()
 	if not is_instance_valid(_input_bindings_container):
 		return
 	for child: Node in _input_bindings_container.get_children():
@@ -1121,7 +1148,8 @@ func _rebuild_input_binding_rows() -> void:
 		return
 
 	var ui_style: GameUiStyleUtility = _get_ui_style_utility()
-	var items: Array[Dictionary] = _input_profile.get_gameplay_binding_items()
+	var items: Array[Dictionary] = _input_profile.get_device_binding_items(_input_device.get_selected_id())
+	var ordinals: Dictionary[StringName, int] = {}
 	for item: Dictionary in items:
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
@@ -1133,7 +1161,8 @@ func _rebuild_input_binding_rows() -> void:
 			if _is_compact_layout
 			else _DESKTOP_BINDING_LABEL_WIDTH
 		)
-		action_label.text = "%s %d" % [_get_input_action_text(action_id, item), binding_index + 1]
+		ordinals[action_id] = ordinals.get(action_id, 0) + 1
+		action_label.text = "%s %d" % [_get_input_action_text(action_id, item), ordinals[action_id]]
 		action_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		action_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		action_label.tooltip_text = action_label.text
@@ -1154,7 +1183,7 @@ func _rebuild_input_binding_rows() -> void:
 		if is_instance_valid(ui_style):
 			ui_style.style_button(binding_button, GameUiStyleUtility.ButtonRole.SECONDARY)
 		var _binding_connection: int = binding_button.pressed.connect(
-			_on_binding_button_pressed.bind(item)
+			_on_binding_button_pressed.bind(item, binding_button)
 		)
 		row.add_child(binding_button)
 
@@ -1201,20 +1230,26 @@ func _get_input_action_text(action_id: StringName, item: Dictionary) -> String:
 	return GFVariantData.get_option_string(item, "action_name", String(action_id))
 
 
-func _on_binding_button_pressed(item: Dictionary) -> void:
+func _on_binding_button_pressed(item: Dictionary, button: Button = null) -> void:
 	if not is_instance_valid(_input_detector) or _input_detector.is_detecting():
 		return
 	_pending_binding = item.duplicate(true)
-	_set_input_binding_status(tr("INPUT_BINDING_LISTENING"))
-	var device_types: Array[int] = [
-		GFInputDetector.DeviceType.KEYBOARD,
-		GFInputDetector.DeviceType.MOUSE,
-		GFInputDetector.DeviceType.JOYPAD,
-	]
+	var device: int = _input_device.get_selected_id()
+	if device == GFInputDetector.DeviceType.MOUSE and is_instance_valid(button):
+		_input_detector.capture_button = button
+		button.text = tr("INPUT_BINDING_MOUSE_TARGET")
+		_set_input_binding_status(tr("INPUT_BINDING_MOUSE_LISTENING"))
+	else:
+		_set_input_binding_status(tr("INPUT_BINDING_LISTENING"))
+	var device_types: Array[int] = [device]
 	_input_detector.begin_detection(device_types)
 
 
 func _on_binding_input_detected(input_event: InputEvent) -> void:
+	var button: Button = _input_detector.capture_button
+	_input_detector.capture_button = null
+	if is_instance_valid(button):
+		button.text = GFVariantData.get_option_string(_pending_binding, "event_text", tr("INPUT_BINDING_UNBOUND"))
 	if _pending_binding.is_empty():
 		return
 	if input_event == null:
@@ -1438,3 +1473,31 @@ func _on_back_button_pressed() -> void:
 		push_error("[SettingsMenu] 缺少 GameSceneRouterPort，无法返回主菜单。")
 		return
 	router.return_to_main_menu()
+
+
+# --- 内部类 ---
+
+## 鼠标改键只接收当前行的点击，区域外的事件仍交给设备选择器等控件。
+class _BindingDetector extends GFInputDetector:
+	var capture_button: Button
+
+
+	func _input(event: InputEvent) -> void:
+		if is_detecting() and event is InputEventMouseButton and event.is_pressed():
+			var mouse: InputEventMouseButton = event
+			if is_instance_valid(capture_button) and not _inside_target(mouse.position):
+				cancel_detection()
+				return
+		super._input(event)
+
+
+	func _inside_target(point: Vector2) -> bool:
+		if not capture_button.is_visible_in_tree():
+			return false
+		var control: Control = capture_button
+		while control != null:
+			if control == capture_button or control.clip_contents:
+				if not Rect2(Vector2.ZERO, control.size).has_point(control.make_canvas_position_local(point)):
+					return false
+			control = control.get_parent_control()
+		return true

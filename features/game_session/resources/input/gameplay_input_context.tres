@@ -7,6 +7,11 @@
 [ext_resource type="Script" uid="uid://bq3rwroglwdi2" path="res://addons/gf/standard/input/modifiers/gf_input_modifier.gd" id="4_rtv0r"]
 [ext_resource type="Script" uid="uid://dtohn3v5towwt" path="res://addons/gf/standard/input/triggers/gf_input_trigger.gd" id="5_1prlj"]
 
+[sub_resource type="Resource" id="Binding_mouse_slot"]
+script = ExtResource("3_binding")
+display_name = "Mouse"
+metadata/slot_device = &"mouse"
+
 [sub_resource type="Resource" id="Action_pause"]
 script = ExtResource("2_action")
 action_id = &"pause"
@@ -33,7 +38,7 @@ display_name = "Start"
 [sub_resource type="Resource" id="Mapping_pause"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_pause")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_pause_escape"), SubResource("Binding_pause_start")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_pause_escape"), SubResource("Binding_pause_start"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_undo"]
 script = ExtResource("2_action")
@@ -61,7 +66,7 @@ display_name = "Y"
 [sub_resource type="Resource" id="Mapping_undo"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_undo")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_undo_z"), SubResource("Binding_undo_y")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_undo_z"), SubResource("Binding_undo_y"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_redo"]
 script = ExtResource("2_action")
@@ -89,7 +94,7 @@ display_name = "Right Shoulder"
 [sub_resource type="Resource" id="Mapping_redo"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_redo")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_redo_y"), SubResource("Binding_redo_right_shoulder")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_redo_y"), SubResource("Binding_redo_right_shoulder"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_save_bookmark"]
 script = ExtResource("2_action")
@@ -117,7 +122,7 @@ display_name = "X"
 [sub_resource type="Resource" id="Mapping_save_bookmark"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_save_bookmark")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_save_bookmark_b"), SubResource("Binding_save_bookmark_x")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_save_bookmark_b"), SubResource("Binding_save_bookmark_x"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_request_hint"]
 script = ExtResource("2_action")
@@ -145,7 +150,7 @@ display_name = "Left Shoulder"
 [sub_resource type="Resource" id="Mapping_request_hint"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_request_hint")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_request_hint_h"), SubResource("Binding_request_hint_left_shoulder")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_request_hint_h"), SubResource("Binding_request_hint_left_shoulder"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_move_up"]
 script = ExtResource("2_action")
@@ -181,7 +186,7 @@ display_name = "D-pad Up"
 [sub_resource type="Resource" id="Mapping_move_up"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_move_up")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_up_w"), SubResource("Binding_move_up_arrow"), SubResource("Binding_move_up_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_up_w"), SubResource("Binding_move_up_arrow"), SubResource("Binding_move_up_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_move_down"]
 script = ExtResource("2_action")
@@ -217,7 +222,7 @@ display_name = "D-pad Down"
 [sub_resource type="Resource" id="Mapping_move_down"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_move_down")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_down_s"), SubResource("Binding_move_down_arrow"), SubResource("Binding_move_down_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_down_s"), SubResource("Binding_move_down_arrow"), SubResource("Binding_move_down_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_move_left"]
 script = ExtResource("2_action")
@@ -253,7 +258,7 @@ display_name = "D-pad Left"
 [sub_resource type="Resource" id="Mapping_move_left"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_move_left")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_left_a"), SubResource("Binding_move_left_arrow"), SubResource("Binding_move_left_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_left_a"), SubResource("Binding_move_left_arrow"), SubResource("Binding_move_left_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_move_right"]
 script = ExtResource("2_action")
@@ -289,7 +294,7 @@ display_name = "D-pad Right"
 [sub_resource type="Resource" id="Mapping_move_right"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_move_right")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_right_d"), SubResource("Binding_move_right_arrow"), SubResource("Binding_move_right_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_move_right_d"), SubResource("Binding_move_right_arrow"), SubResource("Binding_move_right_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_zoom_in"]
 script = ExtResource("2_action")
@@ -318,7 +323,7 @@ display_name = "Right Trigger"
 [sub_resource type="Resource" id="Mapping_view_zoom_in"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_zoom_in")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_zoom_in_key"), SubResource("Binding_view_zoom_in_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_zoom_in_key"), SubResource("Binding_view_zoom_in_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_zoom_out"]
 script = ExtResource("2_action")
@@ -347,7 +352,7 @@ display_name = "Left Trigger"
 [sub_resource type="Resource" id="Mapping_view_zoom_out"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_zoom_out")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_zoom_out_key"), SubResource("Binding_view_zoom_out_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_zoom_out_key"), SubResource("Binding_view_zoom_out_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_fit"]
 script = ExtResource("2_action")
@@ -375,7 +380,7 @@ display_name = "Right Stick"
 [sub_resource type="Resource" id="Mapping_view_fit"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_fit")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_fit_key"), SubResource("Binding_view_fit_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_fit_key"), SubResource("Binding_view_fit_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_pan_up"]
 script = ExtResource("2_action")
@@ -404,7 +409,7 @@ display_name = "Right Stick Up"
 [sub_resource type="Resource" id="Mapping_view_pan_up"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_pan_up")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_up_key"), SubResource("Binding_view_pan_up_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_up_key"), SubResource("Binding_view_pan_up_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_pan_down"]
 script = ExtResource("2_action")
@@ -433,7 +438,7 @@ display_name = "Right Stick Down"
 [sub_resource type="Resource" id="Mapping_view_pan_down"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_pan_down")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_down_key"), SubResource("Binding_view_pan_down_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_down_key"), SubResource("Binding_view_pan_down_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_pan_left"]
 script = ExtResource("2_action")
@@ -462,7 +467,7 @@ display_name = "Right Stick Left"
 [sub_resource type="Resource" id="Mapping_view_pan_left"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_pan_left")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_left_key"), SubResource("Binding_view_pan_left_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_left_key"), SubResource("Binding_view_pan_left_joy"), SubResource("Binding_mouse_slot")])
 
 [sub_resource type="Resource" id="Action_view_pan_right"]
 script = ExtResource("2_action")
@@ -491,7 +496,7 @@ display_name = "Right Stick Right"
 [sub_resource type="Resource" id="Mapping_view_pan_right"]
 script = ExtResource("4_mapping")
 action = SubResource("Action_view_pan_right")
-bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_right_key"), SubResource("Binding_view_pan_right_joy")])
+bindings = Array[ExtResource("3_binding")]([SubResource("Binding_view_pan_right_key"), SubResource("Binding_view_pan_right_joy"), SubResource("Binding_mouse_slot")])
 
 [resource]
 script = ExtResource("1_context")

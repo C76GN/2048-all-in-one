@@ -455,7 +455,17 @@ custom_minimum_size = Vector2(260, 44)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="InputBindingsHeader" type="Label" parent="SafeMargin/Page/Body/ContentPanel/ContentMargin/Sections/ControlsSection"]
+[node name="DeviceRow" type="HBoxContainer" parent="SafeMargin/Page/Body/ContentPanel/ContentMargin/Sections/ControlsSection"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="InputDevice" type="OptionButton" parent="SafeMargin/Page/Body/ContentPanel/ContentMargin/Sections/ControlsSection/DeviceRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(144, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="InputBindingsHeader" type="Label" parent="SafeMargin/Page/Body/ContentPanel/ContentMargin/Sections/ControlsSection/DeviceRow"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 18

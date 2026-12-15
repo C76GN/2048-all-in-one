@@ -333,6 +333,96 @@ func test_board_editor_scene_initializes_with_injected_topology_context() -> voi
 	await get_tree().process_frame
 
 
+func test_pattern_tool_publishes_only_the_final_state() -> void:
+	var canvas: BoardEditorCanvas = BoardEditorCanvas.new()
+	add_child_autofree(canvas)
+	canvas.set_grid_size(Vector2i(8, 8))
+	var states: Array[StringName] = []
+	var _connected: int = canvas.pattern_changed.connect(func() -> void:
+		states.append(canvas.pattern_state())
+	)
+	canvas.select_pattern()
+	assert_true(states == [&"select"])
+	assert_true(canvas.use_pattern([Vector2i.ZERO, Vector2i.RIGHT]))
+	assert_true(canvas.begin_stroke(canvas.get_cell_center(Vector2i(7, 1)), true))
+	canvas.finish_stroke()
+	assert_true(canvas.pattern_state() == &"outside")
+	states.clear()
+	canvas.rotate_pattern()
+	assert_true(states == [&"ready"], "旋转须保留原锚点且只发布最终预览。")
+	canvas.set_brush_active(false)
+	assert_false(canvas.is_brush_active())
+	assert_true(canvas.pattern_state() == &"normal")
+
+
+func test_pattern_selection_rotation_preview_library_and_single_undo() -> void:
+	var context: GFNodeContext = _make_scoped_test_context()
+	var architecture: GFArchitecture = context.get_architecture()
+	await architecture.register_utility(GFPlatformRuntime, GFPlatformRuntime.new())
+	await architecture.register_utility(GamePlatformUtility, GamePlatformUtility.new())
+	await architecture.register_utility(GFInputMappingUtility, GFInputMappingUtility.new())
+	await architecture.register_utility(GFSignalUtility, GFSignalUtility.new())
+	await architecture.register_utility(GFViewportUtility, GFViewportUtility.new())
+	assert_same(await context.initialize_context(), architecture)
+	var panel: BoardEditorDialog = _BOARD_EDITOR_SCENE.instantiate() as BoardEditorDialog
+	panel.configure(_make_template(), BoardTopology.create_rectangle(Vector2i(4, 4)))
+	context.add_child(panel)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var library: MemoryBoardLibrary = MemoryBoardLibrary.new()
+	panel._custom_board_system = library
+	var canvas: BoardEditorCanvas = panel._canvas
+	var original: Array[Vector2i] = panel._draft.get_active_cells()
+	panel._on_pattern_action(BoardEditorDialog.PatternAction.SELECT)
+	assert_true(canvas.begin_stroke(canvas.get_cell_center(Vector2i(2, 3)), true))
+	canvas.append_stroke(canvas.get_cell_center(Vector2i(1, 1)))
+	canvas.finish_stroke()
+	assert_true(canvas.get_pattern().size() == 6)
+	assert_true(canvas.pattern_state() == &"anchor")
+	panel._on_pattern_action(BoardEditorDialog.PatternAction.ROTATE)
+	assert_true(canvas.get_pattern()[-1] == Vector2i(2, 1))
+	panel._board_name_edit.text = "Rotation"
+	await panel._on_save_pattern_button_pressed()
+	assert_true(library.boards.size() == 1)
+	assert_true(panel._load_button.disabled, "选区小于模板下限，不能单独载入。")
+	assert_false(panel._use_pattern_button.disabled, "小图案仍可用于绘制。")
+	panel._on_pattern_action(BoardEditorDialog.PatternAction.CANCEL)
+	assert_true(canvas.pattern_state() == &"normal")
+	panel._on_use_pattern_button_pressed()
+	assert_true(canvas.pattern_state() == &"anchor")
+	assert_true(canvas.get_pattern().size() == 6)
+	assert_true(canvas.begin_stroke(canvas.get_cell_center(Vector2i(2, 2)), true))
+	canvas.finish_stroke()
+	assert_true(canvas.pattern_state() == &"overlap")
+	assert_false(canvas.place_pattern())
+	assert_true(canvas.begin_stroke(canvas.get_cell_center(Vector2i(7, 7)), true))
+	canvas.finish_stroke()
+	assert_true(canvas.pattern_state() == &"outside")
+	assert_false(canvas.place_pattern())
+	assert_true(panel._draft.get_active_cells() == original)
+	assert_false(panel._history.can_undo())
+	var target: Vector2 = canvas.get_cell_center(Vector2i(4, 3))
+	assert_true(canvas.begin_stroke(target, true))
+	canvas.finish_stroke()
+	assert_true(canvas.pattern_state() == &"ready")
+	assert_true(panel._apply_button.disabled)
+	panel._prepare_pattern_menu()
+	assert_false(panel._pattern_menu.get_popup().is_item_disabled(BoardEditorDialog.PatternAction.PLACE))
+	assert_true(canvas.begin_stroke(target, true))
+	canvas.finish_stroke()
+	await get_tree().process_frame
+	assert_true(panel._draft.get_active_cells().size() == 22)
+	assert_false(panel._apply_button.disabled)
+	panel._on_undo_button_pressed()
+	assert_true(panel._draft.get_active_cells() == original)
+	assert_false(panel._history.can_undo())
+	panel._on_redo_button_pressed()
+	assert_true(panel._draft.get_active_cells().size() == 22)
+	context.remove_child(panel)
+	panel.free()
+	await _close_scoped_test_context(context)
+
+
 func test_board_editor_zoom_controls_use_readable_semantic_overlay() -> void:
 	var panel: Node = _BOARD_EDITOR_SCENE.instantiate()
 	var canvas_backdrop: Panel = panel.get_node_or_null("%CanvasBackdrop") as Panel
@@ -723,3 +813,29 @@ func _read_text(path: String) -> String:
 	var text: String = file.get_as_text()
 	file.close()
 	return text
+
+
+# --- 内部类 ---
+
+## 只接收编辑器的保存请求，回传实际的持久化句柄。测试不接触玩家存档。
+class MemoryBoardLibrary extends CustomBoardSystem:
+	var boards: Array[CustomBoardData] = []
+
+
+	func load_custom_boards() -> Array[CustomBoardData]:
+		return boards.duplicate()
+
+
+	## @param custom_board: 来自编辑器的已命名选区。
+	func request_save_custom_board(custom_board: CustomBoardData) -> GameSaveSectionOperation:
+		custom_board.custom_board_id = "01955c10-7200-7000-8000-000000000001"
+		boards.append(custom_board)
+		var sections: PackedStringArray = PackedStringArray(["custom_boards"])
+		var result: GameSaveSectionResult = GameSaveSectionResult.new()
+		var _prepared: bool = result.configure_for_utility(
+			1, &"test", sections, GameSaveSectionResult.STATUS_PERSISTED, OK, true, false
+		)
+		var operation: GameSaveSectionOperation = GameSaveSectionOperation.new()
+		var _configured: bool = operation.configure_for_utility(1, &"test", sections)
+		var _completed: bool = operation.complete_for_utility(result)
+		return operation

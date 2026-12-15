@@ -365,6 +365,122 @@ func test_input_profile_persists_valid_rebind_and_rejects_conflict() -> void:
 	settings.dispose()
 
 
+func test_mouse_binding_does_not_replace_keyboard_or_controller_slots() -> void:
+	var settings: GameSettingsUtility = GameSettingsUtility.new()
+	settings.persistence_enabled = false
+	settings.auto_load_on_init = false
+	settings.auto_save_on_change = false
+	settings.register_project_defaults()
+	settings.init()
+	var profile: GameInputProfileUtility = GameInputProfileUtility.new()
+	profile._settings = settings
+	profile._input_mapping = GFInputMappingUtility.new()
+	profile._load_persisted_remap()
+	var keyboard: int = GFInputDetector.DeviceType.KEYBOARD
+	var gamepad: int = GFInputDetector.DeviceType.JOYPAD
+	var mouse: int = GFInputDetector.DeviceType.MOUSE
+	var keys: Array[Dictionary] = profile.get_device_binding_items(keyboard)
+	var buttons: Array[Dictionary] = profile.get_device_binding_items(gamepad)
+	var slots: Array[Dictionary] = profile.get_device_binding_items(mouse)
+	assert_gt(keys.size(), 0)
+	assert_gt(buttons.size(), 0)
+	assert_true(slots.size() == GameInputProfileUtility.GAMEPLAY_INPUT_CONTEXT.mappings.size())
+	var slot: Dictionary = slots[0]
+	var event: InputEventMouseButton = InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_XBUTTON1
+	var action: StringName = GFVariantData.get_option_string_name(slot, "action_id")
+	var index: int = GFVariantData.get_option_int(slot, "binding_index")
+	var accepted: Dictionary = profile.try_set_binding(&"gameplay", action, index, event)
+	assert_true(GFVariantData.get_option_bool(accepted, "ok"))
+	profile._load_persisted_remap()
+	assert_true(profile.get_device_binding_items(keyboard) == keys)
+	assert_true(profile.get_device_binding_items(gamepad) == buttons)
+	assert_true(profile.get_device_binding_items(mouse)[0].has("event_text"))
+	var conflict: Dictionary = profile.try_set_binding(
+		&"gameplay",
+		GFVariantData.get_option_string_name(slots[1], "action_id"),
+		GFVariantData.get_option_int(slots[1], "binding_index"),
+		event
+	)
+	assert_false(GFVariantData.get_option_bool(conflict, "ok", true))
+	profile.reset_binding(&"gameplay", action, index)
+	assert_true(profile.get_device_binding_items(mouse) == slots)
+	settings.dispose()
+
+
+func test_mouse_capture_preserves_device_selector_and_records_only_target_clicks() -> void:
+	var settings: GameSettingsUtility = GameSettingsUtility.new()
+	settings.persistence_enabled = false
+	settings.auto_load_on_init = false
+	settings.auto_save_on_change = false
+	settings.register_project_defaults()
+	settings.init()
+	var profile: GameInputProfileUtility = GameInputProfileUtility.new()
+	profile._settings = settings
+	profile._input_mapping = GFInputMappingUtility.new()
+	profile._load_persisted_remap()
+	var menu: SettingsMenu = _SETTINGS_SCENE.instantiate() as SettingsMenu
+	autofree(menu)
+	var viewport: SubViewport = SubViewport.new()
+	viewport.size = Vector2i(640, 480)
+	viewport.gui_embed_subwindows = true
+	add_child_autofree(viewport)
+	var selector: OptionButton = OptionButton.new()
+	selector.position = Vector2(120, 80)
+	selector.size = Vector2(180, 50)
+	selector.add_item("Mouse", GFInputDetector.DeviceType.MOUSE)
+	selector.add_item("Keyboard", GFInputDetector.DeviceType.KEYBOARD)
+	viewport.add_child(selector)
+	var target: Button = Button.new()
+	target.position = Vector2(120, 240)
+	target.size = Vector2(180, 50)
+	viewport.add_child(target)
+	menu._input_device = selector
+	menu._input_profile = profile
+	menu._setup_input_detector()
+	menu.remove_child(menu._input_detector)
+	viewport.add_child(menu._input_detector)
+	menu._input_detector.countdown_seconds = 0.0
+	await get_tree().process_frame
+	var slots: Array[Dictionary] = profile.get_device_binding_items(GFInputDetector.DeviceType.MOUSE)
+	menu._on_binding_button_pressed(slots[0], target)
+	await get_tree().process_frame
+	assert_true(menu._input_detector.is_accepting_input())
+	_click_binding_control(selector)
+	assert_true(menu._pending_binding.is_empty())
+	assert_true(profile.get_device_binding_items(GFInputDetector.DeviceType.MOUSE) == slots)
+	assert_true(selector.get_popup().visible, "设备选择器应收到鼠标点击。")
+	selector.get_popup().hide()
+	menu._on_binding_button_pressed(slots[0], target)
+	await get_tree().process_frame
+	_click_binding_control(target)
+	var updated: Array[Dictionary] = profile.get_device_binding_items(GFInputDetector.DeviceType.MOUSE)
+	assert_true(updated[0].has("event_text"), "目标区域内的左键应该被接纳。")
+	settings.dispose()
+
+
+func test_settings_switch_and_focus_loss_cancel_device_capture() -> void:
+	var menu: SettingsMenu = _SETTINGS_SCENE.instantiate() as SettingsMenu
+	autofree(menu)
+	menu._input_device = menu.get_node("%InputDevice") as OptionButton
+	menu._input_device.add_item("Mouse", GFInputDetector.DeviceType.MOUSE)
+	menu._input_device.add_item("Keyboard", GFInputDetector.DeviceType.KEYBOARD)
+	menu._setup_input_detector()
+	menu._on_binding_button_pressed({"action_id": "move_left"})
+	assert_true(menu._input_detector.is_detecting())
+	assert_true(menu._input_detector._matches_device_filter(InputEventMouseButton.new()))
+	assert_false(menu._input_detector._matches_device_filter(InputEventKey.new()))
+	menu._input_device.select(1)
+	menu._on_input_device_selected(1)
+	assert_false(menu._input_detector.is_detecting())
+	menu._on_binding_button_pressed({"action_id": "move_right"})
+	assert_true(menu._input_detector._matches_device_filter(InputEventKey.new()))
+	assert_false(menu._input_detector._matches_device_filter(InputEventMouseButton.new()))
+	menu._notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	assert_false(menu._input_detector.is_detecting())
+	assert_true(menu._pending_binding.is_empty())
+
+
 func test_input_timing_mode_defaults_to_realtime_and_is_persistent() -> void:
 	var settings: GameSettingsUtility = GameSettingsUtility.new()
 	settings.persistence_enabled = false
@@ -519,6 +635,7 @@ func test_settings_scene_exposes_timing_and_binding_controls() -> void:
 	assert_not_null(scene_root.get_node_or_null("%ControlsSection"))
 	assert_not_null(scene_root.get_node_or_null("%InputTimingOptionButton"))
 	assert_not_null(scene_root.get_node_or_null("%InputBindingsContainer"))
+	assert_not_null(scene_root.get_node_or_null("%InputDevice"))
 	assert_not_null(scene_root.get_node_or_null("%ResetBindingsButton"))
 	assert_not_null(scene_root.get_node_or_null("%BackButton"))
 	assert_null(scene_root.get_node_or_null("%VisualThemeOptionButton"))
@@ -656,6 +773,15 @@ func test_settings_layout_switches_to_single_column_on_narrow_viewports() -> voi
 
 
 # --- 私有/辅助方法 ---
+
+func _click_binding_control(control: Control) -> void:
+	for pressed: bool in [true, false]:
+		var event: InputEventMouseButton = InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		event.position = control.get_global_rect().get_center()
+		control.get_viewport().push_input(event, true)
+
 
 func _make_key_event(keycode: Key, physical_keycode: Key = KEY_NONE) -> InputEventKey:
 	var event: InputEventKey = InputEventKey.new()

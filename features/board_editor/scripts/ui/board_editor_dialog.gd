@@ -9,6 +9,11 @@ signal topology_applied(topology: BoardTopology)
 signal interaction_ready
 
 
+# --- 枚举 ---
+
+enum PatternAction { SELECT, REUSE, ROTATE, PLACE, CANCEL }
+
+
 # --- 常量 ---
 
 ## board_editor Feature 拥有的稳定 UI route 身份。
@@ -25,6 +30,8 @@ const _REDO_ACTION: StringName = &"board_editor_redo"
 var _topology_template: BoardTopologyTemplate
 var _initial_topology: BoardTopology
 var _draft: BoardTopologyDraftModel
+var _draft_status: String = ""
+var _draft_valid: bool = false
 var _history: GFCommandHistoryUtility
 var _custom_board_system: CustomBoardSystem
 var _input_mapping: GFInputMappingUtility
@@ -52,6 +59,9 @@ var _persistence_state: GameSaveSectionUiOperationState = (
 @onready var _tool_info_label: Label = %ToolInfo
 @onready var _brush_button: Button = %BrushButton
 @onready var _eraser_button: Button = %EraserButton
+@onready var _pattern_menu: MenuButton = %PatternMenu
+@onready var _save_pattern_button: Button = %SavePatternButton
+@onready var _use_pattern_button: Button = %UsePatternButton
 @onready var _undo_button: Button = %UndoButton
 @onready var _redo_button: Button = %RedoButton
 @onready var _rectangle_button: Button = %RectangleButton
@@ -191,6 +201,11 @@ func _setup_tool_button_group() -> void:
 func _connect_signals() -> void:
 	_connect_managed_signal(_brush_button.pressed, _on_brush_button_pressed)
 	_connect_managed_signal(_eraser_button.pressed, _on_eraser_button_pressed)
+	_connect_managed_signal(_pattern_menu.about_to_popup, _prepare_pattern_menu)
+	_connect_managed_signal(_pattern_menu.get_popup().id_pressed, _on_pattern_action)
+	_connect_managed_signal(_canvas.pattern_changed, _refresh_pattern_status)
+	_connect_managed_signal(_save_pattern_button.pressed, _on_save_pattern_button_pressed)
+	_connect_managed_signal(_use_pattern_button.pressed, _on_use_pattern_button_pressed)
 	_connect_managed_signal(_undo_button.pressed, _on_undo_button_pressed)
 	_connect_managed_signal(_redo_button.pressed, _on_redo_button_pressed)
 	_connect_managed_signal(_rectangle_button.pressed, _on_rectangle_button_pressed)
@@ -283,6 +298,9 @@ func _apply_semantic_styles() -> void:
 	)
 	style.style_button(_brush_button, GameUiStyleUtility.ButtonRole.SECONDARY)
 	style.style_button(_eraser_button, GameUiStyleUtility.ButtonRole.SECONDARY)
+	style.style_button(_pattern_menu, GameUiStyleUtility.ButtonRole.SECONDARY)
+	style.style_button(_save_pattern_button, GameUiStyleUtility.ButtonRole.SECONDARY)
+	style.style_button(_use_pattern_button, GameUiStyleUtility.ButtonRole.SECONDARY)
 	style.style_button(_undo_button, GameUiStyleUtility.ButtonRole.SECONDARY)
 	style.style_button(_redo_button, GameUiStyleUtility.ButtonRole.SECONDARY)
 	style.style_button(_rectangle_button, GameUiStyleUtility.ButtonRole.SECONDARY)
@@ -373,21 +391,58 @@ func _refresh_draft_state(animate_canvas_changes: bool = false) -> void:
 	var component_count: int = GFVariantData.get_option_int(state, "component_count")
 	match reason:
 		&"empty":
-			_validation_label.text = tr("BOARD_EDITOR_STATUS_EMPTY")
+			_draft_status = tr("BOARD_EDITOR_STATUS_EMPTY")
 		&"template_rejected":
-			_validation_label.text = tr("BOARD_EDITOR_STATUS_REJECTED") % [bounds.x, bounds.y, cell_count]
+			_draft_status = tr("BOARD_EDITOR_STATUS_REJECTED") % [bounds.x, bounds.y, cell_count]
 		&"disconnected":
-			_validation_label.text = tr("BOARD_EDITOR_STATUS_DISCONNECTED") % [bounds.x, bounds.y, cell_count, component_count]
+			_draft_status = tr("BOARD_EDITOR_STATUS_DISCONNECTED") % [bounds.x, bounds.y, cell_count, component_count]
 		_:
-			_validation_label.text = tr("BOARD_EDITOR_STATUS_VALID") % [bounds.x, bounds.y, cell_count]
-	var persistence_blocked: bool = _persistence_state.is_blocked()
-	_apply_button.disabled = not valid or persistence_blocked
-	_save_button.disabled = (
-		not valid
-		or not is_instance_valid(_custom_board_system)
-		or persistence_blocked
-	)
+			_draft_status = tr("BOARD_EDITOR_STATUS_VALID") % [bounds.x, bounds.y, cell_count]
+	_draft_valid = valid
+	_refresh_pattern_status()
 	_refresh_history_buttons()
+
+
+func _refresh_pattern_status() -> void:
+	var state: StringName = _canvas.pattern_state()
+	match state:
+		&"select":
+			_validation_label.text = tr("BOARD_EDITOR_PATTERN_DRAG")
+		&"anchor":
+			_validation_label.text = tr("BOARD_EDITOR_PATTERN_ANCHOR")
+		&"ready":
+			_validation_label.text = tr("BOARD_EDITOR_PATTERN_READY")
+		&"overlap":
+			_validation_label.text = tr("BOARD_EDITOR_PATTERN_OVERLAP")
+		&"outside":
+			_validation_label.text = tr("BOARD_EDITOR_PATTERN_OUTSIDE")
+		_:
+			_validation_label.text = _draft_status
+	if state != &"normal":
+		_brush_button.set_pressed_no_signal(false)
+		_eraser_button.set_pressed_no_signal(false)
+	var pending: bool = state != &"normal" and state != &"anchor"
+	var blocked: bool = _persistence_state.is_blocked()
+	_apply_button.disabled = not _draft_valid or pending or blocked
+	_save_button.disabled = _apply_button.disabled or not is_instance_valid(_custom_board_system)
+	_save_pattern_button.disabled = (
+		blocked or state == &"select" or not _canvas.has_pattern()
+		or not is_instance_valid(_custom_board_system)
+	)
+
+
+func _prepare_pattern_menu() -> void:
+	var menu: PopupMenu = _pattern_menu.get_popup()
+	menu.clear()
+	menu.add_item(tr("BOARD_EDITOR_PATTERN_SELECT"), PatternAction.SELECT)
+	menu.add_item(tr("BOARD_EDITOR_PATTERN_REUSE"), PatternAction.REUSE)
+	menu.add_item(tr("BOARD_EDITOR_PATTERN_ROTATE"), PatternAction.ROTATE)
+	menu.add_item(tr("BOARD_EDITOR_PATTERN_PLACE"), PatternAction.PLACE)
+	menu.add_item(tr("BOARD_EDITOR_PATTERN_CANCEL"), PatternAction.CANCEL)
+	var empty: bool = not _canvas.has_pattern()
+	menu.set_item_disabled(PatternAction.REUSE, empty)
+	menu.set_item_disabled(PatternAction.ROTATE, empty)
+	menu.set_item_disabled(PatternAction.PLACE, _canvas.pattern_state() != &"ready")
 
 
 func _refresh_history_buttons() -> void:
@@ -461,6 +516,7 @@ func _update_saved_board_controls(custom_board: CustomBoardData) -> void:
 	var exists: bool = custom_board != null
 	var compatible: bool = exists and _topology_template.accepts_topology(custom_board.topology)
 	var persistence_blocked: bool = _persistence_state.is_blocked()
+	_use_pattern_button.disabled = not exists or persistence_blocked
 	_load_button.disabled = not compatible or persistence_blocked
 	_delete_button.disabled = not exists or persistence_blocked
 	if not exists:
@@ -491,6 +547,9 @@ func _update_ui_text() -> void:
 	_tool_info_label.text = tr("BOARD_EDITOR_COMPONENT_HINT")
 	_brush_button.text = tr("BOARD_EDITOR_TOOL_BRUSH")
 	_eraser_button.text = tr("BOARD_EDITOR_TOOL_ERASER")
+	_pattern_menu.text = tr("BOARD_EDITOR_PATTERN")
+	_save_pattern_button.text = tr("BOARD_EDITOR_PATTERN_SAVE")
+	_use_pattern_button.text = tr("BOARD_EDITOR_PATTERN_USE")
 	_undo_button.text = tr("BOARD_EDITOR_UNDO")
 	_redo_button.text = tr("BOARD_EDITOR_REDO")
 	_rectangle_button.text = tr("BOARD_EDITOR_PRESET_RECTANGLE")
@@ -543,6 +602,47 @@ func _get_save_graph_utility() -> GameSaveGraphUtility:
 
 static func _is_row_major_before(left: Vector2i, right: Vector2i) -> bool:
 	return left.y < right.y or (left.y == right.y and left.x < right.x)
+
+
+func _save_topology(topology: BoardTopology) -> void:
+	if _persistence_state.is_blocked() or not is_instance_valid(_custom_board_system):
+		return
+	if topology == null:
+		return
+	var custom_board: CustomBoardData = CustomBoardData.new()
+	custom_board.display_name = _board_name_edit.text
+	custom_board.topology = topology
+	var operation_token: int = _begin_persistence_operation(
+		&"save",
+		custom_board.custom_board_id,
+		custom_board
+	)
+	var operation: GameSaveSectionOperation = (
+		_custom_board_system.request_save_custom_board(custom_board)
+	)
+	var result: GameSaveSectionResult = (
+		await operation.await_result() if operation != null else null
+	)
+	if not _finish_persistence_operation(operation_token):
+		return
+	if result == null:
+		_clear_persistence_tracking()
+		_saved_board_detail_label.text = (
+			tr("BOARD_EDITOR_SAVE_FAILED") % ERR_UNAVAILABLE
+		)
+		return
+	if result.requires_reconciliation():
+		await _show_persistence_outcome_unknown(result)
+		return
+	if not result.is_successful():
+		_clear_persistence_tracking()
+		_saved_board_detail_label.text = (
+			tr("BOARD_EDITOR_SAVE_FAILED") % result.get_error_code()
+		)
+		return
+	_board_name_edit.text = custom_board.display_name
+	_refresh_saved_boards(custom_board.custom_board_id)
+	_clear_persistence_tracking()
 
 
 func _begin_persistence_operation(
@@ -657,6 +757,30 @@ func _on_eraser_button_pressed() -> void:
 	_canvas.set_brush_active(false)
 
 
+func _on_pattern_action(action: int) -> void:
+	match action:
+		PatternAction.SELECT:
+			_canvas.select_pattern()
+		PatternAction.REUSE:
+			var _reused: bool = _canvas.use_pattern(_canvas.get_pattern())
+		PatternAction.ROTATE:
+			_canvas.rotate_pattern()
+		PatternAction.PLACE:
+			var _placed: bool = _canvas.place_pattern()
+		PatternAction.CANCEL:
+			_brush_button.set_pressed_no_signal(true)
+			_on_brush_button_pressed()
+
+
+func _on_use_pattern_button_pressed() -> void:
+	var selected: CustomBoardData = _get_selected_saved_board()
+	if _persistence_state.is_blocked() or selected == null:
+		return
+	if _canvas.use_pattern(selected.topology.get_active_cells()):
+		var layout: BoardEditorResponsiveLayoutController = %BoardEditorResponsiveLayoutController
+		layout.show_editor_section()
+
+
 func _on_canvas_cells_edited(cells: Array[Vector2i], active: bool) -> void:
 	await _execute_cells_edit(
 		_make_edited_cells(cells, active),
@@ -713,47 +837,13 @@ func _on_saved_board_activated(index: int) -> void:
 
 
 func _on_save_button_pressed() -> void:
-	if _persistence_state.is_blocked():
-		return
-	if not is_instance_valid(_custom_board_system) or not is_instance_valid(_draft):
-		return
-	var topology: BoardTopology = _draft.create_topology()
-	if topology == null:
-		return
-	var custom_board: CustomBoardData = CustomBoardData.new()
-	custom_board.display_name = _board_name_edit.text
-	custom_board.topology = topology
-	var operation_token: int = _begin_persistence_operation(
-		&"save",
-		custom_board.custom_board_id,
-		custom_board
-	)
-	var operation: GameSaveSectionOperation = (
-		_custom_board_system.request_save_custom_board(custom_board)
-	)
-	var result: GameSaveSectionResult = (
-		await operation.await_result() if operation != null else null
-	)
-	if not _finish_persistence_operation(operation_token):
-		return
-	if result == null:
-		_clear_persistence_tracking()
-		_saved_board_detail_label.text = (
-			tr("BOARD_EDITOR_SAVE_FAILED") % ERR_UNAVAILABLE
-		)
-		return
-	if result.requires_reconciliation():
-		await _show_persistence_outcome_unknown(result)
-		return
-	if not result.is_successful():
-		_clear_persistence_tracking()
-		_saved_board_detail_label.text = (
-			tr("BOARD_EDITOR_SAVE_FAILED") % result.get_error_code()
-		)
-		return
-	_board_name_edit.text = custom_board.display_name
-	_refresh_saved_boards(custom_board.custom_board_id)
-	_clear_persistence_tracking()
+	if is_instance_valid(_draft) and not _save_button.disabled:
+		await _save_topology(_draft.create_topology())
+
+
+func _on_save_pattern_button_pressed() -> void:
+	if not _save_pattern_button.disabled:
+		await _save_topology(BoardTopology.create_custom(_canvas.get_pattern()))
 
 
 func _on_load_button_pressed() -> void:

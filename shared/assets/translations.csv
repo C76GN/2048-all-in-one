@@ -77,11 +77,16 @@ INPUT_TIMING_MODE_LABEL,操作响应,Input Response
 INPUT_TIMING_BUFFERED,缓冲队列,Buffered Queue
 INPUT_TIMING_BLOCK,动画期间阻断,Block During Animation
 INPUT_TIMING_REALTIME,实时重定向,Realtime Retarget
+INPUT_DEVICE_KEYBOARD,键盘,Keyboard
+INPUT_DEVICE_MOUSE,鼠标,Mouse
+INPUT_DEVICE_GAMEPAD,手柄,Controller
 INPUT_BINDINGS_TITLE,按键映射,Input Bindings
 INPUT_BINDINGS_RESET_ALL,恢复默认按键,Reset All Bindings
 INPUT_BINDINGS_UNAVAILABLE,输入配置服务不可用,Input profile service unavailable
 INPUT_BINDING_UNBOUND,未绑定,Unbound
-INPUT_BINDING_CHANGE_HINT,点击后输入新的键位或手柄操作,Press then enter a new key mouse or controller input
+INPUT_BINDING_CHANGE_HINT,点击后输入新的键位、鼠标或手柄操作,Press then enter a new key mouse or controller input
+INPUT_BINDING_MOUSE_TARGET,在此按键,Press here
+INPUT_BINDING_MOUSE_LISTENING,在当前按钮上按鼠标键，点击其他位置取消,Press a mouse button here or click elsewhere to cancel
 INPUT_BINDING_RESET_ONE,恢复此项默认绑定,Reset this binding
 INPUT_BINDING_LISTENING,等待输入...按 Esc 取消,Waiting for input... Press Esc to cancel
 INPUT_BINDING_CANCELLED,已取消改键,Binding cancelled
@@ -406,6 +411,19 @@ BOARD_EDITOR_CANVAS_HINT,左键绘制 · 右键擦除,Left draw · Right erase
 BOARD_EDITOR_SECTION_EDIT,编辑,Edit
 BOARD_EDITOR_SECTION_LIBRARY,模板库,Library
 BOARD_EDITOR_TOOL_TITLE,绘制工具,Drawing Tools
+BOARD_EDITOR_PATTERN,图案笔刷,Stamp
+BOARD_EDITOR_PATTERN_SELECT,框选已有格子,Select occupied cells
+BOARD_EDITOR_PATTERN_REUSE,继续使用图案,Reuse stamp
+BOARD_EDITOR_PATTERN_ROTATE,顺时针旋转 90°,Rotate 90° clockwise
+BOARD_EDITOR_PATTERN_PLACE,确认放置,Place stamp
+BOARD_EDITOR_PATTERN_CANCEL,返回画笔,Return to brush
+BOARD_EDITOR_PATTERN_SAVE,存图案,Save shape
+BOARD_EDITOR_PATTERN_USE,作笔刷,As stamp
+BOARD_EDITOR_PATTERN_DRAG,拖动框选已有格子,Drag to select occupied cells
+BOARD_EDITOR_PATTERN_ANCHOR,点按预览 · 从图案菜单旋转,Tap to preview · Rotate from Stamp
+BOARD_EDITOR_PATTERN_READY,再次点按同一格放置整组,Tap the same cell again to place the stamp
+BOARD_EDITOR_PATTERN_OVERLAP,格子重叠 · 请选择空白区域,Overlap · Choose an empty area
+BOARD_EDITOR_PATTERN_OUTSIDE,图案越界 · 请重新定位,Outside the grid · Reposition the stamp
 BOARD_EDITOR_TOOL_BRUSH,画笔,Brush
 BOARD_EDITOR_TOOL_ERASER,橡皮擦,Eraser
 BOARD_EDITOR_UNDO,撤销,Undo

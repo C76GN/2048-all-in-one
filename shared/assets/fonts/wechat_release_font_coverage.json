@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "codepoint_count": 809,
-    "codepoints_sha256": "d01ed2eb085b4d69c7e94cce0615f4ee5745d7fa4041d9a416a6817161cb4e16",
+    "codepoint_count": 815,
+    "codepoints_sha256": "96d9b621b6f889cba58abcc42fffbc80b77886ff2a97f0c15498c2adc9d84eaf",
     "excluded_prefixes": [
       "features/asset_library/resources/review/",
       "features/asset_library/resources/source_packs/",
@@ -124,7 +124,7 @@
     "source_paths_sha256": "6d4f29e22d8455d2b00c5be4ea46c715ac48200884f8dbd17eb2d75e5769391a",
     "translation_source": {
       "path": "shared/assets/translations.csv",
-      "sha256": "616f2450dcca20e3cb7f11bf16e78c64b10aef9c85177178bcf9935067e35ab1"
+      "sha256": "0fdc22e8b5ba01e2f2b1f9668a5388a86eece197b1229ccecfdc6e4887304402"
     }
   },
   "license": {
@@ -144,8 +144,8 @@
     "sha256": "763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a"
   },
   "subset_font": {
-    "bytes": 444852,
+    "bytes": 447536,
     "path": "shared/assets/fonts/wechat_release_sans_subset.ttf",
-    "sha256": "d5bb7994271f3d018629d2d401b821ca9bf622bd6d3810cf8fec028f31120c46"
+    "sha256": "2799b54480a19199d561407f885b7327dcdd83ad42cae802127db753afab23c3"
   }
 }

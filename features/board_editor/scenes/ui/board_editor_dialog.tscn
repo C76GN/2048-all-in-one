@@ -139,6 +139,13 @@ layout_mode = 2
 size_flags_horizontal = 3
 text = "橡皮擦"
 
+[node name="PatternMenu" type="MenuButton" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox/Content/Tools"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+focus_mode = 2
+text = "图案笔刷"
+
 [node name="History" type="HBoxContainer" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox/Content/Tools"]
 layout_mode = 2
 
@@ -322,6 +329,25 @@ custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
 text = "另存为模板"
 
+[node name="PatternActions" type="HBoxContainer" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox/Content/Library"]
+layout_mode = 2
+
+[node name="SavePatternButton" type="Button" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox/Content/Library/PatternActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+disabled = true
+text = "存图案"
+
+[node name="UsePatternButton" type="Button" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox/Content/Library/PatternActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+disabled = true
+text = "作笔刷"
+
 [node name="LibraryActions" type="HBoxContainer" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox/Content/Library"]
 layout_mode = 2
 
@@ -345,6 +371,7 @@ text = "删除"
 unique_name_in_owner = true
 layout_mode = 2
 text = "等待校验"
+autowrap_mode = 3
 horizontal_alignment = 1
 
 [node name="FooterSeparator" type="HSeparator" parent="OuterMargin/EditorPanel/InnerMargin/RootVBox"]
