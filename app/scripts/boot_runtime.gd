@@ -12,6 +12,7 @@ const MAIN_MENU_SCENE_PATH: String = "res://features/navigation/scenes/menus/mai
 const PLATFORM_SMOKE_SCENE_PATH: String = "res://features/platform_runtime/scenes/smoke_test/platform_smoke_test.tscn"
 const _PLATFORM_SMOKE_FEATURE: String = "platform_smoke"
 const _WECHAT_RELEASE_FEATURE: String = "wechat_minigame_release"
+const _WECHAT_SMOKE_FEATURE: String = "wechat_minigame_smoke"
 const _SCENE_PRELOAD_MAP: GFScenePreloadMap = preload("res://features/navigation/resources/scene_preload_map.tres")
 const _GAMEPLAY_VISUAL_WARMUP_SCRIPT: GDScript = preload("res://features/game_session/scripts/ui/gameplay_visual_warmup.gd")
 const _STARTUP_RENDER_WARMUP_MANIFEST: GFRenderWarmupManifest = preload(
@@ -110,12 +111,12 @@ func _run_startup_sequence() -> void:
 	await _await_startup_frame(true)
 	var translation_error: Error = (
 		WechatReleaseTranslationBootstrapUtility.install_if_required(
-			OS.has_feature(_WECHAT_RELEASE_FEATURE)
+			OS.has_feature(_WECHAT_RELEASE_FEATURE) or OS.has_feature(_WECHAT_SMOKE_FEATURE)
 		)
 	)
 	if translation_error != OK:
 		push_error(
-			"[Boot] WeChat release translation registration failed: %s."
+			"[Boot] WeChat translation registration failed: %s."
 			% error_string(translation_error)
 		)
 		_complete_startup_failure("Translation initialization failed")

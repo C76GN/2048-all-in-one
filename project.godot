@@ -158,6 +158,8 @@ save_bookmark={
 
 locale/translations=PackedStringArray("res://shared/assets/translations.en.translation", "res://shared/assets/translations.zh.translation")
 locale/include_text_server_data=true
+locale/translations.wechat_minigame_smoke=PackedStringArray()
+locale/include_text_server_data.wechat_minigame_smoke=false
 locale/translations.wechat_minigame_release=PackedStringArray()
 locale/include_text_server_data.wechat_minigame_release=false
 

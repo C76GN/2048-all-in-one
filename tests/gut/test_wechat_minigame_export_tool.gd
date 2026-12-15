@@ -98,11 +98,12 @@ const _RELEASE_AUDIT_EXCLUDED_ROOTS: PackedStringArray = [
 func test_export_tool_pins_the_verified_godot_4_7_template() -> void:
 	var source: String = _read_tool_source()
 	assert_true(source.contains('$TemplateRelease = "4.7"'))
-	assert_true(source.contains('$TemplateExpectedBytes = 11763895'))
+	assert_true(source.contains('$TemplateExpectedBytes = 11769342'))
 	assert_true(source.contains(
-		"AE5BDEB5BA1CE9712D4EFC35D337CB5ECBEF3AD5BFB0F7D06AE9CB662C1F2D71"
+		"6E9938EC4F8DE0CD9B693A1D851A6B361A7397D6F3EE6A6DE4909B053BAC8A23"
 	))
-	assert_true(source.contains("godothub/godot-minigame/releases/download/4.7"))
+	assert_true(source.contains('$TemplateAssetName = "minigame4.7.0.8.tpz"'))
+	assert_true(source.contains("https://github.com/godothub/godot-minigame/releases/download/4.7/minigame4.7.0.8.tpz"))
 
 
 func test_export_tool_rewrites_the_pack_and_rejects_browser_artifacts() -> void:
@@ -145,10 +146,10 @@ func test_export_tool_patches_the_pinned_wxmemfs_rename_fail_closed() -> void:
 	var source: String = _read_tool_source()
 	assert_true(FileAccess.file_exists(_WXMEMFS_RENAME_PATCH_PATH))
 	assert_true(source.contains(
-		"CC396C67F410502C958185003EA72F5F67E5ACBCD040774D1AAF5B9622491B15"
+		"E1D74102F9C9EAD075B8FF3589530A4D4AFE7FE9076F01CC2EFFCFC696488475"
 	))
 	assert_true(source.contains(
-		"FD91EA35F0515360BE35AE6FD2425D102CBAF17F30F5B7CCB8688AF635CE3638"
+		"DE036950932C3DF59EBCD302440D02F2A4AE5811CCBAD9093D4D874A04171F1A"
 	))
 	assert_true(source.contains("ConvertTo-WeChatWxMemFsRenamePatchedSource"))
 	assert_true(source.contains('strategy = "physical_rename_before_memfs_mutation"'))
@@ -158,7 +159,7 @@ func test_export_tool_patches_the_pinned_wxmemfs_rename_fail_closed() -> void:
 func test_export_tool_patches_subpackage_lifecycle_and_confirms_engine_entry() -> void:
 	var source: String = _read_tool_source()
 	assert_true(source.contains(
-		"181E61961CF6527F718E93E132D86DAF4310E091E3B004909076BDCE4D56C99C"
+		"0E6BDE33B9A63D3F452209838F0EF110A33890DF8BC97FDEDF25728BF00C03A4"
 	))
 	assert_true(source.contains("ConvertTo-WeChatSubpackageLifecyclePatchedSource"))
 	assert_true(FileAccess.file_exists(_STARTUP_COORDINATOR_SOURCE_PATH))
@@ -201,23 +202,23 @@ func test_export_tool_caps_loader_and_runtime_dpr_without_changing_css_size() ->
 		"ConvertTo-WeChatRuntimeRenderResolutionPatchedSource"
 	))
 	assert_true(source.contains(
-		"this.dpr=Math.max(1,Math.min(r,s>0?1280/s:r,o>0?720/o:r))"
+		"this.dpr = Math.max(1, Math.min(ratio, longEdge > 0 ? 1280 / longEdge : ratio, shortEdge > 0 ? 720 / shortEdge : ratio));"
 	))
 	assert_true(source.contains(
 		"return Math.max(1,Math.min(s,o>0?1280/o:s,h>0?720/h:s))"
 	))
 	assert_true(source.contains(
-		"r=Number.isFinite(i)&&i>0?Math.max(1,i):1"
+		"const ratio = Number.isFinite(deviceRatio) ? Math.max(1, deviceRatio) : 1;"
 	))
-	assert_true(source.contains("2048-wechat-loader-dpr-cap-v1"))
+	assert_true(source.contains("2048-wechat-loader-dpr-cap-v2"))
 	assert_true(source.contains("2048-wechat-runtime-dpr-cap-v1"))
-	assert_true(source.contains('this.onScreenCanvas.style.width=`${t}px`'))
-	assert_true(source.contains('this.onScreenCanvas.style.height=`${e}px`'))
+	assert_true(source.contains("const deviceRatio = Number(this.getDevicePixelRatio());"))
+	assert_true(source.contains("this.onScreenCanvas.width = width * this.dpr;"))
 	assert_true(source.contains(
-		"0256C25987171B218FE217E0AFC5DC774A8017754E2B632EA007BCC8A1E71637"
+		"D2C561D522646A105CCD6FFDD7D25AEF1A811E9FC0F0C07CB89B45E62B663640"
 	))
 	assert_true(source.contains(
-		"2511B4DDC4DF446DC4902E551BE0E76807CF78E846BD0B5181AAB9054C2AA9CB"
+		"4FA46BAF6C18225A25B3CB9BABFBD7642E04BDBE1B6390F343BDC182B4E1D27B"
 	))
 	assert_true(source.contains(
 		"Pinned godot-loader.js contains multiple resizeCanvases patch targets."
@@ -470,6 +471,10 @@ func test_web_smoke_remaps_the_full_font_and_includes_the_subset() -> void:
 	))
 	assert_true(include_filter.contains("shared/assets/fonts/wechat_smoke_sans_subset.ttf"))
 	assert_true(include_filter.contains("shared/assets/fonts/ui_sans_wechat_smoke.tres"))
+	assert_true(include_filter.contains("shared/assets/translations.en.translation"))
+	assert_true(include_filter.contains("shared/assets/translations.zh.translation"))
+	assert_true(exclude_filter.contains("shared/assets/fonts/wechat_release_sans_subset.ttf"))
+	assert_true(exclude_filter.contains("addons/gf/*/editor/*"))
 	assert_true(exclude_filter.contains("shared/assets/fonts/noto_sans_sc_variable.ttf"))
 	assert_false(exclude_filter.contains("shared/assets/fonts/ui_sans_regular.tres"))
 	assert_true(exclude_filter.contains("addons/wechat_minigame_smoke_export/*"))
@@ -551,20 +556,21 @@ func test_wechat_release_preset_exports_the_full_game_without_platform_smoke() -
 		"locale/include_text_server_data",
 		false
 	)))
-	assert_false(GFVariantData.to_bool(project_config.get_value(
-		"internationalization",
-		"locale/include_text_server_data.wechat_minigame_release",
-		true
-	), true))
-	var release_translations_value: Variant = project_config.get_value(
-		"internationalization",
-		"locale/translations.wechat_minigame_release",
-		null
-	)
-	assert_true(release_translations_value is PackedStringArray)
-	if release_translations_value is PackedStringArray:
-		var release_translations: PackedStringArray = release_translations_value
-		assert_true(release_translations.is_empty())
+	for feature: String in ["wechat_minigame_smoke", "wechat_minigame_release"]:
+		assert_false(GFVariantData.to_bool(project_config.get_value(
+			"internationalization",
+			"locale/include_text_server_data." + feature,
+			true
+		), true))
+		var value: Variant = project_config.get_value(
+			"internationalization",
+			"locale/translations." + feature,
+			null
+		)
+		assert_true(value is PackedStringArray)
+		if value is PackedStringArray:
+			var translations: PackedStringArray = value
+			assert_true(translations.is_empty())
 
 
 func test_wechat_release_exact_gf_script_exclusions_have_no_runtime_references() -> void:

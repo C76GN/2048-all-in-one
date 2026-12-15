@@ -161,7 +161,7 @@ func test_candidate_build_id_uses_the_cross_tool_canonical_framing() -> void:
 		"artifact_manifest_sha256": "f".repeat(64),
 		"template": {
 			"sha256": (
-				"ae5bdeb5ba1ce9712d4efc35d337cb5ecbef3ad5bfb0f7d06ae9cb662c1f2d71"
+				"6e9938ec4f8de0cd9b693a1d851a6b361a7397d6f3ee6a6de4909b053bac8a23"
 			),
 		},
 		"tool_identity": {
@@ -183,7 +183,7 @@ func test_candidate_build_id_uses_the_cross_tool_canonical_framing() -> void:
 	var actual_build_id: String = verifier.compute_report_build_id(export_report)
 	assert_true(
 		actual_build_id ==
-			"b98cda88dcb72a5c5fa791bdfb00f1ccaf20a47d95b83fb977220fc08cb401d2",
+			"f5c260e4b964b68b2a5ff2c3debdbad24faa6cdfc64303902652596be1819cf4",
 		"PowerShell 与 GDScript 必须共享同一 build_id canonical framing。"
 	)
 
@@ -194,6 +194,17 @@ func test_report_bound_fixture_recomputes_the_complete_candidate_identity() -> v
 	var report: Dictionary = verifier.verify_report_bound(_FIXTURE_ROOT, _REPORT_PATH)
 	assert_true(GFVariantData.get_option_bool(report, "ok"), str(_get_issues(report)))
 	assert_true(_get_issues(report).is_empty())
+
+
+func test_report_rejects_the_mutable_template_alias_even_with_the_pinned_hash() -> void:
+	var export_report: Dictionary = _make_valid_export_report()
+	var template: Dictionary = GFVariantData.get_option_dictionary(export_report, "template")
+	template["download_url"] = "https://github.com/godothub/godot-minigame/releases/download/4.7/minigame4.7.tpz"
+	export_report["template"] = template
+	assert_true(_write_report(export_report))
+	var verifier: ArtifactVerifier = ArtifactVerifier.new()
+	var result: Dictionary = verifier.verify_report_bound(_FIXTURE_ROOT, _REPORT_PATH)
+	assert_true(_has_issue(result, "report_template_identity_invalid"))
 
 
 func test_report_bound_fixture_rejects_render_resolution_evidence_drift() -> void:
@@ -715,13 +726,13 @@ func test_subpackage_entries_and_parallel_coordinator_contract_are_enforced() ->
 
 func test_render_resolution_cap_and_css_size_contract_are_enforced() -> void:
 	var invalid_loader: String = _valid_root_loader_text()
-	invalid_loader = invalid_loader.replace("1280/s", "2560/s")
+	invalid_loader = invalid_loader.replace("1280 / longEdge", "2560 / longEdge")
 	invalid_loader = invalid_loader.replace(
-		"this.offScreenCanvas.height=e*this.dpr",
-		"this.offScreenCanvas.height=e"
+		"this.offScreenCanvas.height = height * this.dpr;",
+		"this.offScreenCanvas.height = height;"
 	)
 	invalid_loader = invalid_loader.replace(
-		'this.onScreenCanvas.style.height=`${e}px`',
+		'this.onScreenCanvas.style.height = height + "px";',
 		'this.onScreenCanvas.style.height=""'
 	)
 	assert_true(_write_text("godot-loader.js", invalid_loader))
@@ -889,10 +900,11 @@ func _make_valid_export_report() -> Dictionary:
 		"tool_identity": verifier.build_tool_identity(),
 		"template": {
 			"release": "4.7",
-			"asset": "minigame4.7.tpz",
-			"expected_bytes": 11_763_895,
+			"asset": "minigame4.7.0.8.tpz",
+			"download_url": "https://github.com/godothub/godot-minigame/releases/download/4.7/minigame4.7.0.8.tpz",
+			"expected_bytes": 11_769_342,
 			"sha256": (
-				"ae5bdeb5ba1ce9712d4efc35d337cb5ecbef3ad5bfb0f7d06ae9cb662c1f2d71"
+				"6e9938ec4f8de0cd9b693a1d851a6b361a7397d6f3ee6a6de4909b053bac8a23"
 			),
 		},
 		"render_resolution": {
@@ -904,7 +916,7 @@ func _make_valid_export_report() -> Dictionary:
 			"css_size_preserved": true,
 			"input_mapping_preserved": true,
 			"resize_recomputed": true,
-			"loader_patch": "2048-wechat-loader-dpr-cap-v1",
+			"loader_patch": "2048-wechat-loader-dpr-cap-v2",
 			"runtime_patch": "2048-wechat-runtime-dpr-cap-v1",
 			"loader_sha256": FileAccess.get_sha256(
 				ProjectSettings.globalize_path(_FIXTURE_ROOT + "/godot-loader.js")
@@ -1116,20 +1128,27 @@ func _valid_root_game_text(engine_bytes: int, game_data_bytes: int) -> String:
 
 func _valid_root_loader_text() -> String:
 	return (
-		"resizeCanvases(){/*2048-wechat-loader-dpr-cap-v1*/" +
-		"const t=window.innerWidth,e=window.innerHeight," +
-		"i=Number(window.devicePixelRatio)," +
-		"r=Number.isFinite(i)&&i>0?Math.max(1,i):1," +
-		"s=Math.max(t,e),o=Math.min(t,e);" +
-		"this.dpr=Math.max(1,Math.min(r,s>0?1280/s:r,o>0?720/o:r))," +
-		"this.onScreenCanvas.width=t*this.dpr," +
-		"this.onScreenCanvas.height=e*this.dpr," +
-		'this.onScreenCanvas.style.width=`${t}px`,' +
-		'this.onScreenCanvas.style.height=`${e}px`,' +
-		"this.offScreenCanvas.width=t*this.dpr," +
-		"this.offScreenCanvas.height=e*this.dpr," +
-		"this.gl.viewport(0,0,this.onScreenCanvas.width," +
-		"this.onScreenCanvas.height),this.render()}\n" +
+		"resizeCanvases() {\n" +
+		"const viewport = this.getViewportSize();\n" +
+		"const width = viewport.width;\n" +
+		"const height = viewport.height;\n" +
+		"/*2048-wechat-loader-dpr-cap-v2*/\n" +
+		"const deviceRatio = Number(this.getDevicePixelRatio());\n" +
+		"const ratio = Number.isFinite(deviceRatio) ? Math.max(1, deviceRatio) : 1;\n" +
+		"const longEdge = Math.max(width, height);\n" +
+		"const shortEdge = Math.min(width, height);\n" +
+		"this.dpr = Math.max(1, Math.min(ratio, longEdge > 0 ? 1280 / longEdge : ratio, shortEdge > 0 ? 720 / shortEdge : ratio));\n" +
+		"this.onScreenCanvas.width = width * this.dpr;\n" +
+		"this.onScreenCanvas.height = height * this.dpr;\n" +
+		"this.onScreenCanvas.style.width = width + \"px\";\n" +
+		"this.onScreenCanvas.style.height = height + \"px\";\n" +
+		"this.offScreenCanvas.width = width * this.dpr;\n" +
+		"this.offScreenCanvas.height = height * this.dpr;\n" +
+		"if (this.gl) {\n" +
+		"this.gl.viewport(0, 0, this.onScreenCanvas.width, this.onScreenCanvas.height);\n" +
+		"}\n" +
+		"this.render();\n" +
+		"}\n" +
 		"loadGameEngine(){const coordinator=" +
 		"GameGlobal.WeChatSubpackageStartupCoordinator;" +
 		"const startup=coordinator.start({loader:this," +

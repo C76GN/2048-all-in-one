@@ -41,14 +41,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_wechat_minigame
 
 正式入口是零策略薄包装；模板、身份冻结、AppID 清洗、4 MiB 分块读取、精确 release 资源闭包、包体预算、隔离验证和原子发布仍由同一导出核心拥有。二者不得复制或分叉组装事务。
 
-脚本只接受版本字符串为 `4.7.2.stable` 或以 `4.7.2.stable.` 开头的 Godot，可执行文件版本、项目当前合约与 4.7 模板必须一致。它把已校验的社区 `godothub/godot-minigame` 4.7 模板与 Godot
-`--export-pack` 产物组装为 `build/wechat_minigame_smoke/wxgame`。模板必须精确为
-11,763,895 bytes、SHA-256
-`AE5BDEB5BA1CE9712D4EFC35D337CB5ECBEF3AD5BFB0F7D06AE9CB662C1F2D71`；导出器会删除
-示例 PCK、示例分包、示例 AppID 和 private config，将项目 PCK 改为微信允许的 `.bin`，
+本地导出使用 Godot `4.7.2.stable` 或同一稳定版带构建后缀的可执行文件。冒烟和正式入口共用 [GodotHub 4.7.0.8](https://github.com/godothub/godot-minigame/releases/tag/4.7)，固定下载 `minigame4.7.0.8.tpz`。上游会替换无补丁版本号的同名下载，不能将其用作构建依据。导出器与报告验证器共同核对版本文件名、来源 URL、11,769,342 字节的归档大小和 SHA-256 `6E9938EC4F8DE0CD9B693A1D851A6B361A7397D6F3EE6A6DE4909B053BAC8A23`。
+
+导出器删除示例 PCK、示例分包、示例 AppID 和 private config，将项目 PCK 改为微信允许的 `.bin`，
 放入 `game_data/`。根包同一轮请求 `engine` 与 `game_data`；只有 engine 入口、幂等 starter、game_data 入口和 1-byte PCK 探针四项全部就绪，coordinator 才能启动一次 Godot。首个致命错误终止本次会话，随后迟到的进度、成功或失败回调均不得恢复会话。模板默认缓存在 `build/wechat_toolchain/4.7/`，也可通过
 `-TemplateArchivePath` 传入同一份已校验归档。模板是社区工具链，不是 Godot 或微信官方支持的导出器。
-导出开始前会冻结当前内容而不是 Git HEAD：精确纳入 `project.godot`、`export_presets.cfg`、默认音频总线、图标及其 import 描述，并递归纳入 `addons/`、`app/`、`features/`、`shared/`；`.git/`、`.godot/`、`build/`、`tests/`、非导出文档及普通 `tools/` 不进入内容快照。真正参与组装、闭包、验证或隔离验证的项目工具和 policy 会单独记录路径与 SHA-256。GF 的 `.gf/vendor.lock.json`、`source_commit`、`source_git_tree`、锁文件 hash 与 `addons/gf` 实际全树 hash/文件数会在导出前后重算；其中任一项、导出内容快照、闭包或工具内容在组装期间漂移都会终止。正式候选还会在冻结前验证字体 coverage manifest、子集、OFL 和对应 hash；任一证据漂移都失败关闭。
+导出开始前按工作区当前内容生成快照。快照包含 `project.godot`、`export_presets.cfg`、默认音频总线、图标及其 import 描述，并按排除规则递归纳入 `addons/`、`app/`、`features/` 和 `shared/`。这些目录中的说明文档也参与快照计算，修改后须重新导出。`.git/`、`.godot/`、`build/`、`tests/`、根目录的 `docs/` 和普通 `tools/` 不进入内容快照。真正参与组装、闭包、验证或隔离验证的项目工具和 policy 会单独记录路径与 SHA-256。GF 的 `.gf/vendor.lock.json`、`source_commit`、`source_git_tree`、锁文件 hash 与 `addons/gf` 实际全树 hash/文件数会在导出前后重算；其中任一项、导出内容快照、闭包或工具内容在组装期间漂移都会终止。正式候选还会在冻结前验证字体 coverage manifest、子集、OFL 和对应 hash；任一证据漂移都失败关闭。
 
 发布 stage 固定为同一候选根下的 `{wxgame/, export-report.json}`。schema 5 报告位于 `wxgame` 外，因此产物清单不会自引用；它包含除 `project.private.config.json` 本机 sidecar 外，按 ordinal path 排序的每个可发布文件 `path/bytes/sha256`、canonical manifest hash、输入快照 hash、build ID，main、engine、game_data 与 total 四组包体证据，以及 Godot、GF、模板、字体、DPR、启动协调器、分块读取器和工具身份。正式报告的 `resource_closure` 还绑定 policy/tool/closure SHA-256、完整依赖扫描终态与当次审计计数；build identity 5 将这些闭包证据纳入 build ID。替换时整候选根先备份再一次发布，任一注入或 I/O 失败都恢复旧报告和旧 `wxgame` 的同一 build ID，不会留下新报告配旧产物。
 
@@ -110,9 +108,11 @@ Web 冒烟预设名为 `Web Compatibility Smoke`，并固定：
 - 启用虚拟键盘输入。
 - `addons/wechat_minigame_smoke_export` 是为兼容既有 Godot 插件路径而保留的历史目录名；其中实现是共享的 profile-specific font export customizer，并非只服务冒烟。它在 `wechat_minigame_smoke` 下映射诊断子集，在 `wechat_minigame_release` 下映射正式字形闭包子集；两个 feature 同时出现会失败关闭，未出现二者时不定制字体。正式桌面及普通 Web 构建不启用该插件行为，继续使用完整字体，也不复制第二套导出插件。
 
-该预设会由 Boot 路由到 `platform_smoke_test.tscn`，验证安全区、生命周期、手势、本地存储、HTTPS、音频用户手势和代表性 Shader。
+该预设排除 GF 编辑器目录及正式字体，Boot 将它路由到 `platform_smoke_test.tscn`，验证安全区、生命周期、手势、本地存储、HTTPS、音频用户手势和代表性 Shader。
 
-完整游戏预设名为 `Web Compatibility WeChat Release`，固定 custom feature `wechat_minigame_release`，明确不包含 `platform_smoke`，因此 Boot 走正式入口场景。它复用相同 Web Compatibility、单线程、关闭 extension support、移动纹理压缩和虚拟键盘选项，并禁用 ICU；Boot/Composition Root 在 GF 架构创建与正式场景路由前调用唯一的平台启动 Utility，注册随包 en/zh Translation，Boot 不得自行读取翻译文件，业务与 UI 不得复制 locale 状态。资源定制插件会把常规/展示字体变体映射到 445,076-byte 的 `wechat_release_sans_subset.ttf`；其 SHA-256 为 `B9BD519D1A5CEE5647C976B21153726035ADC848A563F0E8AF2D612E56FD265F`，policy 为 `wechat-release-shipped-literals-v1`。该确定性子集覆盖随包运行时字符串字面量及基础 ASCII，禁用系统 fallback；`release_font_coverage.py --check`、GUT 和 Node 测试使用 FontTools 4.59.1 并共同验证源 Noto Sans SC、OFL-1.1、coverage、子集 hash 与所有声明码点。任意新增运行时文案都必须先重新生成并审查字体证据：
+两个预设均显式携带中英文 Translation 资源，关闭导出时的自动翻译列表和 ICU 数据注入。Boot 在 GF 架构创建前统一注册翻译。隔离验包会加载两个语种并检查 locale，同时拒绝混入 ICU 数据或另一预设的字体。其他平台沿用项目的自动翻译设置。
+
+完整游戏预设 `Web Compatibility WeChat Release` 仅启用 `wechat_minigame_release`，Boot 走正式入口场景。它与冒烟预设共用 Web Compatibility、单线程、移动纹理压缩和虚拟键盘设置。资源定制插件会把常规和展示字体映射到 `wechat_release_sans_subset.ttf`。字集、大小和 SHA-256 以 `shared/assets/fonts/wechat_release_font_coverage.json` 和产物验证器的独立校验值为准。该确定性子集覆盖随包运行时字符串字面量及基础 ASCII，禁用系统 fallback；`release_font_coverage.py --check`、GUT 和 Node 测试使用 FontTools 4.59.1 并共同验证源 Noto Sans SC、OFL-1.1、coverage、子集 hash 与所有声明码点。任意新增运行时文案都必须先重新生成并审查字体证据：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
@@ -125,7 +125,7 @@ node --test tests/tooling/wechat_release_font_coverage.test.cjs
 
 正式微信首次设置使用独立 logical settings identity，默认 `MINIMAL` VFX 且关闭 Shader；启动预热按实际 `GameFeedbackBudget` 跳过已关闭的背景和庆祝 Shader，玩家以后首次启用某个可选 Shader role 时先完成一次 role-scoped warmup，失败保持禁用。该默认值只影响首次设置；已保存的有效玩家选择继续由 GF Settings 激活。高频游戏 Section 保存使用 2.5 秒 idle debounce 和 12 秒 max staleness，切后台、quiesce 与显式 flush 绕过静默窗口；这只是项目对 GF Profile 管线的构建配置，不复制 GF 的存储事务。
 
-加载器保留 CSS 布局尺寸和输入映射，只限制 canvas backing store：目标长/短边为 1280×720，运行 DPR 不低于 1 且不高于设备 DPR，并在 resize 时重新计算。schema 5 报告的 `render_resolution` 必须绑定 policy、loader/runtime marker 与内容 hash；DPR 门禁降低填充率，但不能替代目标真机的帧时、清晰度和触控签字。
+4.7.0.8 加载器保留上游的 WebGL 上下文选择，调用 `getViewportSize()` 和 `getDevicePixelRatio()` 读取宿主尺寸与设备像素比。`2048-wechat-loader-dpr-cap-v2` 保留 CSS 布局尺寸和输入映射，只限制画布渲染分辨率。目标长/短边为 1280×720，运行 DPR 不低于 1 且不高于设备 DPR，并在 resize 时重新计算。schema 5 报告的 `render_resolution` 必须绑定 policy、loader/runtime marker 与内容 hash；DPR 门禁降低填充率，但不能替代目标真机的帧时、清晰度和触控签字。
 
 微信工程固定横屏，把 `game_data/` 与 `engine/` 声明为普通分包，并使用保守预算：主包硬/软上限 4,000,000/3,600,000 bytes，engine 与 game_data 各自硬/软上限 20,000,000/18,000,000 bytes，总包硬/软上限 20,000,000/18,000,000 bytes。任何 `.pck`、`.html`、未压缩 `.wasm`、未知模板文件或上游示例 AppID
 都会使导出失败。冒烟结果只表示 `toolchain_smoke`；完整游戏结果表示 `full_game_release_candidate`，仍不等于已签名、已上传或真机验收的生产发布，也不宣称微信登录、分享、支付、云存档或开放数据域能力已经实现。

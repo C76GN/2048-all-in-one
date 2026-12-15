@@ -34,18 +34,19 @@ This inventory distinguishes runtime-distributed assets from review-only source 
   `38BDD2457E67C2C1721F5734FEE67059BC1B961563AFB4F3E0F8B8C8B8049C22`.
 - Release derivative: `shared/assets/fonts/wechat_release_sans_subset.ttf` is the deterministic
   WeChat release font for the `wechat-release-shipped-literals-v1` policy. It contains shipped
-  en/zh runtime literals plus printable ASCII, is 445,076 bytes, and is pinned at SHA-256
-  `B9BD519D1A5CEE5647C976B21153726035ADC848A563F0E8AF2D612E56FD265F`.
+  en/zh runtime literals plus printable ASCII. The `subset_font` entry in
+  [the coverage manifest](../shared/assets/fonts/wechat_release_font_coverage.json) records
+  its byte count and SHA-256. The artifact verifier checks both against separate pinned values.
   It was generated with FontTools 4.59.1 from the licensed Noto Sans SC source. The coverage
   manifest and OFL evidence are build inputs; arbitrary user-authored Unicode text is not covered.
 - Bundled notice: `shared/assets/fonts/noto_sans_sc_ofl.txt`.
 
-### Godot Mini Game 4.7 Template (Build-Time Only)
+### Godot Mini Game 4.7.0.8 Template (Build-Time Only)
 
 - Maintainer: GodotHub / `godothub/godot-minigame` contributors.
 - Source: https://github.com/godothub/godot-minigame/releases/tag/4.7
 - Repository license: MIT.
-- Usage: the shared WeChat export transaction downloads or accepts the pinned `minigame4.7.tpz`,
+- Usage: the shared WeChat export transaction downloads or accepts the pinned `minigame4.7.0.8.tpz`,
   verifies its exact size and SHA-256, and creates ignored smoke or full-release DevTools candidates
   under `build/`. The archive is not vendored into the repository.
 - Distribution boundary: generated candidates may be used for authenticated preview after artifact

@@ -25,10 +25,13 @@ const RELEASE_PROJECT_NAME: String = "2048 Full Game Release Candidate"
 const _EXPORT_PRESET: String = "Web Compatibility Smoke"
 const _RELEASE_EXPORT_PRESET: String = "Web Compatibility WeChat Release"
 const _TEMPLATE_RELEASE: String = "4.7"
-const _TEMPLATE_ASSET: String = "minigame4.7.tpz"
-const _TEMPLATE_EXPECTED_BYTES: int = 11_763_895
+const _TEMPLATE_ASSET: String = "minigame4.7.0.8.tpz"
+const _TEMPLATE_URL: String = (
+	"https://github.com/godothub/godot-minigame/releases/download/" + _TEMPLATE_RELEASE + "/" + _TEMPLATE_ASSET
+)
+const _TEMPLATE_EXPECTED_BYTES: int = 11_769_342
 const _TEMPLATE_SHA256: String = (
-	"ae5bdeb5ba1ce9712d4efc35d337cb5ecbef3ad5bfb0f7d06ae9cb662c1f2d71"
+	"6e9938ec4f8de0cd9b693a1d851a6b361a7397d6f3ee6a6de4909b053bac8a23"
 )
 const _TOOL_IDENTITY_NAMES: PackedStringArray = [
 	"export_tool",
@@ -188,27 +191,30 @@ const _ENGINE_START_DEFERRED_TOKEN: String = (
 const _SERIAL_LOADER_TOKENS: PackedStringArray = [
 	"const loadPackage=",
 	"probeGameData(",
+	"wxApi.loadSubpackage(",
 ]
 const _LOADER_RENDER_PATCH_MARKER: String = (
-	"/*2048-wechat-loader-dpr-cap-v1*/"
+	"/*2048-wechat-loader-dpr-cap-v2*/"
 )
-const _RENDER_DPR_SOURCE_TOKEN: String = (
-	"i=Number(window.devicePixelRatio)," +
-	"r=Number.isFinite(i)&&i>0?Math.max(1,i):1," +
-	"s=Math.max(t,e),o=Math.min(t,e)"
-)
-const _RENDER_DPR_CAP_TOKEN: String = (
-	"this.dpr=Math.max(1,Math.min(r,s>0?1280/s:r,o>0?720/o:r))"
-)
+const _RENDER_DPR_TOKENS: PackedStringArray = [
+	"const viewport = this.getViewportSize();",
+	"const width = viewport.width;",
+	"const height = viewport.height;",
+	"const deviceRatio = Number(this.getDevicePixelRatio());",
+	"const ratio = Number.isFinite(deviceRatio) ? Math.max(1, deviceRatio) : 1;",
+	"const longEdge = Math.max(width, height);",
+	"const shortEdge = Math.min(width, height);",
+	"this.dpr = Math.max(1, Math.min(ratio, longEdge > 0 ? 1280 / longEdge : ratio, shortEdge > 0 ? 720 / shortEdge : ratio));",
+]
 const _RENDER_BACKING_STORE_TOKENS: PackedStringArray = [
-	"this.onScreenCanvas.width=t*this.dpr",
-	"this.onScreenCanvas.height=e*this.dpr",
-	"this.offScreenCanvas.width=t*this.dpr",
-	"this.offScreenCanvas.height=e*this.dpr",
+	"this.onScreenCanvas.width = width * this.dpr;",
+	"this.onScreenCanvas.height = height * this.dpr;",
+	"this.offScreenCanvas.width = width * this.dpr;",
+	"this.offScreenCanvas.height = height * this.dpr;",
 ]
 const _RENDER_CSS_SIZE_TOKENS: PackedStringArray = [
-	'this.onScreenCanvas.style.width=`${t}px`',
-	'this.onScreenCanvas.style.height=`${e}px`',
+	'this.onScreenCanvas.style.width = width + "px";',
+	'this.onScreenCanvas.style.height = height + "px";',
 ]
 const _REQUIRED_PACK_INCLUDE_FILES: PackedStringArray = [
 	"engine/godot.wasm.br",
@@ -218,11 +224,11 @@ const _FULL_FONT_TOKEN: String = "noto_sans_sc_variable"
 const _SMOKE_FONT_TOKEN: String = "wechat_smoke_sans_subset"
 const _EXPORT_PLUGIN_CODE_TOKEN: String = "WeChatMiniGameProfileFontExportPlugin"
 const _TEXT_SERVER_DATA_TOKEN: String = "icudt_godot.dat"
-const _RELEASE_TRANSLATION_PATHS: PackedStringArray = [
+const _TRANSLATION_PATHS: PackedStringArray = [
 	"res://shared/assets/translations.en.translation",
 	"res://shared/assets/translations.zh.translation",
 ]
-const _RELEASE_TRANSLATION_LOCALES: PackedStringArray = ["en", "zh"]
+const _TRANSLATION_LOCALES: PackedStringArray = ["en", "zh"]
 const _SMOKE_FONT_SHA256: String = (
 	"38bdd2457e67c2c1721f5734fee67059bc1b961563afb4f3e0f8b8c8b8049c22"
 )
@@ -755,12 +761,13 @@ func _validate_render_resolution_policy(
 	root_loader: String,
 	issues: PackedStringArray
 ) -> void:
-	if (
-		not root_loader.contains(_LOADER_RENDER_PATCH_MARKER)
-		or not root_loader.contains(_RENDER_DPR_SOURCE_TOKEN)
-		or not root_loader.contains(_RENDER_DPR_CAP_TOKEN)
-	):
+	if root_loader.count(_LOADER_RENDER_PATCH_MARKER) != 1:
 		_add_issue(issues, "root_loader_render_dpr_cap_missing")
+	else:
+		for token: String in _RENDER_DPR_TOKENS:
+			if not root_loader.contains(token):
+				_add_issue(issues, "root_loader_render_dpr_cap_missing")
+				break
 	for token: String in _RENDER_BACKING_STORE_TOKENS:
 		if not root_loader.contains(token):
 			_add_issue(issues, "root_loader_render_backing_store_contract_missing")
@@ -1365,6 +1372,7 @@ func _validate_report_template(
 	if (
 		str(template.get("release", "")) != _TEMPLATE_RELEASE
 		or str(template.get("asset", "")) != _TEMPLATE_ASSET
+		or str(template.get("download_url", "")) != _TEMPLATE_URL
 		or _integer_value(template.get("expected_bytes")) != _TEMPLATE_EXPECTED_BYTES
 		or str(template.get("sha256", "")) != _TEMPLATE_SHA256
 	):
@@ -1381,7 +1389,7 @@ func _validate_report_render_resolution(
 	)
 	var expected_strings: Dictionary = {
 		"policy_id": "wechat-bounded-backing-store-dpr-v1",
-		"loader_patch": "2048-wechat-loader-dpr-cap-v1",
+		"loader_patch": "2048-wechat-loader-dpr-cap-v2",
 		"runtime_patch": "2048-wechat-runtime-dpr-cap-v1",
 		"loader_sha256": FileAccess.get_sha256(
 			artifact_root.path_join("godot-loader.js")
@@ -1858,48 +1866,41 @@ func _inspect_pack(
 		_add_issue(issues, "pack_unexpected_font_token:%s" % unexpected_font_token)
 	if _bytes_contain_text(pack_bytes, _EXPORT_PLUGIN_CODE_TOKEN):
 		_add_issue(issues, "pack_contains_editor_export_plugin")
-	if (
-		str(profile.get("scope", "")) == PROFILE_SCOPE_RELEASE
-		and _bytes_contain_text(pack_bytes, _TEXT_SERVER_DATA_TOKEN)
-	):
+	if _bytes_contain_text(pack_bytes, _TEXT_SERVER_DATA_TOKEN):
 		_add_issue(issues, "pack_contains_text_server_support_data")
 	if not ProjectSettings.load_resource_pack(pack_path, true):
 		_add_issue(issues, "pack_mount_failed")
 		return
-	if (
-		str(profile.get("scope", "")) == PROFILE_SCOPE_RELEASE
-		and FileAccess.file_exists("res://%s" % _TEXT_SERVER_DATA_TOKEN)
-	):
+	if FileAccess.file_exists("res://%s" % _TEXT_SERVER_DATA_TOKEN):
 		_add_issue(issues, "pack_contains_text_server_support_data")
 	var expected_font_path: String = str(profile.get("font_path", ""))
 	var expected_font_sha256: String = str(profile.get("font_sha256", ""))
 	if not ResourceLoader.exists(expected_font_path):
 		_add_issue(issues, "pack_expected_font_resource_missing:%s" % expected_font_path)
-	if str(profile.get("scope", "")) == PROFILE_SCOPE_RELEASE:
-		for index: int in range(_RELEASE_TRANSLATION_PATHS.size()):
-			var translation_path: String = _RELEASE_TRANSLATION_PATHS[index]
-			if not ResourceLoader.exists(translation_path):
-				_add_issue(
-					issues,
-					"pack_translation_missing:%s" % translation_path
-				)
-				continue
-			var translation_resource: Resource = load(translation_path)
-			if not translation_resource is Translation:
-				_add_issue(
-					issues,
-					"pack_translation_invalid:%s" % translation_path
-				)
-				continue
-			var translation: Translation = translation_resource
-			if translation.get_locale() != _RELEASE_TRANSLATION_LOCALES[index]:
-				_add_issue(
-					issues,
-					"pack_translation_locale_mismatch:%s:%s" % [
-						translation_path,
-						translation.get_locale(),
-					]
-				)
+	for index: int in range(_TRANSLATION_PATHS.size()):
+		var translation_path: String = _TRANSLATION_PATHS[index]
+		if not ResourceLoader.exists(translation_path):
+			_add_issue(
+				issues,
+				"pack_translation_missing:%s" % translation_path
+			)
+			continue
+		var translation_resource: Resource = load(translation_path)
+		if not translation_resource is Translation:
+			_add_issue(
+				issues,
+				"pack_translation_invalid:%s" % translation_path
+			)
+			continue
+		var translation: Translation = translation_resource
+		if translation.get_locale() != _TRANSLATION_LOCALES[index]:
+			_add_issue(
+				issues,
+				"pack_translation_locale_mismatch:%s:%s" % [
+					translation_path,
+					translation.get_locale(),
+				]
+			)
 	var required_codepoints: PackedInt32Array = _required_profile_codepoints(
 		profile,
 		issues

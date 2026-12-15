@@ -21,12 +21,12 @@ param(
 $ErrorActionPreference = "Stop"
 
 $TemplateRelease = "4.7"
-$TemplateAssetName = "minigame4.7.tpz"
+$TemplateAssetName = "minigame4.7.0.8.tpz"
 $TemplateDownloadUrl = (
-	"https://github.com/godothub/godot-minigame/releases/download/4.7/minigame4.7.tpz"
+	"https://github.com/godothub/godot-minigame/releases/download/4.7/minigame4.7.0.8.tpz"
 )
-$TemplateExpectedBytes = 11763895
-$TemplateExpectedSha256 = "AE5BDEB5BA1CE9712D4EFC35D337CB5ECBEF3AD5BFB0F7D06AE9CB662C1F2D71"
+$TemplateExpectedBytes = 11769342
+$TemplateExpectedSha256 = "6E9938EC4F8DE0CD9B693A1D851A6B361A7397D6F3EE6A6DE4909B053BAC8A23"
 $RequiredGodotVersionPrefix = "4.7.2.stable"
 $ExportReportSchemaVersion = 5
 $ArtifactManifestSchemaVersion = 1
@@ -61,11 +61,11 @@ $StartupDownloadProgressWeight = 0.95
 $StartupProgressTraceStepPercentage = 5
 $StartupUiProgressMinimumStep = 0.005
 $WxMemFsRenamePatchRelativePath = "tools\wechat_minigame\wxmemfs_rename_patch.ps1"
-$TemplateGodotRuntimeSha256 = "CC396C67F410502C958185003EA72F5F67E5ACBCD040774D1AAF5B9622491B15"
-$WxMemFsPatchedGodotRuntimeSha256 = "FD91EA35F0515360BE35AE6FD2425D102CBAF17F30F5B7CCB8688AF635CE3638"
-$PatchedGodotRuntimeSha256 = "0256C25987171B218FE217E0AFC5DC774A8017754E2B632EA007BCC8A1E71637"
-$TemplateGodotLoaderSha256 = "181E61961CF6527F718E93E132D86DAF4310E091E3B004909076BDCE4D56C99C"
-$PatchedGodotLoaderSha256 = "2511B4DDC4DF446DC4902E551BE0E76807CF78E846BD0B5181AAB9054C2AA9CB"
+$TemplateGodotRuntimeSha256 = "E1D74102F9C9EAD075B8FF3589530A4D4AFE7FE9076F01CC2EFFCFC696488475"
+$WxMemFsPatchedGodotRuntimeSha256 = "DE036950932C3DF59EBCD302440D02F2A4AE5811CCBAD9093D4D874A04171F1A"
+$PatchedGodotRuntimeSha256 = "D2C561D522646A105CCD6FFDD7D25AEF1A811E9FC0F0C07CB89B45E62B663640"
+$TemplateGodotLoaderSha256 = "0E6BDE33B9A63D3F452209838F0EF110A33890DF8BC97FDEDF25728BF00C03A4"
+$PatchedGodotLoaderSha256 = "4FA46BAF6C18225A25B3CB9BABFBD7642E04BDBE1B6390F343BDC182B4E1D27B"
 $ChunkBytes = 4194304
 $ChunkMaxConcurrentResources = 2
 $WeChatProjectName = if ($IsReleaseProfile) {
@@ -221,15 +221,30 @@ function ConvertTo-WeChatSubpackageLifecyclePatchedSource {
 		[string]$Source
 	)
 
-	$original = (
-		'loadGameEngine(){wx.loadSubpackage({complete:t=>{},name:"engine",' +
-		'success:()=>{this.progress=1,this.updateProgress(this.progress,' +
-		'this.config.textConfig.initText)}}).onProgressUpdate(({progress:t})=>{' +
-		'this.progress=t/100,this.updateProgress(this.progress,' +
-		'this.config.textConfig.downloadingText[0])})}'
-	)
+	$original = @'
+        loadGameEngine() {
+            if (!wxApi || typeof wxApi.loadSubpackage !== "function") {
+                return;
+            }
+
+            const task = wxApi.loadSubpackage({
+                name: "engine",
+                success: () => {
+                    this.progress = 1;
+                    this.updateProgress(this.progress, this.config.textConfig.initText);
+                },
+            });
+
+            if (task && typeof task.onProgressUpdate === "function") {
+                task.onProgressUpdate(({ progress }) => {
+                    this.updateProgress(progress, this.config.textConfig.downloadingText[0]);
+                });
+            }
+        }
+'@
+	$original = $original.Replace("`r`n", "`n")
 	$patched = @'
-loadGameEngine(){
+loadGameEngine() {
   const coordinator=GameGlobal.WeChatSubpackageStartupCoordinator;
   if(!coordinator||typeof coordinator.start!=="function"){
     const error=new Error("WeChat subpackage startup coordinator is unavailable");
@@ -264,6 +279,7 @@ loadGameEngine(){
 	# PowerShell 7 preserves the script's LF endings. Normalize only the injected
 	# fragment so the locked loader bytes are identical in both supported hosts.
 	$patched = $patched.Replace("`r`n", "`n").Replace("`r", "`n")
+	$patched = "        " + $patched.Replace("`n", "`n        ")
 	$patched = $patched.Replace(
 		"__PACKAGE_TIMEOUT_MILLISECONDS__",
 		[string]$StartupPackageTimeoutMilliseconds
@@ -351,31 +367,22 @@ function ConvertTo-WeChatRenderResolutionPatchedSource {
 		[string]$Source
 	)
 
-	$original = (
-		'resizeCanvases(){const t=window.innerWidth,e=window.innerHeight;' +
-		'this.onScreenCanvas.width=t*this.dpr,this.onScreenCanvas.height=e*this.dpr,' +
-		'this.onScreenCanvas.style.width=`${t}px`,' +
-		'this.onScreenCanvas.style.height=`${e}px`,' +
-		'this.offScreenCanvas.width=t*this.dpr,' +
-		'this.offScreenCanvas.height=e*this.dpr,' +
-		'this.gl.viewport(0,0,this.onScreenCanvas.width,this.onScreenCanvas.height),' +
-		'this.render()}'
-	)
-	$patched = (
-		'resizeCanvases(){/*2048-wechat-loader-dpr-cap-v1*/' +
-		'const t=window.innerWidth,e=window.innerHeight,' +
-		'i=Number(window.devicePixelRatio),' +
-		'r=Number.isFinite(i)&&i>0?Math.max(1,i):1,' +
-		's=Math.max(t,e),o=Math.min(t,e);' +
-		'this.dpr=Math.max(1,Math.min(r,s>0?1280/s:r,o>0?720/o:r)),' +
-		'this.onScreenCanvas.width=t*this.dpr,this.onScreenCanvas.height=e*this.dpr,' +
-		'this.onScreenCanvas.style.width=`${t}px`,' +
-		'this.onScreenCanvas.style.height=`${e}px`,' +
-		'this.offScreenCanvas.width=t*this.dpr,' +
-		'this.offScreenCanvas.height=e*this.dpr,' +
-		'this.gl.viewport(0,0,this.onScreenCanvas.width,this.onScreenCanvas.height),' +
-		'this.render()}'
-	)
+	# Keep the template's host viewport, CSS sizing and WebGL fallback. Cap only the backing store.
+	$original = @'
+            this.dpr = this.getDevicePixelRatio();
+            this.onScreenCanvas.width = width * this.dpr;
+'@
+	$patched = @'
+            /*2048-wechat-loader-dpr-cap-v2*/
+            const deviceRatio = Number(this.getDevicePixelRatio());
+            const ratio = Number.isFinite(deviceRatio) ? Math.max(1, deviceRatio) : 1;
+            const longEdge = Math.max(width, height);
+            const shortEdge = Math.min(width, height);
+            this.dpr = Math.max(1, Math.min(ratio, longEdge > 0 ? 1280 / longEdge : ratio, shortEdge > 0 ? 720 / shortEdge : ratio));
+            this.onScreenCanvas.width = width * this.dpr;
+'@
+	$original = $original.Replace("`r`n", "`n")
+	$patched = $patched.Replace("`r`n", "`n")
 	$firstIndex = $Source.IndexOf($original, [StringComparison]::Ordinal)
 	if ($firstIndex -lt 0) {
 		throw "Pinned godot-loader.js no longer contains the expected resizeCanvases implementation."
@@ -1313,6 +1320,34 @@ function Get-CandidateBuildId {
 		[object]$ReleaseResourceClosure = $null
 	)
 
+	# Smoke has no release closure. Encode the same empty fields as the GDScript verifier,
+	# even after the filesystem patch has enabled PowerShell strict mode.
+	if ($null -eq $ReleaseResourceClosure) {
+		if ($Scope -cne "toolchain_smoke") {
+			throw "A release candidate requires validated resource closure evidence."
+		}
+		$ReleaseResourceClosure = @{
+			schema_version = 0
+			policy_id = ""
+			policy_path = ""
+			policy_sha256 = ""
+			tool_path = ""
+			tool_sha256 = ""
+			closure_sha256 = ""
+			full_dependency_scan_count = 0
+			counts = @{
+				roots = 0
+				structure_dynamic = 0
+				content_resources = 0
+				raw_dependency_closure = 0
+				closure = 0
+				raw_include_patterns = 0
+				raw_include_files = 0
+				issues = 0
+			}
+		}
+	}
+
 	$records = @(
 		"wechat-candidate-build-v$BuildIdentitySchemaVersion",
 		"scope=$Scope",
@@ -1448,7 +1483,7 @@ function Resolve-TemplateArchive {
 	if (Test-Path -LiteralPath $partialArchive) {
 		Remove-Item -LiteralPath $partialArchive -Force
 	}
-	Write-Host "Downloading pinned WeChat template $TemplateRelease..."
+	Write-Host "Downloading pinned WeChat template $TemplateAssetName..."
 	try {
 		Invoke-WebRequest `
 			-Uri $TemplateDownloadUrl `
@@ -1464,7 +1499,7 @@ function Resolve-TemplateArchive {
 		}
 		throw (
 			"Unable to download the pinned WeChat template. Pass -TemplateArchivePath " +
-			"with a verified minigame4.7.tpz. $($_.Exception.Message)"
+			"with a verified $TemplateAssetName. $($_.Exception.Message)"
 		)
 	}
 	return Assert-TemplateArchive -Path $cachedArchive
@@ -2139,7 +2174,7 @@ try {
 		css_size_preserved = $true
 		input_mapping_preserved = $true
 		resize_recomputed = $true
-		loader_patch = "2048-wechat-loader-dpr-cap-v1"
+		loader_patch = "2048-wechat-loader-dpr-cap-v2"
 		runtime_patch = "2048-wechat-runtime-dpr-cap-v1"
 		loader_sha256 = $godotLoaderOutputHash.ToLowerInvariant()
 		runtime_sha256 = $godotRuntimeOutputHash.ToLowerInvariant()

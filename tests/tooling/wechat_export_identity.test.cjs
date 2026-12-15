@@ -103,9 +103,50 @@ function sha256(contents) {
 	return crypto.createHash("sha256").update(contents).digest("hex");
 }
 
-const originalSubpackageLoaderSource = 'class GodotLoader{loadGameEngine(){wx.loadSubpackage({complete:t=>{},name:"engine",success:()=>{this.progress=1,this.updateProgress(this.progress,this.config.textConfig.initText)}}).onProgressUpdate(({progress:t})=>{this.progress=t/100,this.updateProgress(this.progress,this.config.textConfig.downloadingText[0])})}cleanup(){}}';
+// Exact patch targets in the GodotHub 4.7.0.8 loader.
+const originalSubpackageLoaderSource = `class GodotLoader {
+        loadGameEngine() {
+            if (!wxApi || typeof wxApi.loadSubpackage !== "function") {
+                return;
+            }
+
+            const task = wxApi.loadSubpackage({
+                name: "engine",
+                success: () => {
+                    this.progress = 1;
+                    this.updateProgress(this.progress, this.config.textConfig.initText);
+                },
+            });
+
+            if (task && typeof task.onProgressUpdate === "function") {
+                task.onProgressUpdate(({ progress }) => {
+                    this.updateProgress(progress, this.config.textConfig.downloadingText[0]);
+                });
+            }
+        }
+}`;
 let patchedSubpackageLoaderSource = "";
-const originalResizeCanvasesSource = 'class GodotLoader{resizeCanvases(){const t=window.innerWidth,e=window.innerHeight;this.onScreenCanvas.width=t*this.dpr,this.onScreenCanvas.height=e*this.dpr,this.onScreenCanvas.style.width=`${t}px`,this.onScreenCanvas.style.height=`${e}px`,this.offScreenCanvas.width=t*this.dpr,this.offScreenCanvas.height=e*this.dpr,this.gl.viewport(0,0,this.onScreenCanvas.width,this.onScreenCanvas.height),this.render()}}';
+const originalResizeCanvasesSource = `class GodotLoader {
+        resizeCanvases() {
+            const viewport = this.getViewportSize();
+            const width = viewport.width;
+            const height = viewport.height;
+
+            this.dpr = this.getDevicePixelRatio();
+            this.onScreenCanvas.width = width * this.dpr;
+            this.onScreenCanvas.height = height * this.dpr;
+            this.onScreenCanvas.style.width = width + "px";
+            this.onScreenCanvas.style.height = height + "px";
+            this.offScreenCanvas.width = width * this.dpr;
+            this.offScreenCanvas.height = height * this.dpr;
+
+            if (this.gl) {
+                this.gl.viewport(0, 0, this.onScreenCanvas.width, this.onScreenCanvas.height);
+            }
+
+            this.render();
+        }
+}`;
 let patchedResizeCanvasesSource = "";
 const originalRuntimePixelRatioSource = 'const GodotDisplayScreen={hidpi:true,getPixelRatio:function(){if(!GodotDisplayScreen.hidpi){return 1}if(typeof wx!=="undefined"&&wx.getWindowInfo){const info=wx.getWindowInfo();if(info&&info.pixelRatio){return info.pixelRatio}}return window.devicePixelRatio||1}};';
 let patchedRuntimePixelRatioSource = "";
@@ -228,6 +269,8 @@ function createRenderResolutionHarness() {
 	);
 	const loader = Object.create(context.LoaderForTest.prototype);
 	loader.dpr = 1;
+	loader.getViewportSize = () => ({width: context.window.innerWidth, height: context.window.innerHeight});
+	loader.getDevicePixelRatio = () => context.window.devicePixelRatio;
 	loader.onScreenCanvas = makeCanvasFixture();
 	loader.offScreenCanvas = makeCanvasFixture();
 	loader.gl = {viewport: (...args) => viewports.push(args)};
@@ -438,6 +481,21 @@ test("render resolution patch caps backing stores without changing CSS size", ()
 	assert.equal(harness.getRenderCount(), 3);
 });
 
+test("loader keeps host dimensions and tolerates a missing WebGL context while resizing", () => {
+	const harness = createRenderResolutionHarness();
+	harness.loader.getViewportSize = () => ({width: 640, height: 360});
+	harness.loader.getDevicePixelRatio = () => 3;
+	harness.loader.gl = null;
+	harness.resize(1280, 720, 1);
+	assert.equal(harness.loader.dpr, 2);
+	assert.equal(harness.loader.onScreenCanvas.width, 1280);
+	assert.equal(harness.loader.offScreenCanvas.height, 720);
+	assert.equal(harness.loader.onScreenCanvas.style.width, "640px");
+	assert.equal(harness.loader.onScreenCanvas.style.height, "360px");
+	assert.equal(harness.viewports.length, 0);
+	assert.equal(harness.getRenderCount(), 1);
+});
+
 test("runtime and loader use the same dynamic backing-store DPR cap", () => {
 	const loaderHarness = createRenderResolutionHarness();
 	const runtimeHarness = createRuntimeResolutionHarness();
@@ -541,6 +599,7 @@ test("runtime resolution patch fails closed on missing or duplicate targets", ()
 });
 
 test("subpackage loader delegates one startup session to the coordinator", () => {
+	assert.doesNotMatch(getPatchedSubpackageLoaderSource(), /wxApi\.loadSubpackage\(/);
 	const harness = createSubpackageDelegationHarness();
 	harness.loader.loadGameEngine();
 	assert.equal(harness.starts.length, 1);
@@ -744,6 +803,7 @@ test("candidate build identity uses the documented canonical UTF-8 framing", () 
 	const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "wechat-build-id-"));
 	try {
 		const body = [
+			"Set-StrictMode -Version Latest",
 			"$godotIdentity = [ordered]@{ version = '4.7.2.stable.official.abcdef123' }",
 			"$gfIdentity = [ordered]@{ framework_version = '11.0.0-dev.0'; source_commit = ('a' * 40); source_git_tree = ('b' * 40); vendor_tree_sha256 = ('c' * 64); vendor_file_count = 1967; lock_sha256 = ('d' * 64) }",
 			"$toolIdentity = [ordered]@{ export_tool = [ordered]@{ sha256 = ('0' * 64) }; artifact_verifier = [ordered]@{ sha256 = ('1' * 64) }; artifact_check = [ordered]@{ sha256 = ('2' * 64) }; bounded_json_reader = [ordered]@{ sha256 = ('3' * 64) }; path_tools = [ordered]@{ sha256 = ('4' * 64) }; utf8 = [ordered]@{ sha256 = ('a' * 64) }; json_source_parser = [ordered]@{ sha256 = ('b' * 64) }; file_operations = [ordered]@{ sha256 = ('c' * 64) }; chunk_loader = [ordered]@{ sha256 = ('5' * 64) }; startup_coordinator = [ordered]@{ sha256 = ('6' * 64) }; wxmemfs_patch = [ordered]@{ sha256 = ('7' * 64) }; release_resource_closure = [ordered]@{ sha256 = ('8' * 64) }; release_resource_policy = [ordered]@{ sha256 = ('9' * 64) } }",
@@ -752,7 +812,7 @@ test("candidate build identity uses the documented canonical UTF-8 framing", () 
 		const result = runPowerShell(fixtureRoot, body);
 		assert.equal(
 			result.stdout.trim(),
-			"b98cda88dcb72a5c5fa791bdfb00f1ccaf20a47d95b83fb977220fc08cb401d2",
+			"f5c260e4b964b68b2a5ff2c3debdbad24faa6cdfc64303902652596be1819cf4",
 		);
 	} finally {
 		fs.rmSync(fixtureRoot, {recursive: true, force: true});

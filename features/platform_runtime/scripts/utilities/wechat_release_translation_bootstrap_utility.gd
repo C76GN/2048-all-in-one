@@ -1,8 +1,8 @@
-## WechatReleaseTranslationBootstrapUtility：微信正式包的翻译资源注册边界。
+## WechatReleaseTranslationBootstrapUtility：微信冒烟包和正式包的翻译资源注册边界。
 ##
 ## Godot 4.7 会在导出配置直接声明中文 Translation 时自动注入 ICU 支持数据。
-## 微信正式包改为显式携带 Translation 资源，并在 GF 架构启动前一次性注册，
-## 以保留中英文界面，同时避免把约 4.8 MiB 的 ICU 数据装入受限代码包。
+## 两个微信预设均显式携带 Translation 资源，并在 GF 架构启动前一次性注册，
+## 以保留中英文界面，同时避免把约 4.8 MB 的 ICU 数据装入受限代码包。
 class_name WechatReleaseTranslationBootstrapUtility
 extends RefCounted
 
@@ -23,9 +23,9 @@ static var _owned_translations: Array[Translation] = []
 
 # --- 公共方法 ---
 
-## 在 Composition Root 已确认微信正式构建时注册翻译；其他平台继续由 ProjectSettings 自动加载。
+## 在 Composition Root 已确认微信构建时注册翻译；其他平台继续由 ProjectSettings 自动加载。
 ## 所有资源先验证成功再提交到 TranslationServer，避免半注册状态。
-## @param required: 是否处于需要手动注册翻译的微信正式构建。
+## @param required: 是否处于需要手动注册翻译的微信构建。
 static func install_if_required(required: bool) -> Error:
 	if not required or _installed:
 		return OK

@@ -67,6 +67,7 @@ const PLATFORM_PROBE_EXCEPTIONS: Dictionary = {
 		"allowed_fragments": [
 			"OS.has_feature(_PLATFORM_SMOKE_FEATURE)",
 			"OS.has_feature(_WECHAT_RELEASE_FEATURE)",
+			"OS.has_feature(_WECHAT_SMOKE_FEATURE)",
 			"DisplayServer.get_name() == \"headless\"",
 			"DisplayServer.get_name() != \"headless\"",
 		],
